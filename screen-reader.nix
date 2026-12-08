@@ -56,6 +56,30 @@ let
     max_rate=3
   '';
 
+  # Shift+Alt+Super+S runs this (through the unit reset-speech-dispatcher below): for when Orca falls silent because
+  # speech-dispatcher hung. SIGKILL goes to every process of the unit, voice modules included; a plain stop would wait
+  # 90 s on a hung server (TimeoutStopSec). The unit has Restart=no and is started from its socket (read 2026-12-08),
+  # so the script starts it itself. It then speaks through the new server, which shows it answers; if any step fails it
+  # speaks through espeak-ng directly, bypassing speech-dispatcher. Silence from both means the audio itself. Orca
+  # reconnects at its next speech request, which can be lost: Insert+T after the confirmation.
+  systemctl = config.systemd.user.systemctlPath;
+  resetSpeechDispatcher = pkgs.writeShellApplication {
+    name = "reset-speech-dispatcher";
+    runtimeInputs = [ ownedSpeechd pkgs.espeak-ng pkgs.coreutils ];
+    text = ''
+      ${systemctl} --user kill --signal=SIGKILL speech-dispatcher.service || true
+      if timeout -k 5 30 ${systemctl} --user restart speech-dispatcher.service \
+        && timeout -k 5 30 ${systemctl} --user start speech-dispatcher.socket \
+        && timeout -k 5 20 spd-say --wait --output-module espeak-ng "Speech dispatcher restarted"; then
+        echo "speech-dispatcher restarted; spd-say returned (that it was heard is the user's to say)"
+      else
+        echo "speech-dispatcher did not come back" >&2
+        timeout -k 5 20 espeak-ng "Speech dispatcher did not restart" || true
+        exit 1
+      fi
+    '';
+  };
+
   # Orca's settings shared by both profiles; voices and names are per profile (orcaProfile). Orca 50 reads every
   # setting from dconf, under /org/gnome/orca/<profile>/ (gsettings_registry.py, get_settings). It reads its older
   # file, ~/.local/share/orca/user-settings.conf, only when dconf holds no Orca key at all (migrate_all, called by
@@ -160,6 +184,33 @@ in
           ExecStart = "${pkgs.dconf}/bin/dconf write /org/gnome/desktop/a11y/applications/screen-reader-enabled true";
         };
         Install.WantedBy = [ "graphical-session-pre.target" ];
+      };
+
+      # Shift+Alt+Super+S: kill and restart speech-dispatcher (resetSpeechDispatcher above). A unit rather than the
+      # script itself: its output lands in `journalctl --user -u reset-speech-dispatcher`, and a second press while it
+      # runs joins the running start instead of killing the fresh server. No Install section: only the shortcut starts
+      # it. The chord was free on 2026-12-08; its neighbour Super+Alt+S switches the screen reader off and on.
+      systemd.user.services.reset-speech-dispatcher = {
+        Unit.Description = "Kill speech-dispatcher and start it again (Shift+Alt+Super+S)";
+        Service = {
+          Type = "oneshot";
+          ExecStart = lib.getExe resetSpeechDispatcher;
+          # A oneshot has no start timeout by default; the script's own limits add up to 2 minutes at most.
+          TimeoutStartSec = "3min";
+        };
+      };
+      # home-manager owns the list of custom shortcuts: one added in GNOME Settings drops out of it at the next
+      # activation, so further custom shortcuts go here too.
+      dconf.settings."org/gnome/settings-daemon/plugins/media-keys".custom-keybindings = [
+        "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/reset-speech-dispatcher/"
+      ];
+      dconf.settings."org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/reset-speech-dispatcher" = {
+        name = "Restart speech-dispatcher";
+        binding = "<Shift><Alt><Super>s";
+        command = "${systemctl} --user start --no-block reset-speech-dispatcher.service";
+        # Also on the lock screen, which the session's own Orca reads (GNOME Shell 51 key, off by default). Harmless
+        # there: the command is fixed and only restarts speech.
+        enable-in-lockscreen = true;
       };
 
       # GNOME's enable of a unit whose file lives in the Nix store (NixOS's /etc/systemd/user/orca.service, or a
