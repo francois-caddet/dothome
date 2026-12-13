@@ -17,7 +17,7 @@
 - The plugin folders before and after are fetched by revision with `builtins.fetchTree`, and their NAR hash is checked against the lock. They are listed in "map" files, one `NAME FOLDER` line per plugin. Every reading and comparison works from a map. None uses the marketplace cache, which phase 1 uninstalled.
 - There are three new check scripts and three extensions of phase 1 scripts for the update. security-guidance adds a timing script, two check scripts with two helpers, and the derivation's test. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
 - `/etc/nixos/flake.lock` gets `nix flake update home-fcaddet` after a backup, in one pkexec prompt. The user switches.
-- No model is called, except by the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers), and by the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
+- No model is called, except by three sessions: the new session before the update, in Task 5, step 3 (one short request: "Reply with the single word OK."); the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers); and the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
 
 **Tech stack:**
 - Nix 2.36: `builtins.fetchTree` (through `nix eval --impure`), `nix flake update`, and `runCommand` for the security-guidance derivation.
@@ -25,7 +25,7 @@
 - bash scripts, with jq from the locked nixpkgs, as in phase 1; two Python helpers.
 - Python 3.14.10 with `claude-agent-sdk` 0.2.180, from home-manager's nixpkgs (`c555305`), for security-guidance's hooks.
 - `unshare -rn`, which keeps the hook checks off the network.
-- Claude Code CLI 2.1.337 (`claude plugin list|details`; `claude -p`, with `--allowedTools Write` and `--debug-file` for the first session after the switch; `--debug-file` and `--session-id` for the commit review), and the heavy-job lock wrapper.
+- Claude Code CLI 2.1.337 (`claude plugin list|details`; `claude -p` for the new session before the update, and with `--allowedTools Write` and `--debug-file` for the first session after the switch; `--debug-file` and `--session-id` for the commit review), and the heavy-job lock wrapper.
 
 Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `e27213b`, section "Step 2: the latest plugin versions", with facts 15 and 16, decision 12, and step 2 item 2's report of the texts that contradict the user's `CLAUDE.md`.
 Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md` at `f297a4b`, which holds the edits of "Phase 1 revision 2".
@@ -109,7 +109,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 10. **security-guidance at `c976f697`, read for decision 12.** Task 7, step 6 prints each of these again.
    - `hooks/hooks.json` has 9 hook commands, all of the form `bash "${CLAUDE_PLUGIN_ROOT}/hooks/sg-python.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<script>.py"`: SessionStart (`ensure_agent_sdk.py`, timeout 180); UserPromptSubmit (`"holdsTools": true`); PostToolUse on Edit, Write, MultiEdit and NotebookEdit (timeout 60); PostToolUse on Bash for `git*commit*`, `git*push*` and `gt *`, and on PowerShell for commit and push, all five with `asyncRewake`; and Stop, with `asyncRewake`. The five commit and push hooks and the Stop hook carry a `rewakeMessage`.
    - The texts that decision 12 rewrites: the findings preamble in `llm.py` (line 1795) and `review_api.py` (lines 387-393); `CONTINUATION_SUFFIX` (`security_reminder_hook.py` lines 228-233); the last sentence of `NO_EDIT_RECORD_NOTE` (lines 241-249, the sentence at line 248); and the six `rewakeMessage` values (`hooks.json` lines 44, 52, 60, 73, 81 and 95). The texts it leaves: "Suggested fix" (`llm.py` line 1804, `review_api.py` line 405), and the live-key texts `_FIX`, `_AMEND` and `_REWRITE` (`key_scan.py` lines 335, 342 and 343).
-   - The lines the patch relies on: `ENABLE_STOP_REVIEW = os.environ.get("ENABLE_STOP_REVIEW", "1") != "0"` (`security_reminder_hook.py` line 196), which the Stop hook checks at line 3372 before any other exit, reporting skip reason 50; and `cli_path = os.environ.get("SG_AGENTIC_CLI_PATH")` in `_user_cli_path` (`llm.py` lines 1012 and 1015).
+   - The lines the patch relies on: `ENABLE_STOP_REVIEW = os.environ.get("ENABLE_STOP_REVIEW", "1") != "0"` (`security_reminder_hook.py` line 196), which the Stop hook checks at lines 3371 to 3374, reporting skip reason 50, after only three earlier exits: skip reasons 1 (`stop_hook_active`), 2 (too many firings in one turn) and 3 (no credentials, lines 3359 to 3364); and `cli_path = os.environ.get("SG_AGENTIC_CLI_PATH")` in `_user_cli_path` (`llm.py` lines 1012 and 1015).
    - `ensure_agent_sdk.py` reports one outcome code in its metrics, `sdk_bootstrap`: 0 NOOP_SYSTEM (the SDK imports: `_sdk_on_syspath`, line 1039), 1 NOOP_VENV, 2 BUILT, 3 BUILD_FAILED, 5 SKIP_SENTINEL, 6 HOOK_PY_INCOMPATIBLE, 7 BUILT_TARGET, 8 NOOP_TARGET, 9 SKIP_COOLDOWN and 10 SKIP_REVIEWS_OFF (lines 81 to 110; there is no 4). Besides SessionStart, only PostToolUse starts an install (`_maybe_bootstrap_agent_sdk_async`, line 3832).
    - The prompt hook (`handle_user_prompt_submit`, line 907) takes a git snapshot (`capture_git_baseline`, `diffstate.py` line 691, with a budget of 15 s at line 629). With `ENABLE_STOP_REVIEW=0` it takes only that baseline. Each run logs "Captured git baseline: …", "Failed to capture git baseline …" or "UPS: preserving prior baseline …", then "UPS: took X.XXs (baseline Y.YYs, untracked Z.ZZs)" (line 1055). A failed snapshot step logs a "Snapshot: …" line (`diffstate.py` lines 661, 666 and 682).
    - Hooks put usage numbers ("metrics") in their output (`write_hook_output`, `_base.py` line 270). The Edit hook reports `pattern_hits`, `rule_id` and `pv` when a pattern matches; the pattern `python_subprocess_shell` (`patterns.py` line 218) matches in any file, a Markdown file too. The commit review reports `agentic`, true only when the agent produced the result, and `agentic_fallback` when it fell back (`security_reminder_hook.py` lines 2575-2597).
@@ -272,6 +272,7 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
    - After the switch, no Bash command has a part that starts with `git` and holds `commit` or `push` anywhere, a path included; and none starts with `gt`.
    - Scripts that commit inside a scratch repository are fine: the hook sees only the command the Bash tool runs.
    - This plan makes no commit or push of its own after the switch. The one review is the one of the user's session, in Task 14, step 5.
+   - From Task 13 on, every brief given to a subagent carries this rule's first bullet, word for word: rule 12's reviewer, an implementer under superpowers:subagent-driven-development, and any other. The hooks fire for an agent's Bash calls too (Task 13, step 1); a reviewer's `git show HEAD | grep commit` could match the commit hook's `Bash(git*commit*)` and start a paid review.
 11. **Long commands.** The Bash tool waits for a command up to its `timeout` (120000 ms by default, 600000 ms at most); past it, the command goes on running in the background, and a notification comes when it ends.
    - Give a long command the `timeout` it needs, or start it with `run_in_background: true`.
    - Either way, wait for the notification and read the command's output before going on. Silence is not a result.
@@ -280,14 +281,14 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
      - with superpowers:subagent-driven-development, that skill's own review after each task, spec compliance and then code quality (5.0.5: "two-stage review after each: spec compliance review first, then code quality review"; 7.1.0: "a task review (spec compliance + code quality) after each");
      - with superpowers:executing-plans, which has no review per task (5.0.5: "Load plan, review critically, execute all tasks, report when complete."; 7.1.0: "no reviewer per task"), one fresh reviewer subagent that the executor dispatches after each task, with the template `code-reviewer.md` of superpowers:requesting-code-review (5.0.5 dispatches it as `superpowers:code-reviewer`; 7.1.0, which has no agents, as `general-purpose`).
    - superpowers 7.1.0's requesting-code-review says, for a plan run by either skill, "don't add a review of your own after each task". This review is the user's rule, and the user's rules come first (the header).
-   - The reviewer gets the task's text in this plan, the task's block of `$L`, and the task's commits (`git show` of each), or "no commit". It checks that each step was done as written and that each outcome is the one this plan expects, and it reviews the code of each commit.
-   - A finding with one clear fix that changes no approved decision is fixed, the fix's checks are run, and the task is reviewed again: at most three review rounds per task (the limit of superpowers:writing-plans's review loop). From Task 13 on, a finding whose fix needs a commit stops the work instead (rule 10).
+   - The reviewer gets the task's text in this plan, the task's block of `$L`, and the task's commits (`git show` of each), or "no commit". It checks that each step was done as written and that each outcome is the one this plan expects, and it reviews the code of each commit. A task with two commits is reviewed after each one, each review on the steps that led to its commit (Task 9b, steps 4a and 10). From Task 13 on, the reviewer's brief carries rule 10's first bullet.
+   - A finding with one clear fix that changes no approved decision is fixed, the fix's checks are run, and the work is reviewed again: at most three rounds for each review. The number is superpowers:writing-plans's, for its own review loop (5.0.5, `writing-plans/SKILL.md` line 124: "If loop exceeds 3 iterations, surface to human for guidance"; 7.1.0's gives no number). From Task 13 on, a finding whose fix needs a commit stops the work instead (rule 10).
    - Then the task's report goes to the user, and the next task starts without waiting, unless one of these holds; then the work stops and waits for the user's decision:
      1. the user has questioned something: stop at once, answer, and wait;
      2. a choice has more than one reasonable answer: a trade-off, a preference, a cost, a risk;
      3. the executor disagrees with a reviewer, two reviewers disagree, or the third review round still finds issues;
      4. a finding would change an approved decision (the spec or this plan), the scope, or the order of the work;
-     5. a check failed where this plan says the work stops (rule 3, and each "stops the work"), or a step's expected outcome says that the user decides (Task 0, step 3; Task 14, step 2);
+     5. a check failed where this plan says the work stops (rule 3, and each "stops the work"); or any outcome came that this plan sends to the user or leaves to the user's decision, wherever it is written ("goes to the user", "the user decides", "the user says whether"): for example Task 0, step 3's DIFFERENT; Task 5, step 3's WRONG line; Task 7, step 6's `OTHER FORM` and step 8's MISSING; and Task 14, step 2's DIFFERENT;
      6. the next step is outward-facing or hard to undo: the gates marked **GATE** (Tasks 8, 11, 12 and 13, and Task 14, step 5), and any push, system change, deletion or spending that this plan does not list.
    - Findings that a hook, CI or a bot brings unasked are not a reviewer's: each goes to the user (its file, line, claim, and the executor's reading) before any fix, and no code or commit changes for it until the user decides. A pattern warning about the edit being made is not such a finding.
 
@@ -2155,7 +2156,7 @@ The report gives steps 1 to 10 in short sentences, with finding 1 in words and t
 - Records: `$P2/repo-census.txt`, `$P2/prompt-hook-copies.txt`, `$P2/prompt-hook-timing/`
 - Throwaway: `$M/work/p2-time-control/` (removed in step 3), `$M/work/p2-timing/` (removed at Task 8, step 2), `$M/work/p2-time-all.sh`
 
-No model is called: the hook only takes a git snapshot. It runs as upstream wrote it, under the user's `python3`, which is the same version (3.14.10) as the Nix Python of Task 9a. Its interpreter search adds a little to each wall time; the patched launcher skips that search.
+No model is called: the hook only takes a git snapshot, and it runs with no credentials. Each run is also kept off the network, for safety, by `unshare -n -c` (a network namespace of its own, with the user's own uid); that adds about half a millisecond to each wall time (measured on `true`: medians of 2.5 against 3.0 ms, then 2.1 against 2.5 ms, 20 runs each). It runs as upstream wrote it, under the user's `python3`, which is the same version (3.14.10) as the Nix Python of Task 9a. Its interpreter search adds a little to each wall time; the patched launcher skips that search.
 
 - [ ] **Step 1: Red: the script does not exist yet**
 
@@ -2183,9 +2184,9 @@ Expected: `COULD NOT RUN (unexpected status)` with status 127, then `as expected
 #     N times (default 2) the tracked bytes. Nothing is written in SOURCE.
 #   time-prompt-hook.sh time PLUGIN DEST RUNS OUTDIR
 #     Runs PLUGIN's UserPromptSubmit hook command RUNS times in DEST, as Claude Code does for the prompts of one session,
-#     with ENABLE_STOP_REVIEW=0, and a scratch HOME, state folder and debug log in OUTDIR (which must not exist; it is
-#     kept as the record). Prints each run's wall time and the hook's own "UPS: took" figures, then their minimum,
-#     median and maximum. FAIL when the hook logs that it could not take its baseline.
+#     with no network (unshare -n -c), ENABLE_STOP_REVIEW=0, and a scratch HOME, state folder and debug log in OUTDIR
+#     (which must not exist; it is kept as the record). Prints each run's wall time and the hook's own "UPS: took"
+#     figures, then their minimum, median and maximum. FAIL when the hook logs that it could not take its baseline.
 source "$(dirname "$0")/lib/common.sh"
 
 BASE_PATH="/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
@@ -2265,6 +2266,7 @@ cmd_time() {
   case $runs in '' | 0 | *[!0-9]*) could_not_run "RUNS must be a whole number above 0, not '$runs'" ;; esac
   [ -d "$dest" ] || could_not_run "no folder $dest"
   [ ! -e "$out" ] || could_not_run "$out exists; a record is never overwritten"
+  command -v unshare >/dev/null 2>&1 || could_not_run "no unshare, so the runs cannot be kept off the network"
   need_jq
   cmd=$(jq -er '.hooks.UserPromptSubmit[0].hooks[0].command' "$plugin/hooks/hooks.json") \
     || could_not_run "no UserPromptSubmit hook command in $plugin/hooks/hooks.json"
@@ -2275,7 +2277,7 @@ cmd_time() {
       '{hook_event_name: "UserPromptSubmit", session_id: "p2-timing", cwd: $cwd, prompt: $p}' >"$out/input-$i.json"
     st=0
     t0=$(date +%s%N)
-    (cd "$dest" && env -i PATH="$BASE_PATH" HOME="$out/home" SECURITY_WARNINGS_STATE_DIR="$out/state" \
+    (cd "$dest" && unshare -n -c env -i PATH="$BASE_PATH" HOME="$out/home" SECURITY_WARNINGS_STATE_DIR="$out/state" \
       SECURITY_GUIDANCE_DEBUG_LOG="$out/log-$i.txt" ENABLE_STOP_REVIEW=0 SG_AGENTIC_CLI_PATH=/nonexistent/claude \
       CLAUDE_PLUGIN_ROOT="$plugin" bash -c "$cmd") <"$out/input-$i.json" >"$out/stdout-$i.txt" 2>"$out/stderr-$i.txt" || st=$?
     t1=$(date +%s%N)
@@ -2578,7 +2580,7 @@ Expected: PASS, and `heavy-job: done, status 0`.
 - Create: `scripts/lib/sg-texts.py`, `scripts/lib/hook-metrics.py`, `scripts/check-security-guidance.sh`, `scripts/check-commit-review.sh`
 - Throwaway: `$M/work/p2-hook-python` (a link to the hook Python, kept to the end of the phase); `$M/work/p2-make-review-repo.sh` and `$M/work/p2-review-fixture.sh` (kept: Task 14 uses the first); the control folders of steps 7 and 9, removed in those steps.
 
-These checks run hooks with a scratch `HOME`, state folder and data folder. A hook that could reach a model runs under `unshare -rn` (no network), with a dummy key and a closed API port. No model is called.
+These checks run hooks with a scratch `HOME`, state folder and data folder. A hook that could reach a model runs under `unshare -rn` (no network) and, where it has a key, with a closed API port; both are for safety. The one key is the dummy key of `stop-gate`: it gets the Stop hook past its no-credentials exit (skip reason 3), which comes before the switch that check is about. No model is called.
 
 - [ ] **Step 1: Red: the two check scripts do not exist yet**
 
@@ -2591,7 +2593,7 @@ Expected: status 127 twice, each time `as expected`.
 
 - [ ] **Step 2: Build the hook Python (heavy-job; mostly a download)**
 
-This is the Python that Task 9c gives the derivation: home-manager's `python3` with `claude-agent-sdk` (fact 12). Run the `heavy-job run` line with Bash `run_in_background: true`.
+This Python is built the way Task 9c gives it to the derivation, home-manager's `python3` with `claude-agent-sdk` (fact 12), here from dothome's own home configuration; Task 10 checks the one the system configures. Run the `heavy-job run` line with Bash `run_in_background: true`.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
 /home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
@@ -2837,8 +2839,9 @@ Expected: `syntax ok`.
 #     hooks/ensure_agent_sdk.py, run through PLUGIN's launcher with a scratch data folder and no network, reports
 #     outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install) and leaves no agent-sdk-* entry.
 #   check-security-guidance.sh stop-gate PLUGIN
-#     PLUGIN's Stop hook, in a scratch repository, with no network, a dummy key and a closed API port, reports skip
-#     reason 50: the end-of-turn review is off by its own switch, not stopped by an earlier exit.
+#     PLUGIN's Stop hook, in a scratch repository, reports skip reason 50: the end-of-turn review is off by its own
+#     switch. The dummy key gets the hook past the no-credentials exit (skip reason 3), which comes before the switch;
+#     the absent network and the closed API port are for safety only. Upstream's hook goes on past the switch.
 #   check-security-guidance.sh installs ROOT...
 #     No agent-sdk-* entry anywhere under the ROOTs (searched recursively). A ROOT that does not exist is reported.
 #   check-security-guidance.sh first-session DIR ROOT...
@@ -3178,7 +3181,10 @@ Expected:
 1. 5 WRONG lines "hooks/… is the same as upstream: the patch did not change it", then FAIL, then `as expected`.
 2. 10 WRONG lines, one for each check of `sg-texts.py`, then `sg-texts: verdict FAIL`, then FAIL, then `as expected`.
 3. "control: …/bin/python3 with the planted PYTHONPATH fails with the planted error", "ok: claude_agent_sdk imports in …", then 9 WRONG lines "hook N (status 0): bash …". Under each: `planted=python3.13`, `stop=<unset>`, `cli=<unset>`, the planted `pythonpath=`, and `sdk=error: RuntimeError: planted claude_agent_sdk from PYTHONPATH`. Then FAIL "9 problem(s) among the 9 hook command(s) …", then `as expected`.
-4. The Stop hook's output; FAIL "the Stop hook's skip reason is 10, not 50 …" (10: the API cannot be reached, a later exit than the switch), then `as expected`.
+4. The Stop hook's output, with the plugin's log line "Stop hook: empty review set"; FAIL "the Stop hook's skip reason is 9, not 50 …", then `as expected`.
+   - Upstream's switch is on (`ENABLE_STOP_REVIEW` defaults to 1), so the hook goes past line 3371.
+   - Outside a remote session, `ensure_anthropic_reachable()` (`llm.py` line 582) returns true without a probe, so the next exit (skip reason 10) does not stop it either. It stops at skip reason 9 (`security_reminder_hook.py` lines 3514 and 3515): the scratch repository has no change to review.
+   - The dummy key is what gets the hook past skip reason 3 (no credentials, line 3364), which comes before the switch; without it, upstream and the patched copy would both stop at 3. The absent network and the closed API port are there for safety only.
 5. FAIL "… is /nix/store/…-source/plugins/security-guidance, not the derivation of claude-code/security-guidance.nix", then `as expected`.
 
 - [ ] **Step 7: Controls of check-security-guidance.sh**
@@ -3533,7 +3539,7 @@ Expected:
 - Create: `claude-code/security-guidance-patch.py`, `claude-code/security-guidance.nix` (the derivation)
 - Throwaway: `$M/work/p2-mutate-sg.sh`, and the copies it makes, `$M/work/p2-security-guidance-patch.py.committed` and `.mutated`
 
-Nothing here changes `claude-code.nix`. The test builds the derivation from its own test set, once for each prompt hook choice, so all three choices are checked whatever the user chose.
+Nothing here changes `claude-code.nix`. The test builds the derivation from its own test set, once for each prompt hook choice, so all three choices are checked whatever the user chose. Its hook Python comes from dothome's locked nixpkgs (`legacyPackages`), not from the configuration: the test checks the patch, and Task 10 checks the hook Python that the system configures.
 
 - [ ] **Step 1: Write `scripts/test-security-guidance-patch.nix`**
 
@@ -3743,6 +3749,10 @@ Expected:
 1. `?? scripts/test-security-guidance-patch.nix` and `?? scripts/test-security-guidance-patch.sh`, and nothing else.
 2. `create mode 100644 scripts/test-security-guidance-patch.nix` and `create mode 100755 scripts/test-security-guidance-patch.sh`.
 3. After the commit, nothing.
+
+- [ ] **Step 4a: Review the test commit (rule 12), before step 5**
+
+This task makes two commits, so each gets its own review (the user's `CLAUDE.md`, "No chained series of commits": "One step, its checks, its review, then the next"). The reviewer gets steps 1 to 4 of this task, their lines of `$L` (the red run of step 3), and `git show` of the test commit. Its findings are handled as rule 12 says. Then report to the user, and go on to step 5 without waiting, unless rule 12 lists a reason to stop.
 
 - [ ] **Step 5: Write `claude-code/security-guidance-patch.py`**
 
@@ -4065,12 +4075,14 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 Expected:
 1. `syntax ok`.
 2. `guard`: `planted lines: 1`; then the test's output, in which the plants of the four rewritten texts are no longer refused with the guard's message: `plant-preamble`, `plant-review-api` and `plant-continuation` stop later, at the last look ("still holds …"), and `plant-no-edit-note` builds. Then FAIL "4 problem(s) with the security-guidance patch", `as expected`, `restored: claude-code/security-guidance-patch.py equals the commit`, and `heavy-job: done, status 0`.
-3. `stop`: `planted lines: 1`; WRONG for the three `hooks` checks (each hook shows `stop=<unset>`) and for the `stop-gate` check of `real-keep`. Then FAIL "4 problem(s) with the security-guidance patch", `as expected`, the `restored:` line, and `heavy-job: done, status 0`.
+3. `stop`: `planted lines: 1`; WRONG for the three `hooks` checks (each hook shows `stop=<unset>`) and for the `stop-gate` check of `real-keep` (skip reason 9, as upstream's in Task 9a, step 6). Then FAIL "4 problem(s) with the security-guidance patch", `as expected`, the `restored:` line, and `heavy-job: done, status 0`.
 4. Nothing before `porcelain-end`.
 
 `RESTORE FAILED`, or a mutation whose test passes, stops the work and goes to the user (rule 3).
 
 - [ ] **Step 10: Review (rule 12), report to the user, and go on to Task 9c**
+
+This review covers steps 5 to 9: their lines of `$L`, and `git show` of the patch commit (step 8). The test commit had its own review at step 4a.
 
 ---
 
@@ -4253,6 +4265,8 @@ Expected, each ending in PASS:
 3. `hooks`: the control line, `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, or 8 if the user chose `drop`.
 4. `sdk-noop`: outcome 0, and no `agent-sdk-*` entry left.
 5. `stop-gate`: skip reason 50.
+
+The hook Python these checks use is the one the system configures (`$A.hookPython`, read by evaluation). It is not taken from the same place as the test's of Task 9b (dothome's locked `nixpkgs.legacyPackages`) or as `p2-hook-python` (dothome's own home configuration); the three are probably the same store path, and nothing here relies on that. Checking the configured one is enough: `hooks` shows that every hook of the built plugin runs under it and imports claude-agent-sdk 0.2.180 from it, `sdk-noop` that ensure_agent_sdk.py finds the SDK there and installs nothing, and `stop-gate` that the Stop hook stops at its switch under it. The test of Task 9b checks the patch, which writes this Python's path into the launcher and does not otherwise depend on it.
 
 A FAIL or COULD NOT RUN in this step stops the work and goes to the user (rule 3).
 
