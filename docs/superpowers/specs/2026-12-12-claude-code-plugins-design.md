@@ -23,12 +23,15 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    licence is refused unless allowed. The system allows unfree packages (`configuration.nix` line 147); dothome's two
    standalone configurations do not.
 3. The system and dothome use nixpkgs `c555305170f8bdcc9d420912c04cdf3d6d61d08c`. The claude-code flake's own nixpkgs
-   is `478c8314389ef60a6286b825d8ab363ab62f73bd` (in `/etc/nixos/flake.lock` the input does not follow).
+   is `478c8314389ef60a6286b825d8ab363ab62f73bd` (in `/etc/nixos/flake.lock` the input does not follow). The Claude
+   Code installed today is the overlay applied in `c555305`: `/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337`.
+   The flake's `package.nix` called in `c555305` with unfree allowed evaluates to that same path (control: the same
+   call with another `binName` gives another path).
 4. The plugin copies in use were written to `~/.claude/plugins/cache/claude-plugins-official/` on 2026-03-21, two days
    after the date `installed_plugins.json` records, and they are not at the commits it records. Compared byte for byte,
    ignoring Claude Code's runtime files `.in_use` and `__pycache__`, each with a control against a different revision:
    - superpowers 5.0.5 equals `8ea39819eed74fe2a0338e71789f06b30e953041` (2026-03-19); the recorded `eccd4530` differs
-     by two files;
+     by five files (the `.github/ISSUE_TEMPLATE/` folder and `.github/PULL_REQUEST_TEMPLATE.md`);
    - huggingface-skills 1.0.1 equals `73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3` (2026-03-20); the recorded `4cdabeec`
      differs in `skills/hf-cli/SKILL.md`;
    - the 12 Anthropic plugins linked in this design equal `plugins/<name>` at
@@ -83,9 +86,8 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 2. **Claude Code is installed by home-manager, not by the system.** dothome gets the sadjow flake as an input,
    following dothome's nixpkgs, and sets `programs.claude-code.package` from its `packages` output. No overlay: the
    package output carries its own unfree permission (fact 2), so the standalone setups evaluate, and nothing else in
-   `pkgs` changes. Following nixpkgs means the wrapper's helper programs (procps, ripgrep, bubblewrap, socat) come from
-   `c555305` instead of `478c8314` (fact 3). `/etc/nixos` loses the system package, the overlay and the input. Proposed
-   after checking, approved by the user.
+   `pkgs` changes. Following nixpkgs reproduces exactly the package installed today, same store path (fact 3).
+   `/etc/nixos` loses the system package, the overlay and the input. Proposed after checking, approved by the user.
 3. **Plugin sources are flake inputs with `flake = false`**: `superpowers`, `claude-plugins-official`,
    `huggingface-skills`. The Anthropic plugins share one input and move together. Chosen by the user.
 4. **Step 1 keeps the versions in use today (fact 4); step 2 updates.** The move and the version change are separate,
@@ -134,9 +136,12 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 ### Order of step 1
 
 1. Commit the dothome changes locally; nothing is pushed yet.
-2. Checks, all builds without a switch:
+2. Checks and captures before anything changes, all without a switch:
    - the standalone home configurations `fcaddet` and `f_caddet` build;
    - the NixOS system builds with `--override-input home-fcaddet` pointing at the local checkout;
+   - the home-manager Claude Code package is `/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337`, the
+     path installed today (fact 3);
+   - `claude plugin details <name>@claude-plugins-official` for the 14 plugins is saved, as the reference for item 7;
    - each of the 14 linked plugin directories, compared through its links with its cache copy and ignoring `.in_use`
      and `__pycache__`, is byte-identical, except ralph-loop's two scripts; each of those two equals its upstream
      file at `d53f6ca4` with line 1 replaced, and nothing else differs. Positive control: the same comparison against
@@ -150,19 +155,24 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    downloads remain.
 6. Checks after the switch: `which -a claude` names only the home-manager copy, version 2.1.337; `claude plugin list`
    shows the 14 plugins as `@skills-dir`.
-7. Disable and test (decision 9): copy `settings.json` aside, run `claude plugin disable <name> --scope user` for the 15
-   entries, then check:
+7. Disable and test (decision 9). Every plugin is named in full from here on, because after the switch a bare name such
+   as `superpowers` matches both copies. Copy `settings.json` aside, run
+   `claude plugin disable <name>@claude-plugins-official --scope user` for the 15 entries, then check:
    - `claude plugin list` shows the 14 `@skills-dir` plugins enabled and the 15 marketplace entries disabled;
-     rust-analyzer-lsp is still enabled;
-   - `claude plugin details <name>@skills-dir` lists each plugin's components, compared with the same command's output
-     for the marketplace copy taken before the switch;
+     `rust-analyzer-lsp@claude-plugins-official` is still enabled;
+   - `claude plugin details <name>@skills-dir` lists, for each of the 14, the same components (skill, agent, command
+     and hook names) as the reference saved at item 2; the lines naming the source or the plugin id differ by nature;
    - in a new session, the skills appear under their plugin prefix (for example `superpowers:brainstorming`);
-   - running ralph-loop's linked `hooks/stop-hook.sh` by its path does not fail with a bad interpreter.
+   - ralph-loop's linked `hooks/stop-hook.sh`, run by its path with its input from `/dev/null`, in a folder without
+     `.claude/ralph-loop.local.md` (so no live loop is touched), exits with code 0 and no "bad interpreter".
+     Positive control: the unpatched upstream file, run the same way, fails with "bad interpreter".
 
-   If a check fails: `claude plugin enable` for the 15 entries restores the previous state.
+   If a check fails: `claude plugin enable <name>@claude-plugins-official` for the 15 entries restores the previous
+   state.
 8. At a moment the user chooses, after being told: check the size of `~/.claude/plugins/` and `settings.json`, take an
-   archive of the folder and a copy of the file, run `claude plugin uninstall <name> --scope user` for the 15
-   entries, then `claude plugin list` again. rust-analyzer-lsp is not touched.
+   archive of the folder and a copy of the file, run `claude plugin uninstall <name>@claude-plugins-official
+   --scope user` for the 15 entries, then `claude plugin list` again. The uninstall also deletes each plugin's
+   `~/.claude/plugins/data/<id>/` (they are empty today, and inside the archive). rust-analyzer-lsp is not touched.
 
 Between items 5 and 7, sessions see both copies of each plugin; which one wins is not verified (fact 9). Doing item 7
 soon after the switch keeps that window short.
@@ -201,8 +211,8 @@ step, and the output goes to the user. Nothing is retried until it turns green.
 - Before the disable (step 1, item 7): `nixos-rebuild switch --rollback` restores the system Claude Code and removes
   the home-manager package and links in one go; the old marketplace plugins are still installed and enabled. dothome:
   `git revert`. `/etc/nixos`: the numbered backups.
-- The disable is undone by `claude plugin enable` for the same 15 entries, or by putting back the copy of
-  `settings.json`.
+- The disable is undone by `claude plugin enable <name>@claude-plugins-official` for the same 15 entries, or by
+  putting back the copy of `settings.json`.
 - The uninstall is the one step a rollback cannot undo. The archive of `~/.claude/plugins/` and the copy of
   `settings.json` taken just before it restore the previous state; this is why the item 7 checks must pass before the
   uninstall is offered.
