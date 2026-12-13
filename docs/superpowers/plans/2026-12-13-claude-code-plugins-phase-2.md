@@ -25,7 +25,7 @@
 - Claude Code CLI 2.1.337 (`claude plugin list|details`, `claude -p`), and the heavy-job lock wrapper.
 
 Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac837d`, section "Step 2: the latest plugin versions".
-Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md` at `33ffa21`, with the edits of "Phase 1 revision 2".
+Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md` at `f297a4b`, which holds the edits of "Phase 1 revision 2".
 Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins-phase-2.md`.
 
 ---
@@ -61,7 +61,8 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 3. **Layout, old and new:**
    - No plugin folder holds a symbolic link or a `${CLAUDE_PLUGIN_ROOT}/..`.
    - The 12 marketplace entries (the 11 Anthropic plugins and ralph-loop) have `"source": "./plugins/<name>"` and only description keys, at both revisions.
-   - Every `SKILL.md` is at `skills/<folder>/SKILL.md`.
+   - Every `SKILL.md` that a session can show is at `skills/<folder>/SKILL.md`.
+   - huggingface-skills also holds `SKILL.md` files elsewhere: 10 under `mcp-skills/` at the new revision, and `hf-mcp/skills/hf-mcp/SKILL.md` in the 1.0.1 trees. No manifest names a skills path (fact 2), so Claude Code reads only `skills/` by default, and `plugin-tree.sh` reads only `skills/` too.
 4. **Front matter:**
    - No file has an `engines:` line.
    - A `compatibility:` line appears in huggingface-skills: in one skill before (the folder `transformers.js`), and in two after (`hf-cli` and `transformers-js`).
@@ -70,13 +71,14 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - The Stop hook now runs as `bash "${CLAUDE_PLUGIN_ROOT}/hooks/stop-hook.sh"`.
    - But `commands/ralph-loop.md` still runs the setup script by its path. So the patch of decision 8 is still needed, and it still applies.
 6. **What changed, plugin by plugin.** The component names are read from the files, as `plugin-tree.sh` reads them.
-   - Unchanged (8): claude-code-setup, claude-md-management, code-review, code-simplifier, commit-commands, plugin-dev, pr-review-toolkit and skill-creator.
+   - Same component names (8): claude-code-setup, claude-md-management, code-review, code-simplifier, commit-commands, plugin-dev, pr-review-toolkit and skill-creator.
+   - Six of these still have changed files, counted with `diff -rq` between the two store trees: claude-code-setup 3, code-review 3, commit-commands 2, plugin-dev 11, pr-review-toolkit 5 and skill-creator 3. Among them are skill, agent and command texts. claude-md-management and code-simplifier are the same, file for file.
    - explanatory-output-style: its SessionStart hook now runs the same script through `bash "…"`.
    - hookify: its 4 hook commands gain quotes around the script path. Nothing else changes.
    - ralph-loop: its Stop hook now runs through `bash "…"` (fact 5).
    - security-guidance: it had 1 hook (PreToolUse, `python3 …/security_reminder_hook.py`) and now has 4: PostToolUse, SessionStart, Stop and UserPromptSubmit, each through `bash "${CLAUDE_PLUGIN_ROOT}/hooks/sg-python.sh" …`. See finding 1.
    - superpowers: it loses the agent `code-reviewer` and the commands `brainstorm`, `execute-plan` and `write-plan`, and gains the skill `diagnosing-superpowers`.
-   - huggingface-skills: it loses the agent `AGENTS`, 11 skills and 2 front-matter names, and gains 16 skills. Its MCP server is unchanged. Task 7, step 2 lists them.
+   - huggingface-skills: it loses the agent `AGENTS`, 11 skills and 2 front-matter names, and gains 16 skills. Its MCP server keeps its name and URL, and its `.mcp.json` gains `"type": "http"`. Task 7, step 2 lists them.
 7. **Names a session shows:**
    - Before: 68 for the 14 plugins, 3 of them skills whose front matter gives a second name.
    - After: 69, that is 36 for the 12 Anthropic entries, 15 for superpowers and 18 for huggingface-skills.
@@ -94,10 +96,15 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 ## Findings for the user (reported at Task 8)
 
 1. **security-guidance now installs Python packages when a session starts.**
-   - Its new SessionStart hook runs `ensure_agent_sdk.py`. If the `python3` it finds lacks `claude_agent_sdk`, the script creates a virtualenv `agent-sdk-venv` in the plugin's data folder and installs the SDK there with pip. Its README says this takes about 450 MB.
-   - Today's `python3` (`/etc/profiles/per-user/francois/bin/python3`, 3.14.10) lacks it. So the first new session after the switch would install it; in this plan, that is the probe session of Task 14.
-   - The new hooks also add a model review of the diff at Stop, and an agentic reviewer on `git commit`.
-   - The README names five switches: `SECURITY_GUIDANCE_DISABLE=1`, `ENABLE_CODE_SECURITY_REVIEW=0`, `ENABLE_STOP_REVIEW=0`, `ENABLE_COMMIT_REVIEW=0` and `ENABLE_KEY_SCAN=0`. The script skips the install when its function `llm_reviews_switched_off()` says the model reviews are off. Task 7, step 6 prints the lines that decide this.
+   - Its new SessionStart hook runs `ensure_agent_sdk.py` through `sg-python.sh`, which tries `python3.13` down to `python3.10` first, then `python3`. None of the first four is on the PATH today, so it gets `python3` (`/etc/profiles/per-user/francois/bin/python3`, 3.14.10), which lacks `claude_agent_sdk`.
+   - The script then creates a virtualenv, `agent-sdk-venv`, and installs the SDK into it with pip. Where it cannot create the virtualenv, it installs into a folder `agent-sdk-libs` with `pip --target`.
+   - Both go into the plugin's data folder (`agent_sdk_dir()` in `hooks/_base.py`). Claude Code 2.1.337 names that folder after the plugin's id, `security-guidance@skills-dir`, with the `@` turned into `-`: `~/.claude/plugins/data/security-guidance-skills-dir/`. It makes the folder when a hook of the plugin runs, so the old PreToolUse hook will most likely have made it before the switch; its presence says nothing. Only without a data folder (Claude Code before 2.1.78, or `SECURITY_WARNINGS_STATE_DIR` set) would the install go to `~/.claude/security/`. Task 14 looks for `agent-sdk-*` inside both.
+   - Size: the script's comments say "a few hundred MB", and "about 450 MB" for the installs of versions before 2.0.24. Task 14 measures it.
+   - The hook runs in the background: it first prints `{"async": true, "asyncTimeout": 180000}`, and the session does not wait for it. pip gets 120 s, the hook 180 s.
+   - A failed install is tried again after 10 minutes, the wait doubling after each failure up to 4 hours; after an hour when pip ran out of time; after a day when the build was killed (the README's install line). Deleting `agent-sdk-venv.failed`, `agent-sdk-venv.timeout` and `agent-sdk-venv.cooldown` in that folder lets the next session try again.
+   - The script's own comment says Claude Code stops an unfinished SessionStart hook when a print run (`claude -p`) ends. The probe of Task 14, step 3 is such a run, and it ends after one short answer. So the install may be cut short there, and if that is recorded as a kill, the next try waits a day. Task 14, step 3 waits at most 4 minutes after the probe, then reports what it finds.
+   - The new hooks also add a model review of the diff at Stop, and an agentic review after `git commit` and `git push`. Both send the changed code to a model.
+   - The install is skipped when `llm_reviews_switched_off()` (`hooks/_base.py`) is true, that is when one of these holds: `SECURITY_GUIDANCE_DISABLE` is 1, true, yes or on; `ENABLE_SECURITY_REMINDER=0`; `ENABLE_CODE_SECURITY_REVIEW=0`; or both `ENABLE_STOP_REVIEW=0` and `ENABLE_COMMIT_REVIEW=0`. One of the last two alone, or `ENABLE_KEY_SCAN=0`, does not skip it. The README's table lists five switches and leaves out `ENABLE_SECURITY_REMINDER`. Task 7, step 6 prints the lines that decide this.
    - This conflicts with the user's rule "Python packages go in the project flake as derivations, never in a virtualenv or via pip". See "Spec conflicts".
 2. **The ralph-loop patch stays** (fact 5). Nothing changes, and Task 9 runs the patch test again on the new source.
 
@@ -164,7 +171,7 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
    - Write `"${REV}:path"` with the braces.
    - In this harness `grep` is ugrep. Counts use `grep -c` on one file at a time.
 2. **Logging.** Every check runs as `scripts/run-check.sh "$L" "<label>" [--expect N] -- <check>`.
-   - A red run or a control states the status it must give with `--expect`: 1 for FAIL, 2 for COULD NOT RUN.
+   - A red run or a control states the status it must give with `--expect`: 1 for FAIL, 2 for COULD NOT RUN, and 127 for a script that does not exist yet (bash's status for a missing command, which run-check prints as `COULD NOT RUN (unexpected status)`).
    - run-check then exits 0 when the outcome is as expected, and 1 with `NOT AS EXPECTED` otherwise.
 3. **Stopping.** These outcomes stop the work and go to the user, with the log's last block:
    - FAIL where PASS was expected;
@@ -217,6 +224,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 tail -n 1 "$M/phase-1.log"
 git -C "$R" status --porcelain; echo "porcelain-end"
 B=$(cat "$M/builds/item2/commit"); git -C "$R" merge-base --is-ancestor "$B" HEAD && echo "HEAD descends from the phase 1 build $B"
+PL=$(git -C "$R" log --oneline -1 -- docs/superpowers/plans/2026-12-13-claude-code-plugins-phase-2.md); echo "this plan's last commit: ${PL:-NONE}"
 git -C "$R" log --oneline -5
 ls -ld "$M"; wc -l < "$M/reference/declared-plugins.txt"; ls -A "$M/reference/details-skills-dir" | wc -l
 /home/francois/.claude/skills/heavy-jobs/heavy-job status
@@ -224,9 +232,9 @@ df -h /nix/store "$M"
 ```
 Expected:
 1. `Phase 1 closed <date>`.
-2. Nothing before `porcelain-end`, and this plan already committed.
+2. Nothing before `porcelain-end`.
 3. "HEAD descends from the phase 1 build …".
-4. This plan's commit on top of phase 1's commits.
+4. "this plan's last commit: <sha> docs: …"; NONE means this plan is not committed. Then the last 5 commits, for the report. This plan was committed before phase 1 ran, so phase 1's commits may come after it; the order does not matter.
 5. `drwx------` for `$M`, then `14`, then `14`.
 6. heavy-job: no holder, or a holder whose job is waited for.
 7. At least 50 GB available on both.
@@ -280,9 +288,9 @@ Expected: "the working lock is the committed one".
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: upstream.sh does not exist yet" --expect 2 -- "$R/scripts/upstream.sh" heads "$R/flake.lock" "$M/work/p2-heads-red.txt" superpowers
+"$R/scripts/run-check.sh" "$L" "red: upstream.sh does not exist yet" --expect 127 -- "$R/scripts/upstream.sh" heads "$R/flake.lock" "$M/work/p2-heads-red.txt" superpowers
 ```
-Expected: the command cannot start, counted as COULD NOT RUN, then `as expected`.
+Expected: bash's "No such file or directory" for `upstream.sh`, then `outcome: status 127, COULD NOT RUN (unexpected status), as expected`.
 
 - [ ] **Step 2: Write `scripts/upstream.sh`**
 
@@ -553,9 +561,9 @@ Expected: `create mode 100755 scripts/upstream.sh`, then the commit line.
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: plugin-tree.sh does not exist yet" --expect 2 -- "$R/scripts/plugin-tree.sh" changes "$M/reference/phase-2/trees-old.map" "$M/reference/phase-2/trees-old.map"
+"$R/scripts/run-check.sh" "$L" "red: plugin-tree.sh does not exist yet" --expect 127 -- "$R/scripts/plugin-tree.sh" changes "$M/reference/phase-2/trees-old.map" "$M/reference/phase-2/trees-old.map"
 ```
-Expected: the command cannot start, counted as COULD NOT RUN, then `as expected`.
+Expected: bash's "No such file or directory" for `plugin-tree.sh`, then `outcome: status 127, COULD NOT RUN (unexpected status), as expected`.
 
 - [ ] **Step 2: Add `read_map` to `scripts/lib/common.sh`**
 
@@ -911,9 +919,9 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: check-plugin-sources.sh does not exist yet" --expect 2 -- "$R/scripts/check-plugin-sources.sh" layout "$M/reference/phase-2/trees-old.map"
+"$R/scripts/run-check.sh" "$L" "red: check-plugin-sources.sh does not exist yet" --expect 127 -- "$R/scripts/check-plugin-sources.sh" layout "$M/reference/phase-2/trees-old.map"
 ```
-Expected: the command cannot start, counted as COULD NOT RUN, then `as expected`.
+Expected: bash's "No such file or directory" for `check-plugin-sources.sh`, then `outcome: status 127, COULD NOT RUN (unexpected status), as expected`.
 
 - [ ] **Step 2: Write `scripts/check-plugin-sources.sh`**
 
@@ -1559,7 +1567,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 "$R/scripts/run-check.sh" "$L" "item 2: what changed in each plugin" --expect 1 -- "$R/scripts/plugin-tree.sh" changes "$P2/trees-old.map" "$P2/trees-new.map"
 ```
 Expected: FAIL "6 of 14 plugins changed", then `as expected`. In name order:
-1. claude-code-setup, claude-md-management, code-review, code-simplifier, commit-commands, plugin-dev, pr-review-toolkit and skill-creator: "unchanged", with 1, 2, 1, 1, 3, 11, 7 and 1 lines.
+1. claude-code-setup, claude-md-management, code-review, code-simplifier, commit-commands, plugin-dev, pr-review-toolkit and skill-creator: "unchanged", with 1, 2, 1, 1, 3, 11, 7 and 1 lines. Here "unchanged" means the same component lines; six of these eight have changed files (fact 6).
 2. explanatory-output-style: CHANGED, as many lines before as after. Removed `hook SessionStart ${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh`; added `hook SessionStart bash "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh"`.
 3. hookify: CHANGED, as many lines before as after. 4 hook lines removed and 4 added. Each pair runs the same `python3` script; the new line puts quotes around the script path.
 4. ralph-loop: CHANGED, as many lines before as after. Its Stop hook line now runs the same script through `bash "${CLAUDE_PLUGIN_ROOT}/hooks/stop-hook.sh"`.
@@ -1613,7 +1621,7 @@ grep -n -F 'setup-ralph-loop.sh' "$RL_NEW/commands/ralph-loop.md"
 grep -n -F 'stop-hook.sh' "$RL_NEW/hooks/hooks.json"
 ```
 Expected:
-1. PASS "14 plugin folder(s) self-contained and named as configured (12 marketplace entries read)".
+1. PASS "14 plugin folder(s) self-contained and named as configured (12 marketplace entries read)". An `engines` key on a marketplace entry would show here, as "its marketplace entry also sets: engines", since an entry may carry only description keys. Item 2 reads the manifests and the front matter.
 2. 14 "ok" lines and two information lines, the `compatibility:` lines of `skills/hf-cli` and `skills/transformers-js`. Then PASS.
 3. PASS. 4. PASS.
 5. The command file runs `${CLAUDE_PLUGIN_ROOT}/scripts/setup-ralph-loop.sh` by its path, not through `bash`, so the patch is still needed.
@@ -1623,21 +1631,28 @@ Expected:
 
 ```bash
 P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
-SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map")
-find "$SG_NEW" -type f -printf '%P\n' | LC_ALL=C sort
-f=$(find "$SG_NEW" -name ensure_agent_sdk.py); echo "$f"
-grep -n -E 'venv|pip|llm_reviews_switched_off|ENABLE_|SECURITY_GUIDANCE_DISABLE' "$f"
-grep -n -E 'SECURITY_GUIDANCE_DISABLE|ENABLE_CODE_SECURITY_REVIEW|ENABLE_STOP_REVIEW|ENABLE_COMMIT_REVIEW|ENABLE_KEY_SCAN|MB' "$SG_NEW/README.md"
-command -v python3
+SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); H=$SG_NEW/hooks
+echo "files: $(find "$SG_NEW" -type f | wc -l), under tests/: $(find "$SG_NEW/tests" -type f | wc -l)"; find "$H" -type f -printf '%f\n' | LC_ALL=C sort | tr '\n' ' '; echo
+sed -n '/^def agent_sdk_dir/,/^def agent_sdk_site_dirs/p' "$H/_base.py"
+grep -n -E 'few hundred MB|about 450 MB|unfinished SessionStart|if llm_reviews_switched_off|venv = state_dir / "agent-sdk-venv"|/ "agent-sdk-libs"|^_PIP_TIMEOUT_SEC|^SIGNAL_KILL_COOLDOWN_SEC|"async": True' "$H/ensure_agent_sdk.py"
+grep -n -E 'ensure_agent_sdk|"timeout": 180' "$H/hooks.json"
+grep -n -E '^for cmd in' "$H/sg-python.sh"
+grep -F -- '- The first session installs the Agent SDK' "$SG_NEW/README.md"
+grep -E '^\| `(SECURITY_GUIDANCE_DISABLE|ENABLE_)' "$SG_NEW/README.md"
+for p in python3.13 python3.12 python3.11 python3.10 python3; do printf '%s: %s\n' "$p" "$(command -v "$p" || echo absent)"; done
 python3 -c 'import importlib.util, sys; print(sys.version.split()[0], "claude_agent_sdk present:", importlib.util.find_spec("claude_agent_sdk") is not None)'
 ```
 Expected:
-1. The plugin's files, among them `hooks/sg-python.sh` and `ensure_agent_sdk.py`.
-2. In `ensure_agent_sdk.py`: the virtualenv `agent-sdk-venv` in the plugin data folder, the pip install of `claude_agent_sdk`, and `llm_reviews_switched_off()` with the variables it reads.
-3. In the README: the five switches and the size, about 450 MB.
-4. `/etc/profiles/per-user/francois/bin/python3`, then `3.14.10 claude_agent_sdk present: False`.
+1. `files: 131, under tests/: 110`, then one line with the 17 file names of `hooks/`, among them `_base.py`, `ensure_agent_sdk.py` and `sg-python.sh`.
+2. `agent_sdk_dir()` and `llm_reviews_switched_off()` from `_base.py`, whole: 31 lines, ending with the next `def` line.
+3. In `ensure_agent_sdk.py`, 9 lines, in this order: the cooldown of a day (`24 * 3600`), the `agent-sdk-libs` folder, the comment on a print run that stops an unfinished SessionStart hook, the pip time-out of 120 s, "about 450 MB" for versions before 2.0.24, "a few hundred MB", the skip when the reviews are off, the `agent-sdk-venv` folder, and the line that prints `{"async": True, "asyncTimeout": 180000}`.
+4. In `hooks.json`: the SessionStart command and its `"timeout": 180`.
+5. In `sg-python.sh`: 5 `for cmd in` lines; the first tries `python3.13` down to `python3.10`.
+6. From the README: the install line (the data folder, the retries, the markers), then the 6 switch rows of its table.
+7. `python3.13` to `python3.10`: absent; `python3`: `/etc/profiles/per-user/francois/bin/python3`.
+8. `3.14.10 claude_agent_sdk present: False`.
 
-These lines go into the report as they are.
+If any of these differs, the report says how, next to finding 1. The report gives finding 1 in words, with these lines after it as its evidence.
 
 - [ ] **Step 7: Red runs of the after-switch checks, with no model call**
 
@@ -1651,9 +1666,10 @@ Expected:
    - The 16 are `skill superpowers:diagnosing-superpowers` and 15 of the 16 new huggingface-skills skills.
    - `transformers-js` is not among them, because the old session already shows that name, as the front-matter name of `transformers.js`.
    - If there are 17 WRONG lines, the old session showed only the folder name. Report it; it is not a stop.
-2. FAIL, then `as expected`.
-   - Among the plugins that FAIL: superpowers, huggingface-skills, security-guidance, explanatory-output-style, hookify and ralph-loop.
-   - Any other plugin that FAILs has changed files under unchanged names, for example a reworded skill. The report names it, with its "content differs" lines.
+2. FAIL "12 problem(s) among 14 plugins", then `as expected`.
+   - The 12 that FAIL: the six whose components changed (superpowers, huggingface-skills, security-guidance, explanatory-output-style, hookify and ralph-loop), and the six of fact 6 whose files changed under the same names (claude-code-setup, code-review, commit-commands, plugin-dev, pr-review-toolkit and skill-creator), each with its difference lines.
+   - claude-md-management and code-simplifier PASS: their files are the same at both revisions.
+   - Another split goes into the report as it is; it is not a stop.
 
 - [ ] **Step 8: Write the report for Task 8**
 
@@ -1664,7 +1680,7 @@ Expected:
 - [ ] **Step 1: Report to the user, in this order**
 
 1. The new revisions and their tags (Task 6).
-2. What changed in each plugin (Task 7, step 2), in short sentences.
+2. What changed in each plugin (Task 7, step 2), in short sentences, including the six plugins whose files changed under the same component names (fact 6).
 3. Citations: all present (Task 7, step 4).
 4. Layout, Claude Code version and ralph-loop's first lines: as required (Task 7, step 5).
 5. Finding 1, security-guidance, with the lines read in Task 7, step 6, and its conflict with the user's rule against virtualenvs and pip.
@@ -1802,6 +1818,8 @@ remote=$(git -C "$R" ls-remote origin refs/heads/master | cut -f1); built=$(cat 
 echo "remote $remote"; echo "built  $built"; [ "$remote" = "$built" ] && echo "SAME" || echo "DIFFERENT"
 ```
 Expected: SAME. DIFFERENT stops the work.
+
+Report the push and its check to the user, and wait for the go-ahead before Task 12.
 
 ---
 
@@ -1944,8 +1962,8 @@ Expected:
 `sudo nixos-rebuild switch --flake /etc/nixos#nixos-framework-desktop`
 
 Explain two things:
-- Running Claude Code sessions keep the plugin versions they loaded. New sessions get the new versions.
-- In the first new session, security-guidance's SessionStart hook may install the SDK in a virtualenv with pip (finding 1). This plan's first new session is the probe of Task 14, step 3, which records whether the install happened, and its size.
+- Running Claude Code sessions may keep the plugin versions they loaded. New sessions get the new versions.
+- In the first new session, security-guidance's SessionStart hook may start installing the SDK in a virtualenv with pip, in the background (finding 1). This plan's first new session should be the probe of Task 14, step 3, which waits for the install at most 4 minutes and reports what it finds. A session the user starts before that may run the install instead; Task 14 reports what is there either way.
 
 Wait for the user to say it is done.
 
@@ -1958,6 +1976,8 @@ echo "current $cur"; echo "built   $built"; [ "$cur" = "$built" ] && echo "SAME"
 systemctl show home-manager-francois.service -p Result -p ActiveState -p ExecMainStatus
 ```
 Expected: SAME, and `Result=success` with `ExecMainStatus=0`. Anything else stops the work.
+
+Report both to the user, and wait for the go-ahead before Task 14, whose step 3 starts a session with a model call.
 
 ---
 
@@ -1996,29 +2016,44 @@ Expected:
 
 - [ ] **Step 3: A new session shows all 69 names (one short model call)**
 
-Say first: "This starts one new session, with one short model call. Its SessionStart hooks run, so security-guidance's install, if it happens, happens now."
+Say first: "This starts one new session, with one short model call. Its SessionStart hooks run, so security-guidance's install, if it happens, starts now. After the session, this step waits at most 4 minutes for the install to end."
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-find /home/francois/.claude/plugins/data -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort > "$M/work/p2-data-before.txt"; cat "$M/work/p2-data-before.txt"
+SDK_ROOTS=(/home/francois/.claude/plugins/data /home/francois/.claude/security)
+sdk_scan() { find "$@" -maxdepth 2 -name 'agent-sdk-*' 2>/dev/null | LC_ALL=C sort; }
+sdk_report() { while IFS= read -r v; do du -sh "$v"; if [ -d "$v" ]; then find "$v" -maxdepth 4 -name 'claude_agent_sdk-*.dist-info' -printf '    SDK installed: %f\n'; fi; done; }
+C=$M/work/p2-sdk-control; mkdir -p "$C/data/x-skills-dir/agent-sdk-venv/lib/python3.14/site-packages/claude_agent_sdk-0.0.0.dist-info"; touch "$C/data/x-skills-dir/agent-sdk-venv.cooldown"
+echo "control:"; sdk_scan "$C/data" "$C/security" | sdk_report; rm -r "$C"
+echo "before:"; sdk_scan "${SDK_ROOTS[@]}" | sdk_report
 "$R/scripts/run-check.sh" "$L" "item 3: a new session shows every name of the updated plugins" -- "$R/scripts/probe-session-skills.sh" --require "$P2/session-names-new.txt" "$P2/probe-after-switch.jsonl" "$P2/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-find /home/francois/.claude/plugins/data -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort > "$M/work/p2-data-after.txt"
-echo "new data folders:"; LC_ALL=C comm -13 "$M/work/p2-data-before.txt" "$M/work/p2-data-after.txt" | while IFS= read -r d; do du -sh "/home/francois/.claude/plugins/data/$d"; find "/home/francois/.claude/plugins/data/$d" -mindepth 1 -maxdepth 1; done
+echo "session ended $(date +%T)"
+timeout 240 bash -c 'while [ -n "$(find "$@" -maxdepth 2 -name agent-sdk-venv.building 2>/dev/null)" ]; do sleep 5; done' wait-sdk "${SDK_ROOTS[@]}"; ws=$?
+echo "wait ended $(date +%T), status $ws (0: no build marker left; 124: a build marker is still there)"
+echo "after:"; sdk_scan "${SDK_ROOTS[@]}" | sdk_report
 ```
+If the tool refuses a waiting command in the foreground, run the `timeout 240 …` line in the background and go on when it has ended; it cannot last more than 4 minutes.
 Expected:
-1. The data folders before: as phase 1 left them.
-2. 14 lines "NAME: …; loaded from …" under `/home/francois/.claude/skills`, or the NOTE. Then "required names: 69, shown: 69", then PASS.
-3. The new data folders, if any, with their sizes and contents. Report them as they are. A folder holding `agent-sdk-venv` means the install of finding 1 ran.
+1. `control:`, then three lines: the planted `agent-sdk-venv` with its size, `    SDK installed: claude_agent_sdk-0.0.0.dist-info`, and the planted `agent-sdk-venv.cooldown` with size 0. If one is missing, the scan cannot see an install: stop.
+2. `before:`, with nothing under it. Anything listed goes into the report.
+3. 14 lines "NAME: …; loaded from …" under `/home/francois/.claude/skills`, or the NOTE. Then "required names: 69, shown: 69", then PASS.
+4. The two times, and the wait status, 0 or 124.
+5. `after:`, then each `agent-sdk-*` entry with its size. Read it this way:
+   - `agent-sdk-venv` followed by `SDK installed: claude_agent_sdk-<version>.dist-info`: the install ran to its end.
+   - `agent-sdk-venv` without that line, or `agent-sdk-venv.building` (wait status 124): the install was cut short, or is still running.
+   - `agent-sdk-venv.failed`, `agent-sdk-venv.timeout` or `agent-sdk-venv.cooldown`: a failure the plugin recorded; finding 1 says when it tries again.
+   - `agent-sdk-libs`, with or without the `SDK installed` line: the same, for the `pip --target` way.
+   - Nothing: no install started.
+   None of these stops the work. The report gives the lines as they are, and what they mean.
 
 - [ ] **Step 4: Close phase 2**
 
 ```bash
 M=/home/francois/.local/state/claude-code-plugins-migration
-rm "$M/work/p2-data-before.txt" "$M/work/p2-data-after.txt"
 echo "Phase 2 closed $(date -Is)" >> "$M/phase-2.log"; tail -n 1 "$M/phase-2.log"
 ```
 Report to the user:
 - each item's outcome;
-- the security-guidance data folder, if any, and its size;
+- what step 3 found of security-guidance's install: the `agent-sdk-*` entries, their sizes, whether the SDK is there, and any marker;
 - the backup `/etc/nixos/flake.lock.bak-claude2`;
 - the records folder `$M/reference/phase-2`.
 
@@ -2035,6 +2070,6 @@ Report to the user:
 5. **After the switch:**
    - the user runs `sudo nixos-rebuild switch --rollback`;
    - then stage 4.
-6. **security-guidance's data folder,** if the install ran: the user decides. Its path is in the Task 14 report.
+6. **security-guidance's install,** if it ran: the user decides. Its `agent-sdk-*` entries and their folder are in the Task 14 report (`~/.claude/plugins/data/security-guidance-skills-dir/`, or `~/.claude/security/`).
 
 Phase 3 (serena) is planned separately.
