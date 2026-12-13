@@ -1,0 +1,2250 @@
+# Claude Code and its plugins in home-manager: Implementation Plan, Phase 1
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+>
+> The user's rules come first, whichever skill runs the plan:
+> - Run one task at a time, with its checks. Each task ends with a report, and the next task starts only on a go-ahead.
+> - The gates marked **GATE** wait for the user.
+> - No script chains one step into the next.
+
+**Goal:** Claude Code 2.1.337 and 14 of its plugins come from home-manager, each pinned in `flake.lock` at the revision in use today. The 15 old marketplace entries are disabled, tested against, then uninstalled.
+
+**Architecture:**
+- dothome gets four new flake inputs and one new module, `claude-code.nix`. `flake.nix` passes its inputs to that module through a closure, and `homeModules.fcaddet` imports it.
+- ralph-loop is patched by a small derivation that refuses to build if line 1 of either script is not exactly `#!/bin/bash`.
+- `/etc/nixos` loses its own Claude Code. The user switches.
+- Every check is a script in `scripts/` with three outcomes. Each check is seen failing, or reporting the absent state, before the change it checks.
+
+**Tech stack:**
+- Nix 2.36 flakes, flake-parts, home-manager `8eb1f6c4` (module `programs.claude-code`).
+- bash scripts, with jq taken from the locked nixpkgs.
+- Claude Code CLI 2.1.337 (`claude plugin list|details|disable|enable|uninstall`, `claude -p`).
+- The heavy-job lock wrapper.
+
+Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac837d`. Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md`.
+
+---
+
+## How the spec's items map to tasks
+
+| Spec "Order of step 1" item | Tasks |
+|---|---|
+| 1. Commit the dothome changes locally | 0 to 8 |
+| 2. Checks and captures before anything changes | 9, 10 |
+| 3. Push, after asking | 11 |
+| 4. `/etc/nixos`, then the system build | 12 |
+| 5. The user's switch | 13 |
+| 6. Checks after the switch | 14 |
+| 7. Disable and test | 15 |
+| 8. Uninstall | 16 |
+
+**Order note (not a reorder of the spec):** each check script is written and run red before the change it checks. So the script commits come inside item 1, before the module commits, and the red runs of the after-switch checks happen in Task 9, before the switch.
+
+## Choices on the five open points
+
+1. **Locking at exact revisions while the URLs stay unpinned.**
+   - Mechanism: `flake.nix` names the four inputs without a revision. One `nix flake lock` adds them, with `--override-input <name> github:<owner>/<repo>/<rev>` for each.
+   - Why this works, from nix 2.36.0's source (read at the 2.36.0 tag; the installed nix is 2.36.0, `/nix/store/2k0k60h2bzva1ic8smphmppq7d5fi5s3-nix-2.36.0`):
+     - In `src/libflake/flake.cc`, an input overridden on the command line gets the **flake.nix** reference written as its lock node's `original`: `auto ref = (input2.ref && inputIsOverride) ? *input2.ref : *input.ref;` then `make_ref<LockedNode>(lockedRef, ref, ...)`. The override URL is used only when flake.nix gives no reference. The source comment calls such overrides "sticky unless you use --no-write-lock-file".
+     - An existing lock entry is reused only when its original matches flake.nix and there is no command-line override. So a later plain `nix flake lock` keeps the entry, and `nix flake update <name>` re-resolves it from the unpinned URL.
+     - `nix flake lock --help` says `--override-input` "implies --no-write-lock-file". That holds while the arguments are parsed. `CmdFlakeLock::run()` (and `CmdFlakeUpdate::run()`) in `src/nix/flake.cc` then set `lockFlags.writeLockFile = true`, so `nix flake lock` does write the lock.
+     - Result: the lock holds the exact revision, its `original` stays unpinned, and a later `nix flake update <name>` moves it.
+   - Task 6 proves this on this machine with four checks:
+     - `check-lock-pins.sh` confirms `locked.rev` is exactly the spec's revision for all four inputs.
+     - The same script confirms that none of the four `original` entries carries a `rev`.
+     - A second `nix flake lock` without overrides leaves `flake.lock` byte-identical, which shows the override is sticky.
+     - In a throwaway clone, `nix flake update superpowers` moves superpowers away from `8ea39819` while the other three stay put.
+   - If any of these fails, the work stops and goes to the user. There is no workaround.
+2. **How `claude-code.nix` gets the inputs.**
+   - `claude-code.nix` is a function `{ inputs }: <module>`. `homeModules.fcaddet` imports `(import ./claude-code.nix { inherit inputs; })`.
+   - The closure carries dothome's inputs wherever the module is imported: both standalone configurations, and the NixOS system, which imports `homeModules.fcaddet` from GitHub.
+   - Why not `_module.args` or `extraSpecialArgs`: dothome does not control the system's `home-manager.extraSpecialArgs`, and an `inputs` module argument could clash with a consumer's own.
+3. **The ralph-loop derivation.**
+   - `claude-code/ralph-loop.nix` takes `{ runCommand, src }`. It copies `src`, and for each of the two scripts:
+     - it fails if the file is missing;
+     - it fails if `head -n 1` is not exactly `#!/bin/bash` (a trailing carriage return also fails);
+     - otherwise it rewrites line 1 with `sed`.
+   - `runCommand` runs `buildCommand` only, with no fixup phase, so nothing else rewrites shebangs.
+   - `scripts/test-ralph-loop-patch.sh` builds the real source plus four planted defects, and checks that each defect is refused with the guard's own message. A mutation run then disables the guard to prove the test can go red.
+4. **Where captures go: `/home/francois/.local/state/claude-code-plugins-migration/`, mode 700, outside the repository.**
+   - Contents:
+     - `phase-1.log`, the plan's log;
+     - `reference/`: plugin inventories, declared names, the upstream ralph scripts, lock copies;
+     - `builds/`;
+     - `backups/`: the `settings.json` copies and the plugins archive;
+     - `work/`, deletable.
+   - Why outside the repo:
+     - it is durable, unlike the session scratchpad or a `nix develop` temporary folder;
+     - it holds copies of `settings.json`, so it must never be near a repository that is pushed to GitHub;
+     - it needs no `.gitignore`.
+5. **The byte comparison is `scripts/compare-plugins.sh`.**
+   - `tree` compares one plugin folder with a reference. `linked` compares every configured plugin with its cache copy.
+   - Phase 2 can add a reference mode if it needs one.
+
+## Spec conflicts
+
+None found. These checks are additions, none of which changes a decision:
+- the executable bit is compared along with the bytes;
+- a baseline build at the current commit, so a build failure can be attributed;
+- a check that none of the 14 names is already under `~/.claude/skills`;
+- after the switch, `/run/current-system` must be the system built at Task 12, and `home-manager-francois.service` must have succeeded;
+- the byte comparison is run again through the live links after the switch.
+
+## File structure (dothome)
+
+Most new scripts are checks with three outcomes. Three are tools: `run-check.sh`, `build-configs.sh` and `plugin-action.sh`.
+
+| File | Role |
+|---|---|
+| `scripts/lib/common.sh` | Shared helpers, sourced and not executable: three outcomes, scratch folder, `@FILE` name lists, jq from the locked nixpkgs. |
+| `scripts/run-check.sh` | Runs one check, appends it and its outcome to the log, keeps its status, and handles `--expect` for red runs and controls. |
+| `scripts/build-configs.sh` | Builds `fcaddet`, `f_caddet` and optionally the system, from the committed state. |
+| `scripts/check-lock-pins.sh` | Checks pinned revisions, unpinned originals, follows, absences, and what stayed unchanged since an older lock. |
+| `scripts/compare-plugins.sh` | The byte and mode comparison (open point 5). |
+| `scripts/plugin-details.sh` | Captures and compares `claude plugin details` inventories. |
+| `scripts/check-claude-install.sh` | Where Claude Code comes from: the home-manager evaluation, a built system, or the live `PATH`. |
+| `scripts/test-ralph-loop-patch.sh` and `scripts/test-ralph-loop-patch.nix` | The test of the patch derivation. |
+| `scripts/check-plugin-list.sh` | The `claude plugin list --json` state after the switch, the disable, and the uninstall. |
+| `scripts/test-ralph-stop-hook.sh` | Runs the linked Stop hook by its path, with a positive control. |
+| `scripts/probe-session-skills.sh` | One headless session: the plugin prefixes and plugin folders it reports. |
+| `scripts/plugin-action.sh` | `claude plugin disable|enable|uninstall` over the marketplace entries, stopping at the first failure. |
+| `claude-code/ralph-loop.nix` | The patch derivation. |
+| `claude-code.nix` | The module. |
+| `flake.nix`, `flake.lock` | Four inputs, one import. |
+
+Outside dothome, in Task 12 only: `/etc/nixos/configuration.nix` line 191, `/etc/nixos/flake.nix` lines 19 and 77, and `/etc/nixos/flake.lock`.
+
+## Rules for every task
+
+1. **Shell.** The Bash tool runs zsh.
+   - Start each block with the variables it uses, quote every expansion, and pass lists as `@FILE` to the scripts. Never use `$(cat file)` unquoted.
+   - Never use `path` as a variable name: in zsh it is the `PATH` array. This was measured while writing this plan.
+   - Write `"${REV}:path"` with the braces.
+2. **Logging.** Every check runs through `scripts/run-check.sh "$L" "<label>" [--expect N] -- <check>`.
+   - A red run or a control gives the status it must produce with `--expect`: 1 for FAIL, 2 for COULD NOT RUN.
+   - `run-check` then exits 0 when the outcome is as expected, and 1 with `NOT AS EXPECTED` otherwise.
+3. **Stopping.** These outcomes stop the work and go to the user, with the log's last block: FAIL where PASS was expected, COULD NOT RUN, NOT AS EXPECTED, or a missing outcome line. Nothing is retried until it turns green.
+4. **Heavy jobs.** Every `nix build` other than a fetch runs under `/home/francois/.claude/skills/heavy-jobs/heavy-job run …` with `--uses cpu`, the wrapper outermost.
+   - First run `heavy-job status` and `ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15`.
+   - Jobs with an ETA under 30 minutes: Bash `run_in_background: true`.
+   - Longer jobs: `--detach --log <file>`. Then a background watcher on the wrapper's PID, `while kill -0 <PID> 2>/dev/null; do sleep 60; done; tail -n 5 <log>`. Also read the log directly about every 10 minutes; a watcher's silence is not a result.
+   - The job's outcome is the wrapper's last line, `heavy-job: done, status N`, plus run-check's `outcome:` line.
+   - Add `--session <name>` if the running session has a name; otherwise the session ID is used.
+5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file other than the three lines this plan removes. Compare copies with `cmp` or `sha256sum` only.
+6. **Commits.**
+   - Stage explicit paths, never `-A`.
+   - Check `git diff --cached --summary`: executables show `create mode 100755`.
+   - Every message ends with:
+     ```
+     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+     Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+     ```
+7. **Running scripts.** Scripts are run by their path (their shebang), never as `bash script`.
+
+Constants used below:
+```
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+L=$M/phase-1.log
+C=/home/francois/.claude/plugins/cache/claude-plugins-official
+MP=/home/francois/.claude/plugins/marketplaces/claude-plugins-official
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+```
+
+---
+
+### Task 0: Preflight and the records folder
+
+**Files:** none in the repository. Creates the folder `$M`.
+
+- [ ] **Step 1: State of the repository and the machine**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" status --porcelain; echo "porcelain-end"
+git -C "$R" merge-base --is-ancestor eac837d HEAD && echo "HEAD descends from eac837d"
+git -C "$R" log --oneline -3
+/home/francois/.claude/skills/heavy-jobs/heavy-job status
+df -h /nix/store /home
+```
+Expected:
+- nothing printed before `porcelain-end`, and the saved plan already committed;
+- "HEAD descends from eac837d";
+- at least 50 GB available. Today 1.1 TB is free.
+
+- [ ] **Step 2: The facts this plan relies on are still true**
+
+```bash
+C=/home/francois/.claude/plugins/cache/claude-plugins-official
+readlink -f /run/current-system/sw/bin/claude
+ls -A "$C"
+ls -A /home/francois/.claude/skills
+```
+Expected:
+- `/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/claude`;
+- 16 plugin folders in the cache;
+- in `~/.claude/skills`, only `controlled-comparison`, `expert-debate`, `heavy-jobs`, `orca-screen-reader`, `save-memory`, `synced` and `.trash`.
+
+Anything else stops the work.
+
+- [ ] **Step 3: The records folder and the log**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+mkdir -m 700 "$M"
+mkdir -m 700 "$M/reference" "$M/builds" "$M/backups" "$M/work"
+{ echo "Phase 1 log, Claude Code plugins in home-manager. Started $(date -Is)."; echo "dothome HEAD $(git -C /home/francois/Devel/nix/dothome rev-parse HEAD)"; } > "$M/phase-1.log"
+ls -ld "$M"
+```
+Expected: `drwx------` for `$M`. If `$M` already exists, stop and ask: the folder is never reused silently.
+
+---
+
+### Task 1: Shared helpers, the logging runner, the build script, and the baseline build
+
+**Files:**
+- Create: `scripts/lib/common.sh`
+- Create: `scripts/run-check.sh`
+- Create: `scripts/build-configs.sh`
+
+- [ ] **Step 1: Write `scripts/lib/common.sh`**
+
+```bash
+# shellcheck shell=bash
+# Sourced by the scripts of scripts/. Each one ends in exactly one of three outcomes, never silently:
+#   exit 0  PASS           the checked state is the expected one
+#   exit 1  FAIL           the checked state is wrong or absent
+#   exit 2  COULD NOT RUN  a tool or an input is missing, the usage is wrong, or the script stopped before a verdict
+set -euo pipefail
+
+SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK=""
+_verdict=""
+
+_on_exit() {
+  local status=$?
+  if [ -n "$WORK" ] && [ -d "$WORK" ]; then
+    chmod -R u+w "$WORK" 2>/dev/null || true
+    rm -rf -- "$WORK" || true
+  fi
+  if [ -z "$_verdict" ]; then
+    echo "COULD NOT RUN: $(basename "$0") stopped before reaching a verdict (status $status)" >&2
+    exit 2
+  fi
+}
+trap _on_exit EXIT
+
+pass() { _verdict=pass; echo "PASS: $*"; exit 0; }
+fail() { _verdict=fail; echo "FAIL: $*"; exit 1; }
+could_not_run() { _verdict=could-not-run; echo "COULD NOT RUN: $*" >&2; exit 2; }
+
+# A private scratch folder, removed on exit.
+make_workdir() { if [ -z "$WORK" ]; then WORK="$(mktemp -d)"; fi; }
+
+# Names from the arguments; an argument "@FILE" stands for the names in FILE, one per line. Sets NAMES.
+expand_names() {
+  NAMES=()
+  local a line
+  for a in "$@"; do
+    if [ "${a#@}" != "$a" ]; then
+      [ -r "${a#@}" ] || could_not_run "cannot read the names file ${a#@}"
+      while IFS= read -r line || [ -n "$line" ]; do
+        if [ -n "$line" ]; then NAMES+=("$line"); fi
+      done <"${a#@}"
+    else
+      NAMES+=("$a")
+    fi
+  done
+}
+
+# Without jq on PATH, run the calling script again inside `nix shell`, with the jq of the nixpkgs this flake locks.
+# Call it as: need_jq "$@"
+need_jq() {
+  if command -v jq >/dev/null 2>&1; then return 0; fi
+  [ -z "${_COMMON_JQ_REEXEC:-}" ] || could_not_run "jq is still missing inside nix shell"
+  export _COMMON_JQ_REEXEC=1
+  exec nix shell --inputs-from "$REPO_ROOT" nixpkgs#jq -c "$SCRIPT_PATH" "$@"
+}
+```
+
+- [ ] **Step 2: Write `scripts/run-check.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Run one check, append a header, its whole output and its outcome to a log, and keep its status.
+# Usage: run-check.sh LOG LABEL [--expect STATUS] -- COMMAND [ARGUMENT]...
+#   Without --expect it exits with the command's status: 0 PASS, 1 FAIL, 2 COULD NOT RUN (any other status: 2).
+#   With --expect N (a red run before a change, or a control) it exits 0 when the command's status is N, else 1.
+set -uo pipefail
+usage() { echo "COULD NOT RUN: usage: run-check.sh LOG LABEL [--expect STATUS] -- COMMAND [ARGUMENT]..." >&2; exit 2; }
+[ $# -ge 4 ] || usage
+log=$1 label=$2
+shift 2
+expect=""
+if [ "$1" = --expect ]; then
+  [ $# -ge 4 ] || usage
+  expect=$2
+  shift 2
+fi
+[ "$1" = -- ] || usage
+shift
+[ $# -ge 1 ] || usage
+{
+  echo '---'
+  echo "$(date -Is) $label"
+  printf 'command:'
+  printf ' %q' "$@"
+  echo
+  if [ -n "$expect" ]; then echo "expected status: $expect"; fi
+} >>"$log" || { echo "COULD NOT RUN: cannot write to $log" >&2; exit 2; }
+"$@" 2>&1 | tee -a "$log"
+status=${PIPESTATUS[0]}
+case $status in
+  0) word=PASS ;;
+  1) word=FAIL ;;
+  2) word="COULD NOT RUN" ;;
+  *) word="COULD NOT RUN (unexpected status)" ;;
+esac
+if [ -z "$expect" ]; then
+  echo "outcome: status $status, $word" | tee -a "$log"
+  case $status in 0 | 1 | 2) exit "$status" ;; *) exit 2 ;; esac
+fi
+if [ "$status" = "$expect" ]; then
+  echo "outcome: status $status, $word, as expected" | tee -a "$log"
+  exit 0
+fi
+echo "outcome: status $status, $word, NOT AS EXPECTED (expected $expect)" | tee -a "$log"
+exit 1
+```
+
+- [ ] **Step 3: Write `scripts/build-configs.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Build every configuration that imports homeModules.fcaddet, from the COMMITTED state of this repository.
+# Usage: build-configs.sh OUT_DIR [--system FLAKE NIXOS_CONFIGURATION HM_USER [--with-this-repo]]
+#   Always builds homeConfigurations.fcaddet and homeConfigurations.f_caddet (their activation packages).
+#   --system also builds FLAKE#nixosConfigurations.NIXOS_CONFIGURATION: with its lock file as it is (any lock change
+#   refused), or, with --with-this-repo, its home-fcaddet input overridden by this repository (nothing written).
+# Writes into OUT_DIR, which must not exist: commit (the built commit), NAME.path and NAME.log for each build, and for
+# a system build system-hm.path, the home-manager generation of HM_USER inside that system.
+# Heavy: run it through heavy-job (--uses cpu).
+source "$(dirname "$0")/lib/common.sh"
+
+[ $# -ge 1 ] || could_not_run "usage: build-configs.sh OUT_DIR [--system FLAKE NIXOS_CONFIGURATION HM_USER [--with-this-repo]]"
+out=$1
+shift
+sys_flake="" sys_name="" hm_user="" with_repo=no
+if [ $# -gt 0 ]; then
+  { [ "$1" = --system ] && [ $# -ge 4 ]; } || could_not_run "unexpected arguments: $*"
+  sys_flake=$2 sys_name=$3 hm_user=$4
+  shift 4
+  if [ $# -gt 0 ]; then
+    { [ "$1" = --with-this-repo ] && [ $# -eq 1 ]; } || could_not_run "unexpected arguments: $*"
+    with_repo=yes
+  fi
+fi
+command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
+[ ! -e "$out" ] || could_not_run "$out exists already; every build gets a new folder"
+[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || could_not_run "the working tree of $REPO_ROOT is not clean; only a commit is built"
+mkdir -p "$out"
+git -C "$REPO_ROOT" rev-parse HEAD >"$out/commit"
+echo "commit: $(cat "$out/commit")"
+repo="git+file://$REPO_ROOT"
+failed=()
+build() {  # NAME INSTALLABLE [NIX_ARGUMENT]...
+  local name=$1
+  shift
+  echo "building $name: $1"
+  if nix build --no-link --print-out-paths "$@" >"$out/$name.path" 2>"$out/$name.log"; then
+    echo "built $name: $(cat "$out/$name.path")"
+  else
+    echo "FAILED $name; last lines of $out/$name.log:"
+    tail -n 15 "$out/$name.log" | sed 's/^/    /'
+    failed+=("$name")
+  fi
+}
+build fcaddet "$repo#homeConfigurations.fcaddet.activationPackage"
+build f_caddet "$repo#homeConfigurations.f_caddet.activationPackage"
+if [ -n "$sys_flake" ]; then
+  if [ "$with_repo" = yes ]; then sysargs=(--override-input home-fcaddet "$repo"); else sysargs=(--no-update-lock-file); fi
+  build system "$sys_flake#nixosConfigurations.$sys_name.config.system.build.toplevel" "${sysargs[@]}"
+  if [ -s "$out/system.path" ]; then
+    hm=$(nix eval --raw "$sys_flake#nixosConfigurations.$sys_name.config.home-manager.users.$hm_user.home.activationPackage" "${sysargs[@]}" 2>>"$out/system.log") \
+      || could_not_run "cannot evaluate the home-manager generation of $hm_user (see $out/system.log)"
+    nix-store -q --requisites "$(cat "$out/system.path")" >"$out/system.closure"
+    grep -qxF -- "$hm" "$out/system.closure" || could_not_run "$hm is not in the closure of the built system"
+    echo "$hm" >"$out/system-hm.path"
+    echo "home-manager generation of $hm_user: $hm"
+  fi
+fi
+if [ "${#failed[@]}" -eq 0 ]; then pass "built from commit $(cat "$out/commit") into $out"; fi
+fail "did not build: ${failed[*]} (logs in $out)"
+```
+
+- [ ] **Step 4: Make them executable and run the controls that need a dirty tree**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/run-check.sh" "$R/scripts/build-configs.sh"; chmod 644 "$R/scripts/lib/common.sh"
+"$R/scripts/run-check.sh" "$L" "control: run-check maps an expected FAIL" --expect 1 -- false
+"$R/scripts/run-check.sh" "$L" "control: run-check refuses a call without -- and a command"; echo "status $?"
+"$R/scripts/run-check.sh" "$L" "control: run-check maps status 7 to COULD NOT RUN" -- bash -c 'exit 7'; echo "status $?"
+"$R/scripts/run-check.sh" "$L" "control: build-configs refuses a dirty tree" --expect 2 -- "$R/scripts/build-configs.sh" "$M/builds/control-dirty"
+```
+Expected:
+1. The first command prints `outcome: status 1, FAIL, as expected`.
+2. The second has no `--` and no command. It prints `COULD NOT RUN: usage…`, then `status 2`, and writes nothing to the log.
+3. The third prints `outcome: status 7, COULD NOT RUN (unexpected status)`, then `status 2`.
+4. The fourth prints `COULD NOT RUN: the working tree … is not clean` and `as expected`. `$M/builds/control-dirty` was not created.
+
+- [ ] **Step 5: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add scripts/lib/common.sh scripts/run-check.sh scripts/build-configs.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): three-outcome check helpers, a logging runner and a build script
+
+For the move of Claude Code and its plugins into home-manager
+(docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `create mode 100755` for the two scripts and `100644` for `common.sh`. Nothing before `porcelain-end`.
+
+- [ ] **Step 6: Control that needs a clean tree: an existing output folder is refused**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "control: build-configs refuses an existing folder" --expect 2 -- "$R/scripts/build-configs.sh" "$M/builds"
+```
+Expected: `COULD NOT RUN: … exists already`, then `as expected`.
+
+- [ ] **Step 7: Baseline build of the two standalone configurations (heavy, detached)**
+
+This is the known-good reference: if a later build fails, this run shows whether it failed before the change.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --detach --log "$M/builds/baseline.job.log" --what "dothome: baseline build of fcaddet and f_caddet before the Claude Code change" --eta 40 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 1: baseline build of the standalone configurations" -- "$R/scripts/build-configs.sh" "$M/builds/baseline"
+```
+Then watch the printed wrapper PID as described in rule 4.
+
+Expected:
+- `PASS: built from commit <sha> into …/builds/baseline`;
+- `heavy-job: done, status 0`.
+
+A FAIL is a failure that existed before this work: stop and report it.
+
+- [ ] **Step 8: Control: a failing build reports FAIL (heavy, quick once the baseline is cached)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs control (missing system configuration)" --eta 5 --uses cpu -- "$R/scripts/run-check.sh" "$L" "control: build-configs reports a failed build" --expect 1 -- "$R/scripts/build-configs.sh" "$M/builds/control-fail" --system /etc/nixos no-such-configuration francois
+```
+Run in the background. Expected: `FAILED system`, `FAIL: did not build: system`, then `as expected`.
+
+---
+
+### Task 2: The lock check
+
+**Files:** Create `scripts/check-lock-pins.sh`.
+
+- [ ] **Step 1: Write `scripts/check-lock-pins.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Where a flake.lock pins its inputs.
+# Usage: check-lock-pins.sh LOCKFILE EXPECTATION...
+#   --rev PATH=REV         the input at PATH is locked at exactly REV
+#   --unpinned PATH        its recorded "original" has no rev, so `nix flake update` can move it
+#   --not-flake PATH       it is locked as a non-flake input (flake = false)
+#   --same PATH=OTHER      both resolve to the same lock node (a follows)
+#   --absent PATH          there is no input at PATH
+#   --unchanged-since OLDLOCK [--except PATH | --except-under PATH]...
+#                          every input path of OLDLOCK resolves here to the same locked and original source, except
+#                          PATH itself (--except) or PATH and all under it (--except-under). Added inputs are allowed.
+#                          Node names are ignored: nix renames nodes when it rewrites a lock.
+# PATH is an input path from the root, its segments separated by "/": home-fcaddet/claude-code/nixpkgs.
+source "$(dirname "$0")/lib/common.sh"
+need_jq "$@"
+
+[ $# -ge 2 ] || could_not_run "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)"
+lock=$1
+shift
+[ -r "$lock" ] || could_not_run "cannot read $lock"
+[ "$(jq -r '(.nodes | type) == "object" and (.root | type) == "string"' "$lock")" = true ] \
+  || could_not_run "$lock is not a flake lock file"
+make_workdir
+
+defs='
+def node_at($l; $segs):
+  reduce $segs[] as $s ($l.root;
+    if . == null then null
+    else $l.nodes[.].inputs[$s] as $v
+      | if $v == null then null
+        elif ($v | type) == "string" then $v
+        else node_at($l; $v)
+        end
+    end);
+def paths_from($l; $node; $prefix):
+  ($l.nodes[$node].inputs // {}) | to_entries[]
+  | ($prefix + [.key]) as $p
+  | $p, (if (.value | type) == "string" then paths_from($l; .value; $p) else empty end);
+'
+node_of() { jq -r --arg p "$1" "$defs"'. as $l | node_at($l; $p | split("/")) // "-"' "$lock"; }
+need_value() { if [ $# -lt 2 ] || [ -z "$2" ]; then could_not_run "$1 needs a value"; fi; }
+
+checks=0 problems=0
+ok() { echo "ok: $*"; }
+bad() { echo "WRONG: $*"; problems=$((problems + 1)); }
+
+while [ $# -gt 0 ]; do
+  opt=$1
+  checks=$((checks + 1))
+  case $opt in
+    --rev)
+      need_value "$@"
+      [[ $2 == *=* ]] || could_not_run "--rev needs PATH=REV, not $2"
+      ipath=${2%%=*} want=${2#*=}
+      shift 2
+      node=$(node_of "$ipath")
+      if [ "$node" = - ]; then bad "$ipath is not in $lock"; continue; fi
+      got=$(jq -r --arg n "$node" '.nodes[$n].locked.rev // "-"' "$lock")
+      if [ "$got" = "$want" ]; then ok "$ipath is locked at $got"; else bad "$ipath is locked at $got, expected $want"; fi
+      ;;
+    --unpinned)
+      need_value "$@"
+      ipath=$2
+      shift 2
+      node=$(node_of "$ipath")
+      if [ "$node" = - ]; then bad "$ipath is not in $lock"; continue; fi
+      original=$(jq -c --arg n "$node" '.nodes[$n].original' "$lock")
+      if [ "$(jq -r --arg n "$node" '.nodes[$n].original | has("rev")' "$lock")" = false ]; then
+        ok "$ipath: original $original has no rev"
+      else
+        bad "$ipath: original $original is pinned to a rev"
+      fi
+      ;;
+    --not-flake)
+      need_value "$@"
+      ipath=$2
+      shift 2
+      node=$(node_of "$ipath")
+      if [ "$node" = - ]; then bad "$ipath is not in $lock"; continue; fi
+      if [ "$(jq -r --arg n "$node" '.nodes[$n].flake == false' "$lock")" = true ]; then
+        ok "$ipath is locked as a non-flake input"
+      else
+        bad "$ipath is locked as a flake"
+      fi
+      ;;
+    --same)
+      need_value "$@"
+      [[ $2 == *=* ]] || could_not_run "--same needs PATH=OTHER, not $2"
+      a=${2%%=*} b=${2#*=}
+      shift 2
+      na=$(node_of "$a")
+      nb=$(node_of "$b")
+      if [ "$na" = - ] || [ "$nb" = - ]; then bad "$a ($na) or $b ($nb) is not in $lock"
+      elif [ "$na" = "$nb" ]; then ok "$a and $b are the same node ($na)"
+      else bad "$a is node $na, $b is node $nb"
+      fi
+      ;;
+    --absent)
+      need_value "$@"
+      ipath=$2
+      shift 2
+      node=$(node_of "$ipath")
+      if [ "$node" = - ]; then ok "$ipath is absent"; else bad "$ipath is present (node $node)"; fi
+      ;;
+    --unchanged-since)
+      need_value "$@"
+      old=$2
+      shift 2
+      [ -r "$old" ] || could_not_run "cannot read $old"
+      exact=() under=()
+      while [ $# -gt 0 ]; do
+        case $1 in
+          --except) need_value "$@"; exact+=("$2"); shift 2 ;;
+          --except-under) need_value "$@"; under+=("$2"); shift 2 ;;
+          *) break ;;
+        esac
+      done
+      exact_json=$(printf '%s\n' "${exact[@]}" | jq -Rn '[inputs | select(. != "")]')
+      under_json=$(printf '%s\n' "${under[@]}" | jq -Rn '[inputs | select(. != "")]')
+      total=$(jq -r --slurpfile o "$old" "$defs"'$o[0] as $w | [paths_from($w; $w.root; [])] | unique | length' "$lock")
+      jq -r --slurpfile o "$old" --argjson exact "$exact_json" --argjson under "$under_json" "$defs"'
+        . as $new | $o[0] as $was
+        | [paths_from($was; $was.root; [])] | unique[]
+        | . as $p | ($p | join("/")) as $ps
+        | select(any($exact[]; . == $ps) | not)
+        | select(any($under[]; . as $u | $ps == $u or ($ps | startswith($u + "/"))) | not)
+        | node_at($was; $p) as $wn
+        | select($wn != null)
+        | ($was.nodes[$wn] | {locked, original}) as $before
+        | node_at($new; $p) as $nn
+        | if $nn == null then "\($ps): gone"
+          elif ($new.nodes[$nn] | {locked, original}) != $before
+            then "\($ps): \($before.locked.rev // "-") became \($new.nodes[$nn].locked.rev // "-")"
+          else empty end' "$lock" >"$WORK/changed"
+      if [ -s "$WORK/changed" ]; then
+        bad "since $old: $(paste -sd ';' "$WORK/changed")"
+      else
+        ok "the $total input paths of $old are unchanged (except ${exact[*]:-none}; under ${under[*]:-none})"
+      fi
+      ;;
+    *) could_not_run "unknown expectation $opt" ;;
+  esac
+done
+[ "$checks" -gt 0 ] || could_not_run "no expectation given"
+if [ "$problems" -eq 0 ]; then pass "$checks expectation(s) hold in $lock"; fi
+fail "$problems of $checks expectation(s) do not hold in $lock"
+```
+
+- [ ] **Step 2: Controls against today's dothome lock**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/check-lock-pins.sh"
+K="$R/scripts/check-lock-pins.sh"
+"$R/scripts/run-check.sh" "$L" "control: lock check passes on known facts" -- "$K" "$R/flake.lock" --rev nixpkgs=c555305170f8bdcc9d420912c04cdf3d6d61d08c --rev home-manager=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e --same home-manager/nixpkgs=nixpkgs --same vscode-extensions/nixpkgs=nixpkgs --unpinned home-manager --not-flake nixvim/systems --absent superpowers --unchanged-since "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "control: wrong rev" --expect 1 -- "$K" "$R/flake.lock" --rev nixpkgs=0000000000000000000000000000000000000000
+"$R/scripts/run-check.sh" "$L" "control: nixvim does not follow nixpkgs" --expect 1 -- "$K" "$R/flake.lock" --same nixvim/nixpkgs=nixpkgs
+"$R/scripts/run-check.sh" "$L" "control: nixpkgs is a flake" --expect 1 -- "$K" "$R/flake.lock" --not-flake nixpkgs
+"$R/scripts/run-check.sh" "$L" "control: not a lock file" --expect 2 -- "$K" /etc/hostname --absent x
+"$R/scripts/run-check.sh" "$L" "control: no expectation" --expect 2 -- "$K" "$R/flake.lock"
+```
+Expected:
+1. The first: PASS, 8 expectations.
+2. The next three: FAIL, `as expected`.
+3. The last two: COULD NOT RUN, `as expected`.
+
+- [ ] **Step 3: Planted locks for `--unchanged-since` and `--unpinned`**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+K="$R/scripts/check-lock-pins.sh"
+nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x"' "$R/flake.lock" > "$M/work/planted.lock"
+"$R/scripts/run-check.sh" "$L" "control: unchanged-since sees a changed rev" --expect 1 -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "control: unpinned sees a pinned original" --expect 1 -- "$K" "$M/work/planted.lock" --unpinned home-manager
+"$R/scripts/run-check.sh" "$L" "control: except-under hides only what it names" --expect 1 -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock" --except nixpkgs
+rm "$M/work/planted.lock"
+```
+Expected:
+1. The first FAIL names `nixpkgs`, `home-manager/nixpkgs`, `vscode-extensions/nixpkgs` and `home-manager` (its original changed).
+2. The second FAIL names the pinned original.
+3. The third still fails, on `home-manager/nixpkgs`, `vscode-extensions/nixpkgs` and `home-manager`, because `--except` is exact.
+
+- [ ] **Step 4: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add scripts/check-lock-pins.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): check-lock-pins, where a flake.lock pins its inputs
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+```
+
+---
+
+### Task 3: The plugin comparison (open point 5)
+
+**Files:** Create `scripts/compare-plugins.sh`.
+
+- [ ] **Step 1: Write `scripts/compare-plugins.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Compare plugin folders file by file: content and executable bit, links followed, and Claude Code's runtime files
+# (.in_use, __pycache__) ignored.
+#
+#   compare-plugins.sh tree LINKED REFERENCE [--patched RELPATH UPSTREAM_FILE]...
+#     One plugin. A --patched file is not compared with REFERENCE's copy: line 1 of LINKED's copy must be exactly
+#     "#!/usr/bin/env bash", line 1 of UPSTREAM_FILE exactly "#!/bin/bash", every later line identical, and LINKED's
+#     copy executable.
+#
+#   compare-plugins.sh linked --linked-root DIR --cache-root DIR [--exclude-cache NAME]...
+#                             [--patched NAME RELPATH UPSTREAM_FILE]... NAME|@FILE...
+#     Each NAME: DIR/NAME (a linked plugin) against the single version folder under the cache's NAME/. The NAMEs
+#     (taken from the configuration) must be exactly the cache's plugins minus the --exclude-cache ones.
+source "$(dirname "$0")/lib/common.sh"
+
+list_files() {
+  find -L "$1" \( -name .in_use -o -name __pycache__ \) -prune -o -type f -printf '%P\n' | LC_ALL=C sort
+}
+list_broken_links() {
+  find -L "$1" \( -name .in_use -o -name __pycache__ \) -prune -o -type l -printf '%P\n' | LC_ALL=C sort
+}
+exec_bit() { if [ -x "$1" ]; then echo yes; else echo no; fi; }
+
+cmd_tree() {
+  [ $# -ge 2 ] || could_not_run "usage: compare-plugins.sh tree LINKED REFERENCE [--patched RELPATH UPSTREAM_FILE]..."
+  local linked=$1 ref=$2
+  shift 2
+  [ -d "$linked" ] || could_not_run "no folder at $linked"
+  [ -d "$ref" ] || could_not_run "no folder at $ref"
+  local -A patched=()
+  while [ $# -gt 0 ]; do
+    { [ "$1" = --patched ] && [ $# -ge 3 ]; } || could_not_run "unexpected argument: $1"
+    patched[$2]=$3
+    shift 3
+  done
+  make_workdir
+  list_files "$linked" >"$WORK/linked"
+  list_files "$ref" >"$WORK/ref"
+  [ -s "$WORK/linked" ] || could_not_run "no file under $linked"
+  [ -s "$WORK/ref" ] || could_not_run "no file under $ref"
+  LC_ALL=C comm -23 "$WORK/linked" "$WORK/ref" >"$WORK/only-linked"
+  LC_ALL=C comm -13 "$WORK/linked" "$WORK/ref" >"$WORK/only-ref"
+  LC_ALL=C comm -12 "$WORK/linked" "$WORK/ref" >"$WORK/both"
+  list_broken_links "$linked" >"$WORK/broken"
+  local diffs=0 compared=0 p up
+  while IFS= read -r p; do echo "only in linked: $p"; diffs=$((diffs + 1)); done <"$WORK/only-linked"
+  while IFS= read -r p; do echo "only in reference: $p"; diffs=$((diffs + 1)); done <"$WORK/only-ref"
+  while IFS= read -r p; do echo "broken link in linked: $p"; diffs=$((diffs + 1)); done <"$WORK/broken"
+  while IFS= read -r p; do
+    if [ -n "${patched[$p]+set}" ]; then continue; fi
+    compared=$((compared + 1))
+    if ! cmp -s "$linked/$p" "$ref/$p"; then echo "content differs: $p"; diffs=$((diffs + 1)); fi
+    if [ "$(exec_bit "$linked/$p")" != "$(exec_bit "$ref/$p")" ]; then
+      echo "executable bit differs: $p (linked $(exec_bit "$linked/$p"), reference $(exec_bit "$ref/$p"))"
+      diffs=$((diffs + 1))
+    fi
+  done <"$WORK/both"
+  for p in "${!patched[@]}"; do
+    up=${patched[$p]}
+    [ -r "$up" ] || could_not_run "cannot read the upstream file $up"
+    [ "$(head -n 1 "$up")" = '#!/bin/bash' ] || could_not_run "line 1 of the upstream file $up is not exactly #!/bin/bash"
+    if [ ! -f "$linked/$p" ]; then echo "patched file missing in linked: $p"; diffs=$((diffs + 1)); continue; fi
+    compared=$((compared + 1))
+    if [ "$(head -n 1 "$linked/$p")" != '#!/usr/bin/env bash' ]; then
+      echo "line 1 of $p is not exactly #!/usr/bin/env bash"
+      diffs=$((diffs + 1))
+    fi
+    if ! cmp -s <(tail -n +2 "$linked/$p") <(tail -n +2 "$up"); then
+      echo "after line 1, $p differs from $up"
+      diffs=$((diffs + 1))
+    fi
+    if [ ! -x "$linked/$p" ]; then echo "patched file not executable: $p"; diffs=$((diffs + 1)); fi
+  done
+  if [ "$diffs" -eq 0 ]; then pass "$linked matches $ref ($compared files compared)"; fi
+  fail "$diffs difference(s) between $linked and $ref ($compared files compared)"
+}
+
+cmd_linked() {
+  local root="" cache=""
+  local -a exclude=() p_name=() p_rel=() p_up=() args=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --linked-root) [ $# -ge 2 ] || could_not_run "--linked-root needs a folder"; root=$2; shift 2 ;;
+      --cache-root) [ $# -ge 2 ] || could_not_run "--cache-root needs a folder"; cache=$2; shift 2 ;;
+      --exclude-cache) [ $# -ge 2 ] || could_not_run "--exclude-cache needs a name"; exclude+=("$2"); shift 2 ;;
+      --patched)
+        [ $# -ge 4 ] || could_not_run "--patched needs NAME RELPATH UPSTREAM_FILE"
+        p_name+=("$2"); p_rel+=("$3"); p_up+=("$4"); shift 4 ;;
+      --*) could_not_run "unknown option $1" ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  { [ -n "$root" ] && [ -n "$cache" ]; } || could_not_run "--linked-root and --cache-root are required"
+  [ -d "$root" ] || could_not_run "no folder at $root"
+  [ -d "$cache" ] || could_not_run "no folder at $cache"
+  expand_names "${args[@]}"
+  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
+  make_workdir
+  printf '%s\n' "${NAMES[@]}" | LC_ALL=C sort -u >"$WORK/declared"
+  find "$cache" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort >"$WORK/cache-all"
+  : >"$WORK/excluded"
+  if [ "${#exclude[@]}" -gt 0 ]; then printf '%s\n' "${exclude[@]}" | LC_ALL=C sort -u >"$WORK/excluded"; fi
+  LC_ALL=C comm -23 "$WORK/cache-all" "$WORK/excluded" >"$WORK/expected"
+  local problems=0 unrunnable=0 n i status versions
+  if ! cmp -s "$WORK/declared" "$WORK/expected"; then
+    echo "the configured plugins are not the cache's plugins minus the excluded ones:"
+    LC_ALL=C comm -23 "$WORK/declared" "$WORK/expected" | sed 's/^/  configured, not in the cache: /'
+    LC_ALL=C comm -13 "$WORK/declared" "$WORK/expected" | sed 's/^/  in the cache, not configured: /'
+    problems=$((problems + 1))
+  fi
+  for n in "${NAMES[@]}"; do
+    local -a extra=()
+    for i in "${!p_name[@]}"; do
+      if [ "${p_name[$i]}" = "$n" ]; then extra+=(--patched "${p_rel[$i]}" "${p_up[$i]}"); fi
+    done
+    if [ ! -d "$root/$n" ]; then echo "$n: FAIL, no linked folder at $root/$n"; problems=$((problems + 1)); continue; fi
+    if [ ! -d "$cache/$n" ]; then echo "$n: COULD NOT RUN, not in the cache"; unrunnable=$((unrunnable + 1)); continue; fi
+    find "$cache/$n" -mindepth 1 -maxdepth 1 -type d >"$WORK/versions"
+    versions=$(wc -l <"$WORK/versions")
+    if [ "$versions" -ne 1 ]; then
+      echo "$n: COULD NOT RUN, $versions version folders in $cache/$n"; unrunnable=$((unrunnable + 1)); continue
+    fi
+    status=0
+    "$SCRIPT_PATH" tree "$root/$n" "$(cat "$WORK/versions")" "${extra[@]}" >"$WORK/out" 2>&1 || status=$?
+    sed 's/^/    /' "$WORK/out"
+    case $status in
+      0) echo "$n: PASS" ;;
+      1) echo "$n: FAIL"; problems=$((problems + 1)) ;;
+      *) echo "$n: COULD NOT RUN"; unrunnable=$((unrunnable + 1)) ;;
+    esac
+  done
+  if [ "$unrunnable" -gt 0 ]; then could_not_run "$unrunnable plugin(s) could not be compared ($problems other problem(s))"; fi
+  if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} plugins match their cache copies"; fi
+  fail "$problems problem(s) among ${#NAMES[@]} plugins"
+}
+
+[ $# -ge 1 ] || could_not_run "usage: compare-plugins.sh tree|linked ... (see the head of this script)"
+sub=$1
+shift
+case $sub in
+  tree) cmd_tree "$@" ;;
+  linked) cmd_linked "$@" ;;
+  *) could_not_run "unknown subcommand $sub" ;;
+esac
+```
+
+- [ ] **Step 2: Fetch the reference trees (fetches only)**
+
+```bash
+nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "obra"; repo = "superpowers"; rev = "8ea39819eed74fe2a0338e71789f06b30e953041"; }).outPath'; echo
+nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "obra"; repo = "superpowers"; rev = "eccd45305a06aacccbd1d96f384b30e626a25ca0"; }).outPath'; echo
+nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "anthropics"; repo = "claude-plugins-official"; rev = "d53f6ca4cdb000c671dfdc1c181b021e97c25505"; }).outPath'; echo
+```
+Note the three store paths as `SP8`, `SPE` and `OFF` for the next step.
+
+- [ ] **Step 3: Controls**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+C=/home/francois/.claude/plugins/cache/claude-plugins-official
+chmod 755 "$R/scripts/compare-plugins.sh"; P="$R/scripts/compare-plugins.sh"
+SP8=<path from step 2, first line>; SPE=<second>; OFF=<third>
+"$R/scripts/run-check.sh" "$L" "control: cache superpowers equals the GitHub tree at 8ea39819 (spec fact 4)" -- "$P" tree "$C/superpowers/5.0.5" "$SP8"
+"$R/scripts/run-check.sh" "$L" "control: cache superpowers differs from eccd4530 by five .github files" --expect 1 -- "$P" tree "$C/superpowers/5.0.5" "$SPE"
+"$R/scripts/run-check.sh" "$L" "control: the hand-edited cache ralph-loop is not the patched form" --expect 1 -- "$P" tree "$C/ralph-loop/d53f6ca4cdb0" "$OFF/plugins/ralph-loop" --patched hooks/stop-hook.sh "$OFF/plugins/ralph-loop/hooks/stop-hook.sh" --patched scripts/setup-ralph-loop.sh "$OFF/plugins/ralph-loop/scripts/setup-ralph-loop.sh"
+"$R/scripts/run-check.sh" "$L" "control: two different plugins differ" --expect 1 -- "$P" tree "$C/hookify/d53f6ca4cdb0" "$C/ralph-loop/d53f6ca4cdb0"
+cp -r "$C/ralph-loop/d53f6ca4cdb0" "$M/work/ralph-exec-plant"; chmod -x "$M/work/ralph-exec-plant/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a lost executable bit is seen" --expect 1 -- "$P" tree "$M/work/ralph-exec-plant" "$C/ralph-loop/d53f6ca4cdb0"
+rm -rf "$M/work/ralph-exec-plant"
+"$R/scripts/run-check.sh" "$L" "control: missing folder" --expect 2 -- "$P" tree /nonexistent "$C/hookify/d53f6ca4cdb0"
+"$R/scripts/run-check.sh" "$L" "control: an upstream file without #!/bin/bash cannot serve" --expect 2 -- "$P" tree "$C/ralph-loop/d53f6ca4cdb0" "$C/ralph-loop/d53f6ca4cdb0" --patched hooks/stop-hook.sh "$C/ralph-loop/d53f6ca4cdb0/hooks/stop-hook.sh"
+mkdir "$M/work/empty-root"
+"$R/scripts/run-check.sh" "$L" "control: linked mode sees missing folders and a wrong name set" --expect 1 -- "$P" linked --linked-root "$M/work/empty-root" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp superpowers
+rmdir "$M/work/empty-root"
+```
+Expected:
+1. PASS. If it fails, the GitHub tarball differs from the cache, and fact 4 does not hold for the flake input: stop.
+2. FAIL with exactly five lines, all under `.github/` (`ISSUE_TEMPLATE/…` and `PULL_REQUEST_TEMPLATE.md`), and no other difference.
+3. FAIL: for both scripts, "line 1 … is not exactly #!/usr/bin/env bash" and "after line 1 … differs".
+4. FAIL.
+5. FAIL with exactly one line, `executable bit differs: hooks/stop-hook.sh (linked no, reference yes)`.
+6. COULD NOT RUN.
+7. COULD NOT RUN.
+8. FAIL: 13 "in the cache, not configured" lines, and `superpowers: FAIL, no linked folder`.
+
+- [ ] **Step 4: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add scripts/compare-plugins.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): compare-plugins, file-by-file comparison of plugin folders
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+```
+
+---
+
+### Task 4: Plugin inventories
+
+**Files:** Create `scripts/plugin-details.sh`.
+
+- [ ] **Step 1: Write `scripts/plugin-details.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Capture and compare the component inventories `claude plugin details` prints.
+#   plugin-details.sh capture OUT_DIR MARKETPLACE NAME|@FILE...
+#     Saves `claude plugin details NAME@MARKETPLACE` as OUT_DIR/NAME@MARKETPLACE.txt (never overwrites one) and checks
+#     that each capture holds a component inventory and names NAME@MARKETPLACE.
+#   plugin-details.sh compare REF_DIR REF_MARKETPLACE NEW_DIR NEW_MARKETPLACE NAME|@FILE...
+#     For each NAME the "Component inventory" sections of the two captures must be identical (skill, agent, command,
+#     hook, MCP and LSP names). Description, source and token estimates are not compared.
+source "$(dirname "$0")/lib/common.sh"
+
+clean() { sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\r$//' "$1"; }
+inventory() { clean "$1" | awk '/^Component inventory$/ { on = 1; next } /^Projected token cost$/ { on = 0 } on'; }
+
+cmd_capture() {
+  [ $# -ge 3 ] || could_not_run "usage: plugin-details.sh capture OUT_DIR MARKETPLACE NAME|@FILE..."
+  local out=$1 market=$2 n f status problems=0
+  shift 2
+  expand_names "$@"
+  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
+  command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
+  [ -d "$out" ] || could_not_run "no folder at $out"
+  for n in "${NAMES[@]}"; do
+    [ ! -e "$out/$n@$market.txt" ] || could_not_run "$out/$n@$market.txt exists already; a capture is never overwritten"
+  done
+  make_workdir
+  for n in "${NAMES[@]}"; do
+    f="$out/$n@$market.txt"
+    status=0
+    claude plugin details "$n@$market" >"$f" 2>&1 </dev/null || status=$?
+    clean "$f" >"$WORK/clean"
+    inventory "$f" >"$WORK/inventory"
+    if [ ! -s "$WORK/inventory" ]; then
+      echo "$n@$market: no component inventory (exit status $status); first lines:"
+      head -n 3 "$WORK/clean" | sed 's/^/    /'
+      problems=$((problems + 1))
+    elif ! grep -qF -- "$n@$market" "$WORK/clean"; then
+      echo "$n@$market: the capture does not name $n@$market; its source line: $(grep -m 1 'Source:' "$WORK/clean" || echo none)"
+      problems=$((problems + 1))
+    else
+      echo "$n@$market: captured; $(grep -m 1 'Source:' "$WORK/clean" | sed 's/^ *//'); $(head -n 1 "$WORK/inventory" | sed 's/^ *//')"
+    fi
+  done
+  if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} capture(s) in $out"; fi
+  fail "$problems of ${#NAMES[@]} capture(s) are not usable"
+}
+
+cmd_compare() {
+  [ $# -ge 5 ] || could_not_run "usage: plugin-details.sh compare REF_DIR REF_MARKETPLACE NEW_DIR NEW_MARKETPLACE NAME|@FILE..."
+  local rdir=$1 rmarket=$2 ndir=$3 nmarket=$4 n r f problems=0 unrunnable=0
+  shift 4
+  expand_names "$@"
+  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
+  make_workdir
+  for n in "${NAMES[@]}"; do
+    r="$rdir/$n@$rmarket.txt"
+    f="$ndir/$n@$nmarket.txt"
+    if [ ! -r "$r" ] || [ ! -r "$f" ]; then echo "$n: COULD NOT RUN, $r or $f is missing"; unrunnable=$((unrunnable + 1)); continue; fi
+    inventory "$r" >"$WORK/ref"
+    inventory "$f" >"$WORK/new"
+    if [ ! -s "$WORK/ref" ] || [ ! -s "$WORK/new" ]; then echo "$n: COULD NOT RUN, an inventory is empty"; unrunnable=$((unrunnable + 1)); continue; fi
+    if diff -u --label "$n@$rmarket" --label "$n@$nmarket" "$WORK/ref" "$WORK/new"; then
+      echo "$n: same components"
+    else
+      echo "$n: DIFFERENT components"
+      problems=$((problems + 1))
+    fi
+  done
+  if [ "$unrunnable" -gt 0 ]; then could_not_run "$unrunnable plugin(s) could not be compared"; fi
+  if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} plugin(s) have the same components"; fi
+  fail "$problems of ${#NAMES[@]} plugin(s) differ"
+}
+
+[ $# -ge 1 ] || could_not_run "usage: plugin-details.sh capture|compare ... (see the head of this script)"
+sub=$1
+shift
+case $sub in
+  capture) cmd_capture "$@" ;;
+  compare) cmd_compare "$@" ;;
+  *) could_not_run "unknown subcommand $sub" ;;
+esac
+```
+
+- [ ] **Step 2: Controls**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/plugin-details.sh"; D="$R/scripts/plugin-details.sh"
+mkdir "$M/work/details-control" "$M/work/details-swapped"
+"$R/scripts/run-check.sh" "$L" "control: a missing plugin gives no inventory" --expect 1 -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop superpowers no-such-plugin
+"$R/scripts/run-check.sh" "$L" "control: a capture is never overwritten" --expect 2 -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop
+"$R/scripts/run-check.sh" "$L" "control: a capture equals itself" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-control" claude-plugins-official ralph-loop superpowers
+cp "$M/work/details-control/superpowers@claude-plugins-official.txt" "$M/work/details-swapped/ralph-loop@claude-plugins-official.txt"
+"$R/scripts/run-check.sh" "$L" "control: different inventories differ" --expect 1 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-swapped" claude-plugins-official ralph-loop
+"$R/scripts/run-check.sh" "$L" "control: an empty inventory cannot be compared" --expect 2 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-control" claude-plugins-official no-such-plugin
+rm -r "$M/work/details-control" "$M/work/details-swapped"
+```
+Expected:
+1. FAIL: `ralph-loop` and `superpowers` captured, and their lines show `Skills (3)` and `Skills (17)`. `no-such-plugin`: no component inventory.
+2. COULD NOT RUN.
+3. PASS.
+4. FAIL, with a diff.
+5. COULD NOT RUN.
+
+- [ ] **Step 3: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add scripts/plugin-details.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): plugin-details, capture and compare plugin component inventories
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+```
+
+---
+
+### Task 5: Where Claude Code comes from
+
+**Files:** Create `scripts/check-claude-install.sh`.
+
+- [ ] **Step 1: Write `scripts/check-claude-install.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Where Claude Code comes from.
+#   check-claude-install.sh hm-eval CONFIG EXPECTED_PATH [--names-out FILE] [-- NIX_ARGUMENT...]
+#     CONFIG: a home-manager configuration as a flake attribute path, for example
+#     "git+file:///path/to/dothome#homeConfigurations.fcaddet.config". programs.claude-code must be enabled, its
+#     package must be EXPECTED_PATH and be in home.packages. On PASS, --names-out FILE (which must not exist) receives
+#     the declared plugin names, one per line. NIX_ARGUMENTs go to every `nix eval` (for example --override-input).
+#   check-claude-install.sh toplevel TOPLEVEL EXPECTED_PATH USER both|hm-only
+#     In a built NixOS system: USER's per-user profile has bin/claude from EXPECTED_PATH; with "both" the system
+#     profile (sw/bin/claude) has a claude too, with "hm-only" it has none.
+#   check-claude-install.sh live EXPECTED_PATH VERSION
+#     On this PATH: exactly one claude, /etc/profiles/per-user/<this user>/bin/claude, from EXPECTED_PATH, and
+#     `claude --version` starting with VERSION.
+source "$(dirname "$0")/lib/common.sh"
+need_jq "$@"
+
+problems=0
+ok() { echo "ok: $*"; }
+bad() { echo "WRONG: $*"; problems=$((problems + 1)); }
+verdict() { if [ "$problems" -eq 0 ]; then pass "$1"; fi; fail "$problems problem(s)"; }
+
+cmd_hm_eval() {
+  [ $# -ge 2 ] || could_not_run "usage: check-claude-install.sh hm-eval CONFIG EXPECTED_PATH [--names-out FILE] [-- NIX_ARGUMENT...]"
+  local config=$1 expected=$2 names_out="" got
+  shift 2
+  if [ "${1:-}" = --names-out ]; then
+    [ $# -ge 2 ] || could_not_run "--names-out needs a file"
+    names_out=$2
+    shift 2
+    [ ! -e "$names_out" ] || could_not_run "$names_out exists already"
+  fi
+  if [ $# -gt 0 ]; then
+    [ "$1" = -- ] || could_not_run "unexpected argument: $1"
+    shift
+  fi
+  nixargs=("$@")
+  make_workdir
+  ev() {  # OUTPUT_NAME ATTRIBUTE [EVAL_OPTION]...
+    local file=$1 attr=$2
+    shift 2
+    nix eval "$config.$attr" "$@" "${nixargs[@]}" >"$WORK/$file" 2>"$WORK/err" \
+      || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot evaluate $config.$attr"; }
+  }
+  ev enable programs.claude-code.enable --json
+  [ "$(cat "$WORK/enable")" = true ] || fail "programs.claude-code.enable is $(cat "$WORK/enable") in $config"
+  ev package programs.claude-code.finalPackage --raw
+  got=$(cat "$WORK/package")
+  ev packages home.packages --json --apply 'map (p: p.outPath)'
+  ev names programs.claude-code.plugins --json --apply builtins.attrNames
+  jq -r '.[]' "$WORK/names" >"$WORK/names.txt"
+  echo "package: $got"
+  echo "declared plugins ($(wc -l <"$WORK/names.txt")): $(paste -sd ' ' "$WORK/names.txt")"
+  if [ "$got" = "$expected" ]; then ok "the package is $expected"; else bad "the package is $got, expected $expected"; fi
+  if [ "$(jq --arg p "$got" 'any(.[]; . == $p)' "$WORK/packages")" = true ]; then ok "it is in home.packages"; else bad "$got is not in home.packages"; fi
+  if [ -n "$names_out" ] && [ "$problems" -eq 0 ]; then cp "$WORK/names.txt" "$names_out"; echo "declared names written to $names_out"; fi
+  verdict "home-manager installs $got in $config"
+}
+
+cmd_toplevel() {
+  [ $# -eq 4 ] || could_not_run "usage: check-claude-install.sh toplevel TOPLEVEL EXPECTED_PATH USER both|hm-only"
+  local top=$1 expected=$2 user=$3 mode=$4 r
+  { [ -d "$top/sw/bin" ] && [ -d "$top/etc" ]; } || could_not_run "$top is not a built NixOS system"
+  case $mode in both | hm-only) ;; *) could_not_run "the mode is both or hm-only, not $mode" ;; esac
+  local per="$top/etc/profiles/per-user/$user/bin/claude"
+  if [ -e "$per" ]; then
+    r=$(readlink -f "$per")
+    case $r in
+      "$expected"/*) ok "the per-user profile of $user has claude from $expected" ;;
+      *) bad "the per-user profile of $user has claude from $r, expected $expected" ;;
+    esac
+  else
+    bad "the per-user profile of $user has no claude"
+  fi
+  if [ -e "$top/sw/bin/claude" ]; then
+    r=$(readlink -f "$top/sw/bin/claude")
+    if [ "$mode" = both ]; then ok "the system profile has claude too ($r)"; else bad "the system profile still has claude ($r)"; fi
+  else
+    if [ "$mode" = hm-only ]; then ok "the system profile has no claude"; else bad "the system profile has no claude"; fi
+  fi
+  verdict "$top: Claude Code installed as '$mode' expects"
+}
+
+cmd_live() {
+  [ $# -eq 2 ] || could_not_run "usage: check-claude-install.sh live EXPECTED_PATH VERSION"
+  local expected=$1 version=$2 me r v
+  me=$(id -un)
+  local want="/etc/profiles/per-user/$me/bin/claude"
+  local -a found=()
+  mapfile -t found < <(type -a -P claude || true)
+  [ "${#found[@]}" -gt 0 ] || fail "no claude on PATH"
+  printf 'on PATH: %s\n' "${found[@]}"
+  if [ "${#found[@]}" -eq 1 ] && [ "${found[0]}" = "$want" ]; then ok "the only claude on PATH is $want"; else bad "expected only $want on PATH"; fi
+  r=$(readlink -f "${found[0]}")
+  case $r in "$expected"/*) ok "it runs $r" ;; *) bad "the first claude runs $r, expected under $expected" ;; esac
+  v=$("${found[0]}" --version 2>&1 </dev/null || true)
+  case $v in "$version "* | "$version") ok "version: $v" ;; *) bad "version: $v, expected $version" ;; esac
+  verdict "Claude Code $version comes only from home-manager"
+}
+
+[ $# -ge 1 ] || could_not_run "usage: check-claude-install.sh hm-eval|toplevel|live ... (see the head of this script)"
+sub=$1
+shift
+case $sub in
+  hm-eval) cmd_hm_eval "$@" ;;
+  toplevel) cmd_toplevel "$@" ;;
+  live) cmd_live "$@" ;;
+  *) could_not_run "unknown subcommand $sub" ;;
+esac
+```
+
+- [ ] **Step 2: Red runs and controls (today nothing comes from home-manager)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+chmod 755 "$R/scripts/check-claude-install.sh"; I="$R/scripts/check-claude-install.sh"
+"$R/scripts/run-check.sh" "$L" "red: the running system is not hm-only" --expect 1 -- "$I" toplevel /run/current-system "$CC" francois hm-only
+"$R/scripts/run-check.sh" "$L" "red: the running system has no per-user claude" --expect 1 -- "$I" toplevel /run/current-system "$CC" francois both
+"$R/scripts/run-check.sh" "$L" "red: live PATH runs the system claude" --expect 1 -- "$I" live "$CC" 2.1.337
+"$R/scripts/run-check.sh" "$L" "red: fcaddet does not enable programs.claude-code" --expect 1 -- "$I" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC"
+"$R/scripts/run-check.sh" "$L" "control: not a system" --expect 2 -- "$I" toplevel /nonexistent "$CC" francois hm-only
+"$R/scripts/run-check.sh" "$L" "control: a configuration that does not exist" --expect 2 -- "$I" hm-eval "git+file://$R#homeConfigurations.nobody.config" "$CC"
+```
+Expected:
+1. FAIL: the per-user profile has no claude, and the system profile still has claude.
+2. FAIL: the per-user profile has no claude, while the system profile check is ok.
+3. FAIL: `on PATH: /run/current-system/sw/bin/claude`, "expected only /etc/profiles/per-user/francois/bin/claude"; the version check is ok.
+4. FAIL: `programs.claude-code.enable is false`.
+5. COULD NOT RUN.
+6. COULD NOT RUN.
+
+- [ ] **Step 3: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add scripts/check-claude-install.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): check-claude-install, where Claude Code comes from
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+```
+
+---
+
+### Task 6: The four flake inputs, locked at the spec's revisions (open point 1)
+
+**Files:**
+- Modify: `flake.nix` (the `inputs` block)
+- Modify: `flake.lock`
+
+- [ ] **Step 1: Save today's lock and run the red check**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+git -C "$R" show HEAD:flake.lock > "$M/reference/dothome-flake.lock.before-inputs"
+cmp "$M/reference/dothome-flake.lock.before-inputs" "$R/flake.lock" && echo "saved copy equals the working lock"
+"$R/scripts/run-check.sh" "$L" "red: the four inputs are not locked yet" --expect 1 -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 --rev claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3
+```
+Expected: FAIL, four lines "… is not in …flake.lock", then `as expected`.
+
+- [ ] **Step 2: Add the inputs to `flake.nix`**
+
+Insert after the line `    flake-parts.url = "github:hercules-ci/flake-parts";`:
+```nix
+    # Claude Code and its plugins (claude-code.nix). Pinned by flake.lock only: `nix flake update <name>` moves one.
+    claude-code.url = "github:sadjow/claude-code-nix";
+    claude-code.inputs.nixpkgs.follows = "nixpkgs";
+    superpowers.url = "github:obra/superpowers";
+    superpowers.flake = false;
+    claude-plugins-official.url = "github:anthropics/claude-plugins-official";
+    claude-plugins-official.flake = false;
+    huggingface-skills.url = "github:huggingface/skills";
+    huggingface-skills.flake = false;
+```
+
+- [ ] **Step 3: Lock them at the exact revisions (fetches only)**
+
+```bash
+nix flake lock /home/francois/Devel/nix/dothome \
+  --override-input claude-code github:sadjow/claude-code-nix/1d5632bc351b8adf13b8f04ca828da77ca5a9011 \
+  --override-input superpowers github:obra/superpowers/8ea39819eed74fe2a0338e71789f06b30e953041 \
+  --override-input claude-plugins-official github:anthropics/claude-plugins-official/d53f6ca4cdb000c671dfdc1c181b021e97c25505 \
+  --override-input huggingface-skills github:huggingface/skills/73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3
+```
+Expected: "Added input" lines for `claude-code`, `claude-code/nixpkgs` (follows `nixpkgs`), `claude-code/systems`, `claude-plugins-official`, `huggingface-skills` and `superpowers`.
+
+- [ ] **Step 4: Green: revisions, unpinned originals, follows, non-flake, nothing else moved**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "Task 6: the four inputs are locked where the spec says" -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" \
+  --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 \
+  --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 \
+  --rev claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 \
+  --rev huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3 \
+  --unpinned claude-code --unpinned superpowers --unpinned claude-plugins-official --unpinned huggingface-skills \
+  --not-flake superpowers --not-flake claude-plugins-official --not-flake huggingface-skills \
+  --same claude-code/nixpkgs=nixpkgs \
+  --unchanged-since "$M/reference/dothome-flake.lock.before-inputs"
+```
+Expected: PASS, 13 expectations.
+- If an `--unpinned` line is WRONG, the override was recorded as the original. That is the case point 1 cannot handle: stop, and report it as a Spec conflict.
+- If `--unchanged-since` fails, an existing input moved: stop.
+
+- [ ] **Step 5: Stability: a second plain `nix flake lock` changes nothing**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "Task 6: the lock is stable under a plain nix flake lock (overrides sticky)" -- bash -c 'set -u; a=$(sha256sum "$1/flake.lock") || exit 2; nix flake lock "$1" || exit 2; b=$(sha256sum "$1/flake.lock") || exit 2; echo "before: $a"; echo "after:  $b"; [ "$a" = "$b" ] && { echo "PASS: unchanged"; exit 0; }; echo "FAIL: nix flake lock rewrote the lock"; exit 1' _ "$R"
+```
+Expected: PASS: unchanged.
+
+- [ ] **Step 6: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add flake.nix flake.lock
+git -C "$R" diff --cached --stat
+git -C "$R" commit -F - <<'EOF'
+feat(flake): pin claude-code and the plugin sources as inputs
+
+claude-code (sadjow/claude-code-nix, nixpkgs follows) at 1d5632bc, the revision the system uses today;
+superpowers at 8ea39819, claude-plugins-official at d53f6ca4 and huggingface/skills at 73246ad6, the
+revisions the plugin cache copies equal (design, fact 4). Locked with --override-input, so flake.nix
+stays unpinned and `nix flake update <name>` moves one input.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+```
+
+- [ ] **Step 7: Control: `nix flake update` moves one input and only that one (in a throwaway clone)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+git clone -q "$R" "$M/work/update-control"
+nix flake update superpowers --flake "$M/work/update-control"
+"$R/scripts/run-check.sh" "$L" "control: nix flake update superpowers moves superpowers" --expect 1 -- "$R/scripts/check-lock-pins.sh" "$M/work/update-control/flake.lock" --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041
+"$R/scripts/run-check.sh" "$L" "control: and leaves the three others" -- "$R/scripts/check-lock-pins.sh" "$M/work/update-control/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3
+rm -rf "$M/work/update-control"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. The first FAIL shows superpowers at a newer revision, `522986da…` on 2026-12-13.
+2. The second: PASS.
+3. The real repository is clean.
+
+---
+
+### Task 7: The ralph-loop patch, test first (open point 3)
+
+**Files:**
+- Create: `scripts/test-ralph-loop-patch.sh`
+- Create: `scripts/test-ralph-loop-patch.nix`
+- Create: `claude-code/ralph-loop.nix`
+
+- [ ] **Step 1: Write `scripts/test-ralph-loop-patch.nix`**
+
+```nix
+# The test set of scripts/test-ralph-loop-patch.sh. `real` is ralph-loop patched from the locked upstream; each
+# `plant-*` is that upstream with one defect planted, which claude-code/ralph-loop.nix must refuse to build.
+{ repo }:
+let
+  dothome = builtins.getFlake "git+file://${repo}";
+  pkgs = dothome.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  upstream = "${dothome.inputs.claude-plugins-official}/plugins/ralph-loop";
+  patch = src: pkgs.callPackage (/. + "${repo}/claude-code/ralph-loop.nix") { inherit src; };
+  # upstream, with line 1 of SCRIPT replaced by FIRSTLINE
+  withFirstLine = name: script: firstLine: pkgs.runCommand "ralph-loop-plant-${name}" { } ''
+    cp -r ${upstream} $out
+    chmod -R u+w $out
+    { printf '%s\n' ${pkgs.lib.escapeShellArg firstLine}; tail -n +2 ${upstream}/${script}; } > $out/${script}
+  '';
+  # upstream, without SCRIPT
+  without = name: script: pkgs.runCommand "ralph-loop-plant-${name}" { } ''
+    cp -r ${upstream} $out
+    chmod -R u+w $out
+    rm $out/${script}
+  '';
+in
+{
+  inherit upstream;
+  real = patch upstream;
+  plant-stop-hook-env = patch (withFirstLine "stop-hook-env" "hooks/stop-hook.sh" "#!/usr/bin/env bash");
+  plant-setup-sh = patch (withFirstLine "setup-sh" "scripts/setup-ralph-loop.sh" "#!/bin/sh");
+  plant-stop-hook-crlf = patch (withFirstLine "stop-hook-crlf" "hooks/stop-hook.sh" "#!/bin/bash\r");
+  plant-setup-missing = patch (without "setup-missing" "scripts/setup-ralph-loop.sh");
+}
+```
+
+- [ ] **Step 2: Write `scripts/test-ralph-loop-patch.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Test claude-code/ralph-loop.nix: it rewrites line 1 of ralph-loop's two scripts to #!/usr/bin/env bash, changes
+# nothing else, and refuses to build when a line 1 is not exactly #!/bin/bash or a script is missing.
+# It builds small derivations: run it through heavy-job (--uses cpu).
+source "$(dirname "$0")/lib/common.sh"
+[ $# -eq 0 ] || could_not_run "usage: test-ralph-loop-patch.sh (no argument)"
+command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
+impl="$REPO_ROOT/claude-code/ralph-loop.nix"
+[ -f "$impl" ] || fail "$impl does not exist"
+make_workdir
+set_expr="(import $REPO_ROOT/scripts/test-ralph-loop-patch.nix { repo = \"$REPO_ROOT\"; })"
+for a in real plant-stop-hook-env plant-setup-sh plant-stop-hook-crlf plant-setup-missing; do
+  nix eval --impure --raw --expr "$set_expr.$a.drvPath" >/dev/null 2>"$WORK/eval.log" \
+    || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "the test set does not evaluate ($a)"; }
+done
+upstream=$(nix eval --impure --raw --expr "$set_expr.upstream" 2>"$WORK/eval.log") \
+  || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "cannot evaluate the upstream path"; }
+build() { nix build --impure --no-link --print-out-paths --expr "$set_expr.$1" >"$WORK/$1.out" 2>"$WORK/$1.log"; }
+problems=0
+if build real; then
+  status=0
+  "$REPO_ROOT/scripts/compare-plugins.sh" tree "$(cat "$WORK/real.out")" "$upstream" \
+    --patched hooks/stop-hook.sh "$upstream/hooks/stop-hook.sh" \
+    --patched scripts/setup-ralph-loop.sh "$upstream/scripts/setup-ralph-loop.sh" || status=$?
+  case $status in
+    0) echo "ok: real builds, and differs from upstream only by line 1 of the two scripts" ;;
+    1) echo "WRONG: real differs from upstream beyond line 1 of the two scripts"; problems=$((problems + 1)) ;;
+    *) could_not_run "compare-plugins.sh could not compare real with upstream" ;;
+  esac
+else
+  echo "WRONG: real does not build; last lines:"
+  tail -n 20 "$WORK/real.log" | sed 's/^/    /'
+  problems=$((problems + 1))
+fi
+refused() {  # ATTRIBUTE GUARD_MESSAGE
+  if build "$1"; then
+    echo "WRONG: $1 built; the patch did not refuse it"
+    problems=$((problems + 1))
+  elif grep -qF -- "$2" "$WORK/$1.log"; then
+    echo "ok: $1 refused: $2"
+  else
+    echo "WRONG: $1 failed without the guard's message ($2); last lines:"
+    tail -n 20 "$WORK/$1.log" | sed 's/^/    /'
+    problems=$((problems + 1))
+  fi
+}
+refused plant-stop-hook-env "ralph-loop: line 1 of hooks/stop-hook.sh is not exactly #!/bin/bash"
+refused plant-setup-sh "ralph-loop: line 1 of scripts/setup-ralph-loop.sh is not exactly #!/bin/bash"
+refused plant-stop-hook-crlf "ralph-loop: line 1 of hooks/stop-hook.sh is not exactly #!/bin/bash"
+refused plant-setup-missing "ralph-loop: scripts/setup-ralph-loop.sh is missing"
+if [ "$problems" -eq 0 ]; then pass "the ralph-loop patch rewrites exactly line 1 and refuses the 4 planted defects"; fi
+fail "$problems problem(s) with the ralph-loop patch"
+```
+
+- [ ] **Step 3: Red run (the derivation does not exist; nothing is built, so no lock is needed)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/test-ralph-loop-patch.sh"; chmod 644 "$R/scripts/test-ralph-loop-patch.nix"
+"$R/scripts/run-check.sh" "$L" "red: the ralph-loop patch does not exist" --expect 1 -- "$R/scripts/test-ralph-loop-patch.sh"
+```
+Expected: `FAIL: …/claude-code/ralph-loop.nix does not exist`, then `as expected`.
+
+- [ ] **Step 4: Commit the test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add scripts/test-ralph-loop-patch.sh scripts/test-ralph-loop-patch.nix
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+test(claude-code): the ralph-loop patch test, before the patch
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+```
+
+- [ ] **Step 5: Write `claude-code/ralph-loop.nix`**
+
+```nix
+# ralph-loop runs its two scripts by their path, and both start with #!/bin/bash, which NixOS does not have (/bin holds
+# only sh). This copy rewrites line 1 of each to #!/usr/bin/env bash and changes nothing else. It refuses to build when
+# a script is missing or its line 1 is anything but exactly #!/bin/bash, so an upstream change cannot leave a script
+# silently unpatched. Tested by scripts/test-ralph-loop-patch.sh.
+{ runCommand, src }:
+runCommand "claude-plugin-ralph-loop" { } ''
+  cp -r ${src} $out
+  chmod -R u+w $out
+  for script in hooks/stop-hook.sh scripts/setup-ralph-loop.sh; do
+    if [ ! -f "$out/$script" ]; then
+      echo "ralph-loop: $script is missing from ${src}" >&2
+      exit 1
+    fi
+    first=$(head -n 1 "$out/$script")
+    if [ "$first" != '#!/bin/bash' ]; then
+      echo "ralph-loop: line 1 of $script is not exactly #!/bin/bash (it is: $first)" >&2
+      exit 1
+    fi
+    sed -i '1s|.*|#!/usr/bin/env bash|' "$out/$script"
+  done
+''
+```
+
+- [ ] **Step 6: Green (heavy, small builds, background)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: ralph-loop patch test (five small builds)" --eta 5 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 7: the ralph-loop patch test" -- "$R/scripts/test-ralph-loop-patch.sh"
+```
+Expected: one `ok: real builds…` line, four `ok: … refused: …` lines, and PASS.
+
+- [ ] **Step 7: Commit the derivation**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add claude-code/ralph-loop.nix
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(claude-code): ralph-loop with #!/usr/bin/env bash on its two scripts
+
+Refuses to build when a line 1 is not exactly #!/bin/bash, so an upstream change cannot leave a script
+unpatched (design, decision 8).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+```
+
+- [ ] **Step 8: Mutation: with the guard TEMPORARILY disabled, the test must go red**
+
+This is a planted defect, not a fix. The production file must come back byte-identical to the commit; the script restores it in its EXIT trap. Write `$M/work/mutate-ralph-guard.sh`:
+```bash
+#!/usr/bin/env bash
+# TEMPORARY mutation: disables the line-1 guard of claude-code/ralph-loop.nix, runs the test (it must FAIL), and
+# restores the committed file whatever happens. The production file must come back byte-identical to the commit.
+set -euo pipefail
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+f="$R/claude-code/ralph-loop.nix"
+bak="$M/work/ralph-loop.nix.committed"
+cp "$f" "$bak"
+trap 'cp "$bak" "$f"; if git -C "$R" diff --quiet -- claude-code/ralph-loop.nix; then echo "restored: claude-code/ralph-loop.nix equals the commit"; else echo "RESTORE FAILED: claude-code/ralph-loop.nix differs from the commit" >&2; fi' EXIT
+old="    if [ \"\$first\" != '#!/bin/bash' ]; then"
+new="    if false; then # TEMPORARY mutation"
+awk -v old="$old" -v new="$new" '$0 == old { print new; n++; next } { print } END { exit (n == 1 ? 0 : 3) }' "$bak" >"$M/work/ralph-loop.nix.mutated"
+cp "$M/work/ralph-loop.nix.mutated" "$f"
+echo "planted lines: $(grep -c 'TEMPORARY mutation' "$f")"
+"$R/scripts/run-check.sh" "$M/phase-1.log" "mutation: the ralph-loop test with the line-1 guard TEMPORARILY disabled" --expect 1 -- "$R/scripts/test-ralph-loop-patch.sh"
+```
+Run it:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/mutate-ralph-guard.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: ralph-loop patch mutation test" --eta 5 --uses cpu -- "$M/work/mutate-ralph-guard.sh"
+git -C /home/francois/Devel/nix/dothome status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. `planted lines: 1`.
+2. The test fails:
+   - `WRONG: plant-stop-hook-env built`;
+   - `WRONG: plant-setup-sh built`;
+   - `WRONG: plant-stop-hook-crlf built`;
+   - `ok: plant-setup-missing refused` (the missing-file guard is still there).
+3. `as expected`, then `restored: claude-code/ralph-loop.nix equals the commit`.
+4. A clean tree.
+
+If the mutation run reports PASS, the test cannot see the defect: stop.
+
+---
+
+### Task 8: The module (end of spec item 1)
+
+**Files:**
+- Create: `claude-code.nix`
+- Modify: `flake.nix` (the `homeModules.fcaddet` imports)
+
+- [ ] **Step 1: Red run again, right before the change**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+"$R/scripts/run-check.sh" "$L" "red: fcaddet does not enable programs.claude-code (before the module)" --expect 1 -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC"
+```
+Expected: FAIL `programs.claude-code.enable is false`, then `as expected`.
+
+- [ ] **Step 2: Write `claude-code.nix`**
+
+```nix
+# Claude Code and its plugins, each pinned by flake.lock: `nix flake update <input>` moves one deliberately.
+# Design: docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md.
+# flake.nix passes its inputs here, so this module carries them wherever homeModules.fcaddet is imported (the
+# standalone configurations and the NixOS system alike).
+{ inputs }:
+{ lib, pkgs, ... }:
+let
+  official = inputs.claude-plugins-official;
+  # Anthropic plugins linked as they are: plugins/<name> of the claude-plugins-official input.
+  officialPlugins = [
+    "code-review"
+    "code-simplifier"
+    "commit-commands"
+    "security-guidance"
+    "claude-md-management"
+    "pr-review-toolkit"
+    "skill-creator"
+    "claude-code-setup"
+    "explanatory-output-style"
+    "plugin-dev"
+    "hookify"
+  ];
+in
+{
+  programs.claude-code = {
+    enable = true;
+    package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    # Each attribute name equals the plugin's manifest name.
+    plugins = lib.genAttrs officialPlugins (name: "${official}/plugins/${name}") // {
+      superpowers = "${inputs.superpowers}";
+      huggingface-skills = "${inputs.huggingface-skills}";
+      ralph-loop = pkgs.callPackage ./claude-code/ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };
+    };
+  };
+}
+```
+
+- [ ] **Step 3: Import it in `flake.nix`**
+
+In `homeModules.fcaddet`, after the line `    ./screen-reader.nix`, add:
+```nix
+    (import ./claude-code.nix { inherit inputs; })
+```
+Then stage `claude-code.nix`, so the git flake sees the new file:
+```bash
+git -C /home/francois/Devel/nix/dothome add claude-code.nix flake.nix
+```
+
+- [ ] **Step 4: Green for both standalone configurations (evaluation only)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+"$R/scripts/run-check.sh" "$L" "Task 8: fcaddet installs Claude Code from home-manager" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "Task 8: f_caddet installs Claude Code from home-manager" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.f_caddet.config" "$CC"
+"$R/scripts/run-check.sh" "$L" "control: a wrong expected package is seen" --expect 1 -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" /nix/store/00000000000000000000000000000000-claude-code-0
+wc -l < "$M/reference/declared-plugins.txt"
+```
+Expected:
+1. PASS. `package: /nix/store/5rdrzwnhs…-claude-code-2.1.337`, and 14 declared plugins in sorted order: `claude-code-setup claude-md-management code-review code-simplifier commit-commands explanatory-output-style hookify huggingface-skills plugin-dev pr-review-toolkit ralph-loop security-guidance skill-creator superpowers`.
+2. PASS.
+3. FAIL, then `as expected`.
+4. `14`.
+
+A different package path means fact 3 does not hold through this input: stop.
+
+- [ ] **Step 5: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add claude-code.nix flake.nix
+git -C "$R" diff --cached --stat
+git -C "$R" commit -F - <<'EOF'
+feat(claude-code): Claude Code and 14 plugins from home-manager
+
+programs.claude-code with the sadjow flake's package and 14 plugins linked from the pinned inputs:
+superpowers, huggingface-skills, 11 Anthropic plugins as they are, and ralph-loop patched.
+flake.nix passes its inputs to the module through a closure.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+
+---
+
+### Task 9: The after-switch checks, written and red now (spec item 2, part 1)
+
+**Files:**
+- Create: `scripts/check-plugin-list.sh`
+- Create: `scripts/test-ralph-stop-hook.sh`
+- Create: `scripts/probe-session-skills.sh`
+- Create: `scripts/plugin-action.sh`
+
+- [ ] **Step 1: Write `scripts/check-plugin-list.sh`**
+
+```bash
+#!/usr/bin/env bash
+# What `claude plugin list --json` reports at each stage of the move to home-manager.
+# Usage: check-plugin-list.sh after-switch|after-disable|after-uninstall DECLARED_NAMES_FILE
+#   Every mode: each declared NAME@skills-dir is listed once and enabled; rust-analyzer-lsp@claude-plugins-official
+#   stays enabled at user scope and in its three projects; cc-plugin-you-should-know@builtin stays enabled.
+#   The marketplace entries are NAME@claude-plugins-official at user scope for each declared NAME, plus serena:
+#     after-switch     all listed and enabled
+#     after-disable    all listed and disabled
+#     after-uninstall  none listed, at any scope
+source "$(dirname "$0")/lib/common.sh"
+need_jq "$@"
+
+[ $# -eq 2 ] || could_not_run "usage: check-plugin-list.sh after-switch|after-disable|after-uninstall DECLARED_NAMES_FILE"
+mode=$1
+case $mode in after-switch | after-disable | after-uninstall) ;; *) could_not_run "unknown mode $mode" ;; esac
+expand_names "@$2"
+[ "${#NAMES[@]}" -gt 0 ] || could_not_run "no name in $2"
+command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
+make_workdir
+claude plugin list --json >"$WORK/list" 2>"$WORK/err" </dev/null \
+  || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "claude plugin list --json failed"; }
+[ "$(jq -r 'type' "$WORK/list")" = array ] || could_not_run "claude plugin list --json did not print a list"
+
+problems=0 checked=0
+# The states of the entries with this id (and scope, when given): "absent", or "enabled"/"disabled" joined by commas.
+state() {
+  jq -r --arg id "$1" --arg scope "${2:-}" '
+    [.[] | select(.id == $id and ($scope == "" or .scope == $scope)) | if .enabled then "enabled" else "disabled" end]
+    | if length == 0 then "absent" else join(",") end' "$WORK/list"
+}
+expect() {  # ID EXPECTED_STATE [SCOPE]
+  local got
+  got=$(state "$1" "${3:-}")
+  checked=$((checked + 1))
+  if [ "$got" = "$2" ]; then
+    echo "ok: $1${3:+ ($3)}: $got"
+  else
+    echo "WRONG: $1${3:+ ($3)}: $got, expected $2"
+    problems=$((problems + 1))
+  fi
+}
+for n in "${NAMES[@]}"; do expect "$n@skills-dir" enabled; done
+for n in "${NAMES[@]}" serena; do
+  case $mode in
+    after-switch) expect "$n@claude-plugins-official" enabled user ;;
+    after-disable) expect "$n@claude-plugins-official" disabled user ;;
+    after-uninstall) expect "$n@claude-plugins-official" absent ;;
+  esac
+done
+expect rust-analyzer-lsp@claude-plugins-official enabled user
+expect rust-analyzer-lsp@claude-plugins-official enabled,enabled,enabled project
+expect cc-plugin-you-should-know@builtin enabled
+if [ "$problems" -eq 0 ]; then pass "$checked entries match $mode"; fi
+fail "$problems of $checked entries do not match $mode"
+```
+
+- [ ] **Step 2: Write `scripts/test-ralph-stop-hook.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Run ralph-loop's Stop hook the way Claude Code does (by its path), with no input and in an empty folder (no
+# .claude/ralph-loop.local.md, so no live loop is touched). It must exit 0 and never say "bad interpreter".
+# Positive control first: the unpatched upstream script, run the same way, must fail with "bad interpreter";
+# otherwise this check cannot tell, and says COULD NOT RUN.
+# Usage: test-ralph-stop-hook.sh HOOK UNPATCHED_UPSTREAM_HOOK
+source "$(dirname "$0")/lib/common.sh"
+[ $# -eq 2 ] || could_not_run "usage: test-ralph-stop-hook.sh HOOK UNPATCHED_UPSTREAM_HOOK"
+hook=$1 upstream=$2
+[ -r "$upstream" ] || could_not_run "cannot read $upstream"
+make_workdir
+mkdir "$WORK/cwd"
+cp "$upstream" "$WORK/control.sh"
+chmod 755 "$WORK/control.sh"
+cstatus=0
+(cd "$WORK/cwd" && "$WORK/control.sh" </dev/null >"$WORK/control.out" 2>&1) || cstatus=$?
+if ! grep -q 'bad interpreter' "$WORK/control.out" || [ "$cstatus" -eq 0 ]; then
+  sed 's/^/    /' "$WORK/control.out"
+  could_not_run "control: the unpatched hook did not fail with bad interpreter (status $cstatus)"
+fi
+echo "control: the unpatched hook fails as expected (status $cstatus): $(head -n 1 "$WORK/control.out")"
+[ -e "$hook" ] || fail "no hook at $hook"
+[ ! -e "$WORK/cwd/.claude/ralph-loop.local.md" ] || could_not_run "the test folder has a loop state file"
+status=0
+(cd "$WORK/cwd" && "$hook" </dev/null >"$WORK/hook.out" 2>&1) || status=$?
+sed 's/^/    /' "$WORK/hook.out"
+if grep -q 'bad interpreter' "$WORK/hook.out"; then fail "$hook: bad interpreter"; fi
+[ "$status" -eq 0 ] || fail "$hook exited with status $status"
+pass "$hook ran by its path and exited 0"
+```
+
+- [ ] **Step 3: Write `scripts/probe-session-skills.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Start one headless Claude Code session (one short model call, not saved to disk) and read its init message: for each
+# NAME, the skills, slash commands and agents carrying the prefix "NAME:", and, when the init message lists plugins
+# with their folders, the folders NAME was loaded from.
+# Usage: probe-session-skills.sh [--reuse] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE...
+#   OUT_FILE       the session's stream-json output; never overwritten. With --reuse an earlier OUT_FILE is read
+#                  instead of starting a session (for controls).
+#   REF_DIR/NAME@REF_MARKETPLACE.txt  the reference inventory (plugin-details.sh capture): a NAME whose inventory
+#                  lists skills must show at least one skill or command "NAME:...", one listing agents at least one
+#                  agent "NAME:...".
+#   EXPECTED_ROOT  every folder NAME was loaded from must be under it (checked when the init message has folders).
+source "$(dirname "$0")/lib/common.sh"
+need_jq "$@"
+
+reuse=no
+if [ "${1:-}" = --reuse ]; then reuse=yes; shift; fi
+[ $# -ge 5 ] || could_not_run "usage: probe-session-skills.sh [--reuse] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE..."
+out=$1 refdir=$2 refmarket=$3 root=$4
+shift 4
+expand_names "$@"
+[ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
+make_workdir
+if [ "$reuse" = yes ]; then
+  [ -s "$out" ] || could_not_run "--reuse: no output at $out"
+else
+  [ ! -e "$out" ] || could_not_run "$out exists already"
+  command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
+  mkdir "$WORK/cwd"
+  (cd "$WORK/cwd" && claude -p 'Reply with the single word OK.' --output-format stream-json --verbose --no-session-persistence </dev/null) \
+    >"$out" 2>"$WORK/err" || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "the headless session failed"; }
+fi
+jq -c -n 'first(inputs | select(.type == "system" and .subtype == "init"))' "$out" >"$WORK/init" 2>"$WORK/err" \
+  || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot read $out as stream-json"; }
+[ -s "$WORK/init" ] || could_not_run "no init message in $out"
+echo "init message keys: $(jq -r 'keys | join(" ")' "$WORK/init")"
+has_paths=$(jq -r '(.plugins | type) == "array" and (.plugins | length) > 0 and (.plugins[0] | type) == "object" and (.plugins[0] | has("path"))' "$WORK/init")
+names_of='(if type == "object" then (.name // "") else tostring end)'
+problems=0
+for n in "${NAMES[@]}"; do
+  ref="$refdir/$n@$refmarket.txt"
+  [ -r "$ref" ] || could_not_run "no reference inventory at $ref"
+  sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$ref" >"$WORK/ref"
+  want_skills=$(grep -cE '^  Skills \([1-9]' "$WORK/ref" || true)
+  want_agents=$(grep -cE '^  Agents \([1-9]' "$WORK/ref" || true)
+  skills=$(jq -r --arg p "$n:" "[(.skills // [])[], (.slash_commands // [])[] | $names_of | select(startswith(\$p))] | length" "$WORK/init")
+  agents=$(jq -r --arg p "$n:" "[(.agents // [])[] | $names_of | select(startswith(\$p))] | length" "$WORK/init")
+  line="$n: $skills skills or commands, $agents agents"
+  if [ "$want_skills" -gt 0 ] && [ "$skills" -eq 0 ]; then line="$line; WRONG: the reference lists skills"; problems=$((problems + 1)); fi
+  if [ "$want_agents" -gt 0 ] && [ "$agents" -eq 0 ]; then line="$line; WRONG: the reference lists agents"; problems=$((problems + 1)); fi
+  if [ "$has_paths" = true ]; then
+    jq -r --arg n "$n" '.plugins[] | select((.name // "") == $n or ((.name // "") | startswith($n + "@"))) | (.path // "")' "$WORK/init" >"$WORK/from"
+    if [ ! -s "$WORK/from" ]; then
+      line="$line; WRONG: not in the init message's plugin list"; problems=$((problems + 1))
+    elif awk -v r="$root/" 'index($0, r) != 1 { bad = 1 } END { exit bad ? 0 : 1 }' "$WORK/from"; then
+      line="$line; WRONG: loaded from $(paste -sd , "$WORK/from"), expected only under $root"; problems=$((problems + 1))
+    else
+      line="$line; loaded from $(paste -sd , "$WORK/from")"
+    fi
+  fi
+  echo "$line"
+done
+note=""
+if [ "$has_paths" != true ]; then note=" (NOTE: the init message lists no plugin folders, so where each plugin came from was NOT checked)"; fi
+if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} plugins show their skills and agents$note"; fi
+fail "$problems problem(s)$note"
+```
+
+- [ ] **Step 4: Write `scripts/plugin-action.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Run one `claude plugin` action on marketplace entries, one by one, at user scope; stop at the first failure.
+# Usage: plugin-action.sh disable|enable|uninstall NAME|@FILE...
+#   Acts on NAME@claude-plugins-official. Prints each entry acted on, so a partial run says how far it went.
+source "$(dirname "$0")/lib/common.sh"
+[ $# -ge 2 ] || could_not_run "usage: plugin-action.sh disable|enable|uninstall NAME|@FILE..."
+action=$1
+shift
+case $action in disable | enable | uninstall) ;; *) could_not_run "unknown action $action" ;; esac
+expand_names "$@"
+[ "${#NAMES[@]}" -gt 0 ] || could_not_run "no name given"
+command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
+count=0
+for n in "${NAMES[@]}"; do
+  if claude plugin "$action" "$n@claude-plugins-official" --scope user </dev/null; then
+    count=$((count + 1))
+    echo "done: $action $n@claude-plugins-official"
+  else
+    fail "$action $n@claude-plugins-official failed after $count of ${#NAMES[@]} entries; not continuing"
+  fi
+done
+pass "$action: ${#NAMES[@]} entries"
+```
+
+- [ ] **Step 5: The upstream ralph scripts as a reference, from git and independent of the GitHub tarball**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+MP=/home/francois/.claude/plugins/marketplaces/claude-plugins-official
+REV=d53f6ca4cdb000c671dfdc1c181b021e97c25505
+mkdir "$M/reference/ralph-loop-upstream"
+git -C "$MP" show "${REV}:plugins/ralph-loop/hooks/stop-hook.sh" > "$M/reference/ralph-loop-upstream/stop-hook.sh"
+git -C "$MP" show "${REV}:plugins/ralph-loop/scripts/setup-ralph-loop.sh" > "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh"
+git -C "$MP" hash-object --no-filters "$M/reference/ralph-loop-upstream/stop-hook.sh"
+git -C "$MP" hash-object --no-filters "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh"
+head -n 1 "$M/reference/ralph-loop-upstream/stop-hook.sh" "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh"
+```
+Expected: the hashes `7edf13b72411e3045595847718383b2b6aac9230` and `d4f6e0fa259c6295bbea405a37257e9afc29d587` (the blobs at `d53f6ca4`), and `#!/bin/bash` as line 1 of each.
+
+- [ ] **Step 6: Red runs and controls**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+C=/home/francois/.claude/plugins/cache/claude-plugins-official
+chmod 755 "$R/scripts/check-plugin-list.sh" "$R/scripts/test-ralph-stop-hook.sh" "$R/scripts/probe-session-skills.sh" "$R/scripts/plugin-action.sh"
+UP="$M/reference/ralph-loop-upstream/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "red: no @skills-dir plugin is listed before the switch" --expect 1 -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "control: plugin list without names" --expect 2 -- "$R/scripts/check-plugin-list.sh" after-switch /nonexistent
+"$R/scripts/run-check.sh" "$L" "red: no linked ralph-loop hook before the switch" --expect 1 -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$UP"
+{ echo '#!/usr/bin/env bash'; tail -n +2 "$UP"; } > "$M/work/hook-ok.sh"; chmod 755 "$M/work/hook-ok.sh"
+"$R/scripts/run-check.sh" "$L" "control: a correctly patched hook passes" -- "$R/scripts/test-ralph-stop-hook.sh" "$M/work/hook-ok.sh" "$UP"
+"$R/scripts/run-check.sh" "$L" "control: a control that cannot fire makes the check unable to run" --expect 2 -- "$R/scripts/test-ralph-stop-hook.sh" "$M/work/hook-ok.sh" "$M/work/hook-ok.sh"
+rm "$M/work/hook-ok.sh"
+"$R/scripts/run-check.sh" "$L" "red: the live skills folder has no linked plugin" --expect 1 -- "$R/scripts/compare-plugins.sh" linked --linked-root /home/francois/.claude/skills --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
+mkdir "$M/work/details-red"
+"$R/scripts/run-check.sh" "$L" "red: no @skills-dir inventory before the switch" --expect 1 -- "$R/scripts/plugin-details.sh" capture "$M/work/details-red" skills-dir "@$M/reference/declared-plugins.txt"
+rm -r "$M/work/details-red"
+"$R/scripts/run-check.sh" "$L" "control: plugin-action refuses an unknown action" --expect 2 -- "$R/scripts/plugin-action.sh" frobnicate superpowers
+```
+Expected:
+1. The first FAIL has 14 lines `…@skills-dir: absent, expected enabled`, while the 15 marketplace entries, rust-analyzer-lsp (user scope and 3 projects) and the builtin are `ok`.
+2. COULD NOT RUN.
+3. The hook check prints the control line "fails as expected (status 126 or 127)…", then FAIL "no hook at …".
+4. PASS: the hook exits 0 with no output.
+5. COULD NOT RUN: the control did not fire.
+6. FAIL: 14 "no linked folder" lines.
+7. FAIL: 14 "no component inventory" lines.
+8. COULD NOT RUN.
+
+- [ ] **Step 7: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/probe-session-skills.sh scripts/plugin-action.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): the after-switch checks, and plugin-action for the marketplace entries
+
+check-plugin-list, test-ralph-stop-hook and probe-session-skills, each seen red before the switch;
+plugin-action disables, enables or uninstalls the old marketplace entries one by one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+
+---
+
+### Task 10: Builds, package, captures and the byte comparison (spec item 2, part 2)
+
+**Files:** none in the repository. Writes into `$M/builds/item2` and `$M/reference`.
+
+- [ ] **Step 1: Build the standalone configurations and the system with the local checkout (heavy, detached)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --detach --log "$M/builds/item2.job.log" --what "dothome: build fcaddet, f_caddet and the system with the local dothome (Claude Code item 2)" --eta 45 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 2: standalone and system builds, system with the local dothome" -- "$R/scripts/build-configs.sh" "$M/builds/item2" --system /etc/nixos nixos-framework-desktop francois --with-this-repo
+```
+Watch the wrapper PID (rule 4). Expected:
+- `built fcaddet`, `built f_caddet`, `built system`;
+- the `home-manager generation of francois` line;
+- PASS, and `heavy-job: done, status 0`;
+- `cat "$M/builds/item2/commit"` equals `git -C "$R" rev-parse HEAD`.
+
+- [ ] **Step 2: The system's home-manager installs the same package and the same 14 plugins**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+"$R/scripts/run-check.sh" "$L" "item 2: the system's home-manager installs Claude Code" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/declared-system.txt" -- --override-input home-fcaddet "git+file://$R"
+cmp "$M/reference/declared-plugins.txt" "$M/work/declared-system.txt" && echo "same 14 names in the system"
+```
+Expected: PASS, and "same 14 names in the system".
+
+- [ ] **Step 3: The byte comparison with the cache copies (spec item 2), then its positive controls**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+C=/home/francois/.claude/plugins/cache/claude-plugins-official
+LR="$(cat "$M/builds/item2/system-hm.path")/home-files/.claude/skills"; ls "$LR"
+"$R/scripts/run-check.sh" "$L" "item 2: the 14 linked plugins equal their cache copies, ralph-loop's two scripts patched" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp --patched ralph-loop hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh" --patched ralph-loop scripts/setup-ralph-loop.sh "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh" "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "control: without the patch rule, exactly ralph-loop's two scripts differ" --expect 1 -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
+SPE=$(nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "obra"; repo = "superpowers"; rev = "eccd45305a06aacccbd1d96f384b30e626a25ca0"; }).outPath')
+"$R/scripts/run-check.sh" "$L" "control: the linked superpowers differs from another revision" --expect 1 -- "$R/scripts/compare-plugins.sh" tree "$LR/superpowers" "$SPE"
+```
+Expected:
+1. `ls` shows the 14 names.
+2. The comparison: PASS, `14 plugins match their cache copies`.
+3. The first control is a FAIL whose only problems are two `content differs` lines under ralph-loop, for `hooks/stop-hook.sh` and `scripts/setup-ralph-loop.sh`; the other 13 plugins are PASS.
+4. The second control is a FAIL listing the same five `.github/` files as Task 3.
+
+- [ ] **Step 4: The `claude plugin details` reference for the 14 (spec item 2), for item 7**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+mkdir "$M/reference/details"
+"$R/scripts/run-check.sh" "$L" "item 2: reference inventories of the 14 marketplace copies" -- "$R/scripts/plugin-details.sh" capture "$M/reference/details" claude-plugins-official "@$M/reference/declared-plugins.txt"
+```
+Expected: PASS, 14 captures, each line naming `Source: <name>@claude-plugins-official`.
+
+- [ ] **Step 5: The session probe: red before the switch, and its controls**
+
+This step makes one short model call.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "red: the plugins are loaded from the marketplace cache before the switch" --expect 1 -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-before-switch.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "control: the same session passes against the cache folder" -- "$R/scripts/probe-session-skills.sh" --reuse "$M/work/probe-before-switch.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/plugins/cache/claude-plugins-official "@$M/reference/declared-plugins.txt"
+mkdir "$M/work/fake-ref"; printf 'Component inventory\n  Skills (1)  x\n  Agents (1)  y\nProjected token cost\n' > "$M/work/fake-ref/no-such-plugin@x.txt"
+"$R/scripts/run-check.sh" "$L" "control: a plugin with skills that is not loaded is seen" --expect 1 -- "$R/scripts/probe-session-skills.sh" --reuse "$M/work/probe-before-switch.jsonl" "$M/work/fake-ref" x /home/francois/.claude/plugins/cache no-such-plugin
+rm -r "$M/work/fake-ref"
+```
+Expected:
+1. The red run: FAIL, each plugin "loaded from …/.claude/plugins/cache/…, expected only under /home/francois/.claude/skills", and each plugin with skills showing a count above 0, for example `superpowers: 17 skills or commands, 1 agents`.
+2. The first control: PASS.
+3. The second control: FAIL, with "the reference lists skills" and "the reference lists agents".
+
+If the red run instead PASSes with the NOTE, the init message names no plugin folders: the probe cannot tell the two copies apart by folder. Report this to the user, who decides whether item 7 relies on the disable alone for that point.
+
+- [ ] **Step 6: Report item 2 to the user**
+
+Summarise each outcome line of Tasks 9 and 10 from the log. This report leads into the GATE of Task 11.
+
+---
+
+### Task 11: Push dothome (spec item 3). **GATE: ask first**
+
+- [ ] **Step 1: Ask the user**
+
+Ask: "Push dothome's master to GitHub (origin, git@github.com:francois-caddet/dothome.git)? It publishes the 3 design commits, the plan commit and the phase 1 commits, up to `<HEAD sha>`, the commit built and checked at item 2." Show `git -C "$R" log --oneline origin/master..HEAD`. Wait for the answer. Push only on a yes.
+
+- [ ] **Step 2: Push, and check that the remote holds the commit that was built**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+git -C "$R" push origin master
+remote=$(git -C "$R" ls-remote origin refs/heads/master | cut -f1); built=$(cat "$M/builds/item2/commit")
+echo "remote $remote"; echo "built  $built"; [ "$remote" = "$built" ] && echo "SAME" || echo "DIFFERENT"
+```
+Expected: SAME. DIFFERENT stops the work.
+
+---
+
+### Task 12: `/etc/nixos` (spec item 4). **GATE: two pkexec password prompts**
+
+**Files (outside the repo):**
+- Modify: `/etc/nixos/configuration.nix` (remove line 191)
+- Modify: `/etc/nixos/flake.nix` (remove lines 19 and 77)
+- Modify: `/etc/nixos/flake.lock` (update)
+
+Backups: `configuration.nix.bak-claude10`, `flake.nix.bak-claude2`, `flake.lock.bak-claude`.
+
+- [ ] **Step 1: Pre-checks, as the user**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+cd /etc/nixos && grep -n 'claude' flake.nix configuration.nix; ls configuration.nix.bak-claude10 flake.nix.bak-claude2 flake.lock.bak-claude 2>&1; stat -c '%n %U:%G %a' flake.nix flake.lock configuration.nix
+"$R/scripts/run-check.sh" "$L" "item 4: none of the 14 names is in the way under ~/.claude/skills" -- bash -c 'n=0; while IFS= read -r p; do if [ -e "$HOME/.claude/skills/$p" ] || [ -L "$HOME/.claude/skills/$p" ]; then echo "IN THE WAY: $HOME/.claude/skills/$p"; n=$((n + 1)); fi; done < "$1"; echo "$n in the way"; [ "$n" -eq 0 ] && echo "PASS: nothing in the way" && exit 0; echo "FAIL"; exit 1' _ "$M/reference/declared-plugins.txt"
+printf 'heavy-jobs\n' > "$M/work/names-control.txt"
+"$R/scripts/run-check.sh" "$L" "control: an existing skill is seen in the way" --expect 1 -- bash -c 'n=0; while IFS= read -r p; do if [ -e "$HOME/.claude/skills/$p" ] || [ -L "$HOME/.claude/skills/$p" ]; then echo "IN THE WAY: $HOME/.claude/skills/$p"; n=$((n + 1)); fi; done < "$1"; echo "$n in the way"; [ "$n" -eq 0 ] && echo "PASS: nothing in the way" && exit 0; echo "FAIL"; exit 1' _ "$M/work/names-control.txt"
+rm "$M/work/names-control.txt"
+```
+Expected:
+1. `grep` finds exactly the three lines 19, 77 and 191.
+2. The three backups do not exist: "No such file" three times.
+3. `flake.nix francois:users 644`, `flake.lock root:root 644`, `configuration.nix root:root 644`.
+4. PASS, 0 in the way.
+5. The control: FAIL, then `as expected`.
+
+- [ ] **Step 2: Write the one-off edit script `$M/work/etc-nixos-edit.sh`**
+
+```bash
+#!/usr/bin/env bash
+# One-off, run as root through pkexec: numbered backups first, then remove the system's own Claude Code (the package
+# line, the overlay line, the input line). Each edit must match exactly one line before and none after; flake.nix keeps
+# its owner and mode.
+set -euo pipefail
+cd /etc/nixos
+for b in configuration.nix.bak-claude10 flake.nix.bak-claude2 flake.lock.bak-claude; do
+  [ ! -e "$b" ] || { echo "STOP: $b exists already" >&2; exit 2; }
+done
+count_fixed() { grep -cxF -- "$1" "$2" || true; }
+count_regex() { grep -cx -- "$1" "$2" || true; }
+[ "$(count_fixed '  claude-code' configuration.nix)" = 1 ] || { echo "STOP: configuration.nix has not exactly one line '  claude-code'" >&2; exit 2; }
+[ "$(count_fixed '    claude-code.url = "github:sadjow/claude-code-nix";' flake.nix)" = 1 ] || { echo "STOP: flake.nix has not exactly one claude-code.url line" >&2; exit 2; }
+[ "$(count_regex '[[:space:]]*inputs\.claude-code\.overlays\.default' flake.nix)" = 1 ] || { echo "STOP: flake.nix has not exactly one overlay line" >&2; exit 2; }
+owner_mode=$(stat -c '%U:%G %a' flake.nix)
+cp -a configuration.nix configuration.nix.bak-claude10
+cp -a flake.nix flake.nix.bak-claude2
+cp -a flake.lock flake.lock.bak-claude
+cmp configuration.nix configuration.nix.bak-claude10
+cmp flake.nix flake.nix.bak-claude2
+cmp flake.lock flake.lock.bak-claude
+echo "backups written: configuration.nix.bak-claude10 flake.nix.bak-claude2 flake.lock.bak-claude"
+sed -i '/^  claude-code$/d' configuration.nix
+sed -i -e '/^    claude-code\.url = "github:sadjow\/claude-code-nix";$/d' -e '/^[[:space:]]*inputs\.claude-code\.overlays\.default$/d' flake.nix
+chown --reference=flake.nix.bak-claude2 flake.nix
+chmod --reference=flake.nix.bak-claude2 flake.nix
+[ "$(count_fixed '  claude-code' configuration.nix)" = 0 ] || { echo "FAILED: configuration.nix still has the line" >&2; exit 1; }
+[ "$(grep -c 'claude-code' flake.nix || true)" = 0 ] || { echo "FAILED: flake.nix still mentions claude-code" >&2; exit 1; }
+[ "$(stat -c '%U:%G %a' flake.nix)" = "$owner_mode" ] || { echo "FAILED: flake.nix owner or mode changed" >&2; exit 1; }
+echo "DONE: 3 lines removed; flake.nix still $owner_mode"
+```
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/etc-nixos-edit.sh"; bash -n "$M/work/etc-nixos-edit.sh" && echo "syntax ok"
+```
+
+- [ ] **Step 3: Tell the user the first password prompt is coming, then run it**
+
+Say: "A pkexec password prompt is coming. It makes three backups in `/etc/nixos`, then removes the 3 lines that install Claude Code at system level." If the user cancels the prompt, stop.
+```bash
+SHELL=/run/current-system/sw/bin/bash pkexec /run/current-system/sw/bin/bash -c '/run/current-system/sw/bin/bash /home/francois/.local/state/claude-code-plugins-migration/work/etc-nixos-edit.sh'
+```
+Expected: `backups written…`, then `DONE: 3 lines removed; flake.nix still francois:users 644`.
+
+- [ ] **Step 4: Verify the edits as the user**
+
+```bash
+cd /etc/nixos
+diff configuration.nix.bak-claude10 configuration.nix; echo "---"
+diff flake.nix.bak-claude2 flake.nix; echo "---"
+cmp flake.lock flake.lock.bak-claude && echo "lock not changed yet"
+```
+Expected:
+1. The first diff is one removed line, `<   claude-code`.
+2. The second diff is exactly the two removed lines, the `claude-code.url` line and the overlay line, and nothing added.
+3. "lock not changed yet".
+
+- [ ] **Step 5: Red run of the lock check (before the update)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+B=$(cat "$M/builds/item2/commit")
+"$R/scripts/run-check.sh" "$L" "red: the system lock still has the old home-fcaddet and its own claude-code" --expect 1 -- "$R/scripts/check-lock-pins.sh" /etc/nixos/flake.lock --rev home-fcaddet="$B" --rev home-fcaddet/claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev home-fcaddet/superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 --rev home-fcaddet/claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev home-fcaddet/huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3 --same home-fcaddet/claude-code/nixpkgs=nixpkgs --absent claude-code --unchanged-since /etc/nixos/flake.lock.bak-claude --except home-fcaddet --except-under claude-code
+```
+Expected: FAIL.
+- `home-fcaddet` is at `868311974f…`;
+- its four sub-inputs are not in the lock;
+- `--same` fails because `home-fcaddet/claude-code` is missing;
+- `claude-code` is present;
+- the unchanged-since expectation is ok.
+
+- [ ] **Step 6: Tell the user the second prompt is coming, then update `home-fcaddet` as root**
+
+Say: "A second pkexec prompt is coming. It runs `nix flake update home-fcaddet` in `/etc/nixos`, whose lock belongs to root."
+```bash
+SHELL=/run/current-system/sw/bin/bash pkexec /run/current-system/sw/bin/bash -c '/run/current-system/sw/bin/nix flake update home-fcaddet --flake /etc/nixos'
+```
+Expected:
+- "Updated input 'home-fcaddet'" to the pushed commit;
+- "Added input" lines for its four new inputs;
+- "Removed input" lines for `claude-code` and its sub-inputs.
+
+- [ ] **Step 7: Green: the same lock check**
+
+Run the exact command of step 5 without `--expect 1`, labelled `item 4: the system lock after the update`. Expected: PASS, 10 expectations.
+
+- [ ] **Step 8: Build the system as its lock now says (heavy, detached)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --detach --log "$M/builds/item4.job.log" --what "system build without its own Claude Code (Claude Code item 4)" --eta 30 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 4: system build from /etc/nixos as locked" -- "$R/scripts/build-configs.sh" "$M/builds/item4" --system /etc/nixos nixos-framework-desktop francois
+```
+Expected: PASS and `heavy-job: done, status 0`.
+
+- [ ] **Step 9: Claude Code now comes only from home-manager, and the linked plugins are still the checked ones**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+C=/home/francois/.claude/plugins/cache/claude-plugins-official
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+"$R/scripts/run-check.sh" "$L" "item 4: Claude Code only from home-manager in the built system" -- "$R/scripts/check-claude-install.sh" toplevel "$(cat "$M/builds/item4/system.path")" "$CC" francois hm-only
+"$R/scripts/run-check.sh" "$L" "item 4: the linked plugins of this system equal their cache copies" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$(cat "$M/builds/item4/system-hm.path")/home-files/.claude/skills" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp --patched ralph-loop hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh" --patched ralph-loop scripts/setup-ralph-loop.sh "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh" "@$M/reference/declared-plugins.txt"
+echo "item 2 home-manager generation: $(cat "$M/builds/item2/system-hm.path")"; echo "item 4 home-manager generation: $(cat "$M/builds/item4/system-hm.path")"
+```
+Expected:
+1. PASS. The per-user profile has claude from `5rdrzwnhs…`, and the system profile has none.
+2. PASS.
+3. The two generation paths, for the record.
+
+- [ ] **Step 10: Report to the user and ask for the switch (Task 13)**
+
+---
+
+### Task 13: The user's switch (spec item 5). **GATE: the user runs it**
+
+- [ ] **Step 1: Ask the user to run, in a terminal:**
+
+`sudo nixos-rebuild switch --flake /etc/nixos#nixos-framework-desktop`
+
+Explain: running Claude Code sessions keep working, because the store path is the same. Until item 7, new sessions see both copies of each plugin. Wait for the user to say it is done.
+
+- [ ] **Step 2: The switched system is the one built and checked at Task 12, and home-manager succeeded**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+cur=$(readlink -f /run/current-system); built=$(cat "$M/builds/item4/system.path")
+echo "current $cur"; echo "built   $built"; [ "$cur" = "$built" ] && echo "SAME" || echo "DIFFERENT"
+systemctl show home-manager-francois.service -p Result -p ActiveState -p ExecMainStatus
+```
+Expected: SAME, and `Result=success` with `ExecMainStatus=0`. Anything else stops the work.
+
+---
+
+### Task 14: Checks after the switch (spec item 6)
+
+- [ ] **Step 1: `which -a claude` names only the home-manager copy, version 2.1.337**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+"$R/scripts/run-check.sh" "$L" "item 6: only the home-manager claude on PATH" -- "$R/scripts/check-claude-install.sh" live "$CC" 2.1.337
+```
+Expected: PASS. `on PATH: /etc/profiles/per-user/francois/bin/claude`, and `version: 2.1.337 (Claude Code)`.
+
+- [ ] **Step 2: `claude plugin list` shows the 14 as `@skills-dir`**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "item 6: plugin list after the switch" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
+```
+Expected: PASS. If the 14 `@skills-dir` entries are absent, `claude plugin list` may not show skills-dir plugins at all; that is new information and goes to the user.
+
+- [ ] **Step 3: Added check: the live links equal what was checked**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+C=/home/francois/.claude/plugins/cache/claude-plugins-official
+"$R/scripts/run-check.sh" "$L" "item 6: the live ~/.claude/skills links equal their cache copies" -- "$R/scripts/compare-plugins.sh" linked --linked-root /home/francois/.claude/skills --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp --patched ralph-loop hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh" --patched ralph-loop scripts/setup-ralph-loop.sh "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh" "@$M/reference/declared-plugins.txt"
+```
+Expected: PASS. This is the red run of Task 9, now green.
+
+- [ ] **Step 4: Report, and ask the user when item 7 may run**
+
+Tell the user that another Claude session is using the current superpowers plugin, and that item 7 disables the old copies for new sessions. Wait for the user to choose the moment.
+
+---
+
+### Task 15: Disable and test (spec item 7). **GATE: at the moment the user chooses**
+
+- [ ] **Step 1: The list of the 15 entries, derived from the configuration plus serena**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+{ cat "$M/reference/declared-plugins.txt"; echo serena; } | LC_ALL=C sort > "$M/reference/marketplace-entries.txt"
+wc -l < "$M/reference/marketplace-entries.txt"
+```
+Expected: `15`. Task 14's `after-switch` PASS has already shown that each of them is installed and enabled at user scope.
+
+- [ ] **Step 2: Copy `settings.json` aside (never printed)**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+cp -p /home/francois/.claude/settings.json "$M/backups/settings.json.before-disable"; chmod 600 "$M/backups/settings.json.before-disable"
+cmp /home/francois/.claude/settings.json "$M/backups/settings.json.before-disable" && echo "copy identical"
+```
+
+- [ ] **Step 3: Disable the 15 entries**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "item 7: disable the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" disable "@$M/reference/marketplace-entries.txt"
+```
+Expected: 15 `done: disable …` lines, then PASS.
+
+- [ ] **Step 4: The checks of item 7**
+
+The probe in check 3 makes one short model call.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "item 7: plugin list after the disable" -- "$R/scripts/check-plugin-list.sh" after-disable "$M/reference/declared-plugins.txt"
+mkdir "$M/reference/details-skills-dir"
+"$R/scripts/run-check.sh" "$L" "item 7: inventories of the 14 @skills-dir plugins" -- "$R/scripts/plugin-details.sh" capture "$M/reference/details-skills-dir" skills-dir "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "item 7: same components as the item 2 reference" -- "$R/scripts/plugin-details.sh" compare "$M/reference/details" claude-plugins-official "$M/reference/details-skills-dir" skills-dir "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "item 7: a new session shows the skills under their plugin prefix" -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-after-disable.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "item 7: the linked ralph-loop Stop hook runs by its path" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh"
+```
+Expected, all PASS:
+1. The 14 `@skills-dir` entries enabled, the 15 marketplace entries disabled, and rust-analyzer-lsp and the builtin untouched.
+2. 14 captures. If the `Source:` line of a skills-dir capture does not name `<name>@skills-dir`, the capture fails loudly: report its form to the user.
+3. 14 "same components".
+4. Each plugin with skills shows a count above 0, loaded from under `~/.claude/skills`, or the NOTE if Task 10 showed that the init message names no folders.
+5. The control line "unpatched hook fails as expected", then PASS.
+
+- [ ] **Step 5: If any check of step 4 fails or could not run**
+
+Stop and report to the user, with the log's last blocks. Offer the revert, and run it only on the user's go-ahead:
+`"$R/scripts/plugin-action.sh" enable "@$M/reference/marketplace-entries.txt"`
+then `check-plugin-list.sh after-switch` to show the previous state is back.
+
+---
+
+### Task 16: Uninstall (spec item 8). **GATE: at the moment the user chooses, after being told**
+
+- [ ] **Step 1: Tell the user, and wait**
+
+Say: "This step deletes the 15 old marketplace copies and their data folders. The archive and the copy taken just before it are the only way back; a rollback cannot undo it." Wait for the user's go-ahead.
+
+- [ ] **Step 2: Sizes, and the 15 data folders (expected empty or absent)**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+du -sh /home/francois/.claude/plugins; stat -c '%s bytes' /home/francois/.claude/settings.json; df -h "$M"
+bash -c 'n=0; while IFS= read -r p; do d="$HOME/.claude/plugins/data/$p-claude-plugins-official"; if [ -d "$d" ] && [ -n "$(find "$d" -mindepth 1 -print -quit)" ]; then echo "NOT EMPTY: $d"; n=$((n + 1)); fi; done < "$1"; echo "$n non-empty data folder(s)"' _ "$M/reference/marketplace-entries.txt"
+```
+Expected: `0 non-empty data folder(s)`. Otherwise stop and tell the user; the spec expects them to be empty.
+
+- [ ] **Step 3: Archive `~/.claude/plugins` and copy `settings.json`, then verify both**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+tar -C /home/francois/.claude -czf "$M/backups/plugins-before-uninstall.tar.gz" plugins
+echo "archive entries: $(tar -tzf "$M/backups/plugins-before-uninstall.tar.gz" | wc -l)"; echo "folder entries:  $(cd /home/francois/.claude && find plugins | wc -l)"
+tar -xzOf "$M/backups/plugins-before-uninstall.tar.gz" plugins/installed_plugins.json | cmp - /home/francois/.claude/plugins/installed_plugins.json && echo "installed_plugins.json identical in the archive"
+cp -p /home/francois/.claude/settings.json "$M/backups/settings.json.before-uninstall"; chmod 600 "$M/backups/settings.json.before-uninstall"
+cmp /home/francois/.claude/settings.json "$M/backups/settings.json.before-uninstall" && echo "settings copy identical"
+```
+Expected: equal entry counts, and both "identical" lines. Unequal counts (a session writing meanwhile) go to the user before going on.
+
+- [ ] **Step 4: Uninstall the 15, then the list**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "item 8: uninstall the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" uninstall "@$M/reference/marketplace-entries.txt"
+"$R/scripts/run-check.sh" "$L" "item 8: plugin list after the uninstall" -- "$R/scripts/check-plugin-list.sh" after-uninstall "$M/reference/declared-plugins.txt"
+ls /home/francois/.claude/plugins/data/
+```
+Expected:
+1. 15 `done:` lines, then PASS.
+2. PASS: the 14 `@skills-dir` enabled, the 15 absent, and rust-analyzer-lsp (user scope and 3 projects) and the builtin enabled.
+3. Only `rust-analyzer-lsp-claude-plugins-official` remains of the data folders listed on 2026-12-13.
+
+- [ ] **Step 5: Close phase 1**
+
+Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's outcome, and the archive's and copies' paths.
+
+---
+
+## Undo, by stage
+
+1. **Before the disable (Tasks 12 to 14):**
+   - The user runs `sudo nixos-rebuild switch --rollback`.
+   - In `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec.
+   - In dothome, `git revert` the commits.
+2. **The disable (Task 15):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`.
+3. **The uninstall (Task 16):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`.
+
+## Outline of phases 2 and 3
+
+**Phase 2 (spec "Step 2"):**
+- Runs `nix flake update superpowers claude-plugins-official huggingface-skills`, then `check-lock-pins.sh` with the new revisions plus `--unchanged-since`, so Claude Code stays at `1d5632bc`.
+- Before any build, it reads and reports:
+  - each plugin's skill names, before and after;
+  - the plugin layout, and the first line of ralph-loop's two scripts;
+  - any minimum Claude Code version a manifest asks for.
+- Then the same builds with `build-configs.sh`. The byte comparison gets a new reference: `compare-plugins.sh` would gain a mode against the updated upstream trees, since the cache stays at the old revisions.
+- Then the push after asking, `nix flake update home-fcaddet` through pkexec, the user's switch, `probe-session-skills.sh` for the new session, and `test-ralph-stop-hook.sh` again.
+
+**Phase 3 (spec "Step 3: serena"):**
+- Adds `github:oraios/serena` as an input. Whether it follows nixpkgs is decided by building it both ways under heavy-job and comparing.
+- Declares `programs.claude-code.mcpServers.serena`, with the arguments read from `external_plugins/serena/.mcp.json` at the pinned revision.
+- Checks that the server starts and that `mcp__plugin_hm_serena__…` tools appear in a new session.
+- Then measures whether serena downloads language servers at run time.
