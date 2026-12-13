@@ -294,10 +294,18 @@ soon after the switch keeps that window short.
 2. Before building, read and report to the user:
    - each plugin's skill names before and after, in particular any superpowers skill that `CLAUDE.md` cites and that
      was renamed or removed between 5.0.5 and the new version;
-   - every updated skill whose new text contradicts a process rule of the user's global `CLAUDE.md`, quoting both
-     texts. Example, read on 2026-12-13: superpowers `executing-plans` since 6.4.1 says "Do not pause to check in with
-     your human partner between tasks". The user's `CLAUDE.md` takes precedence over a skill; the report lets the user
-     decide whether a rule or a skill needs changing. Added by the user, 2026-12-13;
+   - every new or changed skill whose text contradicts a process rule of the user's global `CLAUDE.md`, quoting both
+     texts with their line numbers as read on the day of the report. Examples, read on 2026-12-13 in superpowers
+     `executing-plans` 7.1.0 (also in 6.4.1):
+     - "Four things stop you, and only these" and "Conflicts, ambiguities, plan defects — decide them" (lines 43 and
+       36), against `CLAUDE.md`'s "Between steps I stop only for a question or a debatable choice", which stops for
+       a choice with more than one reasonable answer, a finding that changes an approved decision, and a failed check
+       where the plan says to stop; and against "A procedure that seems unreasonable is a question for the user";
+     - "no reviewer per task. One fresh-context review of the whole branch at the end" (lines 8-10), against "No
+       chained series of commits": one step, its checks, its review, then the next.
+
+     The user's `CLAUDE.md` takes precedence over a skill; the report lets the user decide whether a rule or a skill
+     needs changing. Added by the user, 2026-12-13;
    - whether the 11 Anthropic plugins and ralph-loop are still at `plugins/<name>` and still self-contained, and
      whether ralph-loop's two scripts still start with `#!/bin/bash` (otherwise the patch derivation fails, by design);
    - whether any manifest asks for a Claude Code newer than 2.1.337;
