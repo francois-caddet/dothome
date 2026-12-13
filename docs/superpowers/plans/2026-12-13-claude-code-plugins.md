@@ -258,13 +258,18 @@ expand_names() {
   done
 }
 
-# Without jq on PATH, run the calling script again inside `nix shell`, with the jq of the nixpkgs this flake locks.
-# Call it as: need_jq "$@"
+# jq from the nixpkgs this flake locks, when jq is not on PATH: nix shell gives its path, and its folder goes first on
+# PATH. Failing to get it is COULD NOT RUN, never FAIL, so a red run (--expect 1) cannot pass because a tool is missing.
 need_jq() {
   if command -v jq >/dev/null 2>&1; then return 0; fi
-  [ -z "${_COMMON_JQ_REEXEC:-}" ] || could_not_run "jq is still missing inside nix shell"
-  export _COMMON_JQ_REEXEC=1
-  exec nix shell --inputs-from "$REPO_ROOT" nixpkgs#jq -c "$SCRIPT_PATH" "$@"
+  make_workdir
+  local jq_bin
+  jq_bin=$(nix shell --inputs-from "$REPO_ROOT" nixpkgs#jq -c sh -c 'command -v jq' 2>"$WORK/need_jq.err") \
+    || { sed 's/^/    /' "$WORK/need_jq.err" >&2; could_not_run "cannot get jq with nix shell --inputs-from $REPO_ROOT nixpkgs#jq"; }
+  [ -x "$jq_bin" ] || could_not_run "nix shell gave no usable jq (got: $jq_bin)"
+  PATH="$(dirname "$jq_bin"):$PATH"
+  export PATH
+  command -v jq >/dev/null 2>&1 || could_not_run "jq is still not on PATH after adding $(dirname "$jq_bin")"
 }
 ```
 
@@ -472,7 +477,7 @@ Run in the background. Expected: `FAILED system`, `FAIL: did not build: system`,
 #                          Node names are ignored: nix renames nodes when it rewrites a lock.
 # PATH is an input path from the root, its segments separated by "/": home-fcaddet/claude-code/nixpkgs.
 source "$(dirname "$0")/lib/common.sh"
-need_jq "$@"
+need_jq
 
 [ $# -ge 2 ] || could_not_run "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)"
 lock=$1
@@ -618,11 +623,16 @@ K="$R/scripts/check-lock-pins.sh"
 "$R/scripts/run-check.sh" "$L" "control: nixpkgs is a flake" --expect 1 -- "$K" "$R/flake.lock" --not-flake nixpkgs
 "$R/scripts/run-check.sh" "$L" "control: not a lock file" --expect 2 -- "$K" /etc/hostname --absent x
 "$R/scripts/run-check.sh" "$L" "control: no expectation" --expect 2 -- "$K" "$R/flake.lock"
+mkdir "$M/work/bin-without-nix"
+for t in bash dirname basename mktemp sed chmod rm; do ln -s "/run/current-system/sw/bin/$t" "$M/work/bin-without-nix/$t"; done
+"$R/scripts/run-check.sh" "$L" "control: without jq and nix, a check that would FAIL says COULD NOT RUN" --expect 2 -- env PATH="$M/work/bin-without-nix" "$K" "$R/flake.lock" --rev nixpkgs=0000000000000000000000000000000000000000
+rm -r "$M/work/bin-without-nix"
 ```
 Expected:
 1. The first: PASS, 8 expectations.
 2. The next three: FAIL, `as expected`.
-3. The last two: COULD NOT RUN, `as expected`.
+3. The next two: COULD NOT RUN, `as expected`.
+4. The last control: an indented line ending in `nix: command not found`, then `COULD NOT RUN: cannot get jq with nix shell …`, then `as expected`. With nix on PATH the same arguments give the `wrong rev` FAIL of item 2: a missing tool is never read as FAIL.
 
 - [ ] **Step 3: Planted locks for `--unchanged-since` and `--unpinned`**
 
@@ -685,6 +695,13 @@ list_broken_links() {
   find -L "$1" \( -name .in_use -o -name __pycache__ \) -prune -o -type l -printf '%P\n' | LC_ALL=C sort
 }
 exec_bit() { if [ -x "$1" ]; then echo yes; else echo no; fi; }
+# same_bytes A B: status 0 when the two files are equal, 1 when they differ. cmp's own failure (status 2, for a file it
+# cannot read) is COULD NOT RUN, never a difference.
+same_bytes() {
+  local s=0
+  cmp -s -- "$1" "$2" || s=$?
+  case $s in 0 | 1) return "$s" ;; *) could_not_run "cmp could not compare $1 with $2 (status $s)" ;; esac
+}
 
 cmd_tree() {
   [ $# -ge 2 ] || could_not_run "usage: compare-plugins.sh tree LINKED REFERENCE [--patched RELPATH UPSTREAM_FILE]..."
@@ -714,7 +731,7 @@ cmd_tree() {
   while IFS= read -r p; do
     if [ -n "${patched[$p]+set}" ]; then continue; fi
     compared=$((compared + 1))
-    if ! cmp -s "$linked/$p" "$ref/$p"; then echo "content differs: $p"; diffs=$((diffs + 1)); fi
+    if ! same_bytes "$linked/$p" "$ref/$p"; then echo "content differs: $p"; diffs=$((diffs + 1)); fi
     if [ "$(exec_bit "$linked/$p")" != "$(exec_bit "$ref/$p")" ]; then
       echo "executable bit differs: $p (linked $(exec_bit "$linked/$p"), reference $(exec_bit "$ref/$p"))"
       diffs=$((diffs + 1))
@@ -730,7 +747,7 @@ cmd_tree() {
       echo "line 1 of $p is not exactly #!/usr/bin/env bash"
       diffs=$((diffs + 1))
     fi
-    if ! cmp -s <(tail -n +2 "$linked/$p") <(tail -n +2 "$up"); then
+    if ! same_bytes <(tail -n +2 "$linked/$p") <(tail -n +2 "$up"); then
       echo "after line 1, $p differs from $up"
       diffs=$((diffs + 1))
     fi
@@ -837,6 +854,9 @@ rm -rf "$M/work/ralph-exec-plant"
 mkdir "$M/work/empty-root"
 "$R/scripts/run-check.sh" "$L" "control: linked mode sees missing folders and a wrong name set" --expect 1 -- "$P" linked --linked-root "$M/work/empty-root" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp superpowers
 rmdir "$M/work/empty-root"
+cp -r "$C/ralph-loop/d53f6ca4cdb0" "$M/work/ralph-unreadable-plant"; chmod 000 "$M/work/ralph-unreadable-plant/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a file cmp cannot read is COULD NOT RUN, never a difference" --expect 2 -- "$P" tree "$M/work/ralph-unreadable-plant" "$C/ralph-loop/d53f6ca4cdb0"
+rm -rf "$M/work/ralph-unreadable-plant"
 ```
 Expected:
 1. PASS. If it fails, the GitHub tarball differs from the cache, and fact 4 does not hold for the flake input: stop.
@@ -847,6 +867,7 @@ Expected:
 6. COULD NOT RUN.
 7. COULD NOT RUN.
 8. FAIL: 13 "in the cache, not configured" lines, and `superpowers: FAIL, no linked folder`.
+9. `COULD NOT RUN: cmp could not compare …/ralph-unreadable-plant/hooks/stop-hook.sh with …/hooks/stop-hook.sh (status 2)`, then `as expected`. A bare `cmp -s` would read the same plant as the FAIL `content differs: hooks/stop-hook.sh`.
 
 - [ ] **Step 4: Commit**
 
@@ -875,18 +896,42 @@ EOF
 # Capture and compare the component inventories `claude plugin details` prints.
 #   plugin-details.sh capture OUT_DIR MARKETPLACE NAME|@FILE...
 #     Saves `claude plugin details NAME@MARKETPLACE` as OUT_DIR/NAME@MARKETPLACE.txt (never overwrites one) and checks
-#     that each capture holds a component inventory and names NAME@MARKETPLACE.
+#     that each capture holds a component inventory and names NAME@MARKETPLACE. A plugin that claude reports as not
+#     found is a FAIL; a capture without an inventory for any other reason is COULD NOT RUN.
 #   plugin-details.sh compare REF_DIR REF_MARKETPLACE NEW_DIR NEW_MARKETPLACE NAME|@FILE...
-#     For each NAME the "Component inventory" sections of the two captures must be identical (skill, agent, command,
-#     hook, MCP and LSP names). Description, source and token estimates are not compared.
+#     For each NAME the "Component inventory" sections of the two captures must list the same items (skill, agent,
+#     command, hook, MCP and LSP names), compared one item per line, so the terminal width that wrapped the output
+#     does not matter. Description, source and token estimates are not compared.
 source "$(dirname "$0")/lib/common.sh"
 
 clean() { sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\r$//' "$1"; }
-inventory() { clean "$1" | awk '/^Component inventory$/ { on = 1; next } /^Projected token cost$/ { on = 0 } on'; }
+# The "Component inventory" section, one item per line ("Skills (17): brainstorming"), whatever the terminal width that
+# wrapped it: a line that does not start with two spaces continues the previous entry, and runs of spaces count as one.
+inventory() {
+  clean "$1" | awk '
+    function flush(   i, head, rest, n, k, items) {
+      if (cur == "") return
+      gsub(/ +/, " ", cur)
+      sub(/ $/, "", cur)
+      i = index(cur, ")")
+      head = substr(cur, 1, i)
+      rest = substr(cur, i + 1)
+      sub(/^ /, "", rest)
+      print head
+      if (rest != "") { n = split(rest, items, /, /); for (k = 1; k <= n; k++) print head ": " items[k] }
+      cur = ""
+    }
+    /^Component inventory$/ { on = 1; next }
+    /^Projected token cost$/ { flush(); on = 0; next }
+    !on || /^[[:space:]]*$/ { next }
+    /^  / { flush(); cur = substr($0, 3); next }
+    { cur = cur " " $0 }
+    END { flush() }'
+}
 
 cmd_capture() {
   [ $# -ge 3 ] || could_not_run "usage: plugin-details.sh capture OUT_DIR MARKETPLACE NAME|@FILE..."
-  local out=$1 market=$2 n f status problems=0
+  local out=$1 market=$2 n f status joined problems=0 unrunnable=0
   shift 2
   expand_names "$@"
   [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
@@ -903,9 +948,18 @@ cmd_capture() {
     clean "$f" >"$WORK/clean"
     inventory "$f" >"$WORK/inventory"
     if [ ! -s "$WORK/inventory" ]; then
-      echo "$n@$market: no component inventory (exit status $status); first lines:"
-      head -n 3 "$WORK/clean" | sed 's/^/    /'
-      problems=$((problems + 1))
+      joined=$(tr -s '\n' ' ' <"$WORK/clean")
+      case $joined in
+        *"Plugin \"$n@$market\" not found"*)
+          echo "$n@$market: not installed (claude plugin details says not found)"
+          problems=$((problems + 1))
+          ;;
+        *)
+          echo "$n@$market: COULD NOT RUN, no component inventory and no not-found message (exit status $status); first lines:"
+          head -n 3 "$WORK/clean" | sed 's/^/    /'
+          unrunnable=$((unrunnable + 1))
+          ;;
+      esac
     elif ! grep -qF -- "$n@$market" "$WORK/clean"; then
       echo "$n@$market: the capture does not name $n@$market; its source line: $(grep -m 1 'Source:' "$WORK/clean" || echo none)"
       problems=$((problems + 1))
@@ -913,13 +967,14 @@ cmd_capture() {
       echo "$n@$market: captured; $(grep -m 1 'Source:' "$WORK/clean" | sed 's/^ *//'); $(head -n 1 "$WORK/inventory" | sed 's/^ *//')"
     fi
   done
+  if [ "$unrunnable" -gt 0 ]; then could_not_run "$unrunnable capture(s) could not be made ($problems other problem(s))"; fi
   if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} capture(s) in $out"; fi
   fail "$problems of ${#NAMES[@]} capture(s) are not usable"
 }
 
 cmd_compare() {
   [ $# -ge 5 ] || could_not_run "usage: plugin-details.sh compare REF_DIR REF_MARKETPLACE NEW_DIR NEW_MARKETPLACE NAME|@FILE..."
-  local rdir=$1 rmarket=$2 ndir=$3 nmarket=$4 n r f problems=0 unrunnable=0
+  local rdir=$1 rmarket=$2 ndir=$3 nmarket=$4 n r f s problems=0 unrunnable=0
   shift 4
   expand_names "$@"
   [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
@@ -931,12 +986,13 @@ cmd_compare() {
     inventory "$r" >"$WORK/ref"
     inventory "$f" >"$WORK/new"
     if [ ! -s "$WORK/ref" ] || [ ! -s "$WORK/new" ]; then echo "$n: COULD NOT RUN, an inventory is empty"; unrunnable=$((unrunnable + 1)); continue; fi
-    if diff -u --label "$n@$rmarket" --label "$n@$nmarket" "$WORK/ref" "$WORK/new"; then
-      echo "$n: same components"
-    else
-      echo "$n: DIFFERENT components"
-      problems=$((problems + 1))
-    fi
+    s=0
+    diff -u --label "$n@$rmarket" --label "$n@$nmarket" "$WORK/ref" "$WORK/new" || s=$?
+    case $s in
+      0) echo "$n: same components" ;;
+      1) echo "$n: DIFFERENT components"; problems=$((problems + 1)) ;;
+      *) echo "$n: COULD NOT RUN, diff failed (status $s)"; unrunnable=$((unrunnable + 1)) ;;
+    esac
   done
   if [ "$unrunnable" -gt 0 ]; then could_not_run "$unrunnable plugin(s) could not be compared"; fi
   if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} plugin(s) have the same components"; fi
@@ -958,21 +1014,32 @@ esac
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 chmod 755 "$R/scripts/plugin-details.sh"; D="$R/scripts/plugin-details.sh"
-mkdir "$M/work/details-control" "$M/work/details-swapped"
+mkdir "$M/work/details-control" "$M/work/details-swapped" "$M/work/details-rewrapped" "$M/work/details-changed" "$M/work/details-fake" "$M/work/fake-claude"
 "$R/scripts/run-check.sh" "$L" "control: a missing plugin gives no inventory" --expect 1 -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop superpowers no-such-plugin
 "$R/scripts/run-check.sh" "$L" "control: a capture is never overwritten" --expect 2 -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop
 "$R/scripts/run-check.sh" "$L" "control: a capture equals itself" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-control" claude-plugins-official ralph-loop superpowers
 cp "$M/work/details-control/superpowers@claude-plugins-official.txt" "$M/work/details-swapped/ralph-loop@claude-plugins-official.txt"
 "$R/scripts/run-check.sh" "$L" "control: different inventories differ" --expect 1 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-swapped" claude-plugins-official ralph-loop
 "$R/scripts/run-check.sh" "$L" "control: an empty inventory cannot be compared" --expect 2 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-control" claude-plugins-official no-such-plugin
-rm -r "$M/work/details-control" "$M/work/details-swapped"
+fold -s -w 40 "$M/work/details-control/superpowers@claude-plugins-official.txt" > "$M/work/details-rewrapped/superpowers@claude-plugins-official.txt"
+sed 's/^  Agents (1)  code-reviewer$/  Agents (1)  code-reviewer-x/' "$M/work/details-control/superpowers@claude-plugins-official.txt" > "$M/work/details-changed/superpowers@claude-plugins-official.txt"
+grep -c 'code-reviewer-x' "$M/work/details-changed/superpowers@claude-plugins-official.txt"
+"$R/scripts/run-check.sh" "$L" "control: the same inventory wrapped at 40 columns is the same" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-rewrapped" claude-plugins-official superpowers
+"$R/scripts/run-check.sh" "$L" "control: one changed agent name is seen" --expect 1 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-changed" claude-plugins-official superpowers
+printf '#!/usr/bin/env bash\necho "a simulated failure" >&2\nexit 3\n' > "$M/work/fake-claude/claude"; chmod 755 "$M/work/fake-claude/claude"
+"$R/scripts/run-check.sh" "$L" "control: a capture that fails for another reason than not found is COULD NOT RUN" --expect 2 -- env PATH="$M/work/fake-claude:$PATH" "$D" capture "$M/work/details-fake" claude-plugins-official ralph-loop
+rm -r "$M/work/details-control" "$M/work/details-swapped" "$M/work/details-rewrapped" "$M/work/details-changed" "$M/work/details-fake" "$M/work/fake-claude"
 ```
 Expected:
-1. FAIL: `ralph-loop` and `superpowers` captured, and their lines show `Skills (3)` and `Skills (17)`. `no-such-plugin`: no component inventory.
+1. FAIL: `ralph-loop` and `superpowers` captured, and their lines show `Skills (3)` and `Skills (17)`; `no-such-plugin@claude-plugins-official: not installed`.
 2. COULD NOT RUN.
 3. PASS.
 4. FAIL, with a diff.
 5. COULD NOT RUN.
+6. `1`: the changed copy holds the one planted name.
+7. PASS: items are compared one per line, so wrapping the same output at 40 columns changes nothing.
+8. FAIL, with a one-line difference: `Agents (1): code-reviewer` against `Agents (1): code-reviewer-x`.
+9. `ralph-loop@claude-plugins-official: COULD NOT RUN, no component inventory and no not-found message (exit status 3)`, the simulated message, then COULD NOT RUN and `as expected`.
 
 - [ ] **Step 3: Commit**
 
@@ -1011,7 +1078,7 @@ EOF
 #     On this PATH: exactly one claude, /etc/profiles/per-user/<this user>/bin/claude, from EXPECTED_PATH, and
 #     `claude --version` starting with VERSION.
 source "$(dirname "$0")/lib/common.sh"
-need_jq "$@"
+need_jq
 
 problems=0
 ok() { echo "ok: $*"; }
@@ -1395,7 +1462,8 @@ runCommand "claude-plugin-ralph-loop" { } ''
     fi
     first=$(head -n 1 "$out/$script")
     if [ "$first" != '#!/bin/bash' ]; then
-      echo "ralph-loop: line 1 of $script is not exactly #!/bin/bash (it is: $first)" >&2
+      # %q prints the line escaped: a raw carriage return in it would make nix's build log drop this message.
+      printf 'ralph-loop: line 1 of %s is not exactly #!/bin/bash (it is: %q)\n' "$script" "$first" >&2
       exit 1
     fi
     sed -i '1s|.*|#!/usr/bin/env bash|' "$out/$script"
@@ -1596,7 +1664,7 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 #     after-disable    all listed and disabled
 #     after-uninstall  none listed, at any scope
 source "$(dirname "$0")/lib/common.sh"
-need_jq "$@"
+need_jq
 
 [ $# -eq 2 ] || could_not_run "usage: check-plugin-list.sh after-switch|after-disable|after-uninstall DECLARED_NAMES_FILE"
 mode=$1
@@ -1691,7 +1759,7 @@ pass "$hook ran by its path and exited 0"
 #                  agent "NAME:...".
 #   EXPECTED_ROOT  every folder NAME was loaded from must be under it (checked when the init message has folders).
 source "$(dirname "$0")/lib/common.sh"
-need_jq "$@"
+need_jq
 
 reuse=no
 if [ "${1:-}" = --reuse ]; then reuse=yes; shift; fi
@@ -1707,7 +1775,14 @@ else
   [ ! -e "$out" ] || could_not_run "$out exists already"
   command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
   mkdir "$WORK/cwd"
-  (cd "$WORK/cwd" && claude -p 'Reply with the single word OK.' --output-format stream-json --verbose --no-session-persistence </dev/null) \
+  # A new session as one started from a terminal: without the variables that tie a process to the Claude Code session
+  # running this probe (CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, CLAUDE_CODE_*). Their names are printed, never values.
+  unset_args=() left_out=()
+  for v in $(compgen -e); do
+    case $v in CLAUDECODE | CLAUDE_PID | CLAUDE_EFFORT | CLAUDE_CODE_*) unset_args+=(-u "$v"); left_out+=("$v") ;; esac
+  done
+  echo "started without: ${left_out[*]:-nothing}"
+  (cd "$WORK/cwd" && env "${unset_args[@]}" claude -p 'Reply with the single word OK.' --output-format stream-json --verbose --no-session-persistence </dev/null) \
     >"$out" 2>"$WORK/err" || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "the headless session failed"; }
 fi
 jq -c -n 'first(inputs | select(.type == "system" and .subtype == "init"))' "$out" >"$WORK/init" 2>"$WORK/err" \
@@ -1815,7 +1890,7 @@ Expected:
 4. PASS: the hook exits 0 with no output.
 5. COULD NOT RUN: the control did not fire.
 6. FAIL: 14 "no linked folder" lines.
-7. FAIL: 14 "no component inventory" lines.
+7. FAIL: 14 "not installed" lines (claude plugin details says each NAME@skills-dir is not found).
 8. COULD NOT RUN.
 
 - [ ] **Step 7: Commit**
@@ -1959,23 +2034,39 @@ Expected:
 4. PASS, 0 in the way.
 5. The control: FAIL, then `as expected`.
 
-- [ ] **Step 2: Write the one-off edit script `$M/work/etc-nixos-edit.sh`**
+- [ ] **Step 2: Write the one-off edit script `$M/work/etc-nixos-edit.sh`, and test it on stand-ins under pkexec's PATH**
 
 ```bash
 #!/usr/bin/env bash
 # One-off, run as root through pkexec: numbered backups first, then remove the system's own Claude Code (the package
 # line, the overlay line, the input line). Each edit must match exactly one line before and none after; flake.nix keeps
 # its owner and mode.
+# Usage: etc-nixos-edit.sh [FOLDER]   FOLDER is /etc/nixos unless given; another folder only for the stand-in controls.
+# pkexec sets PATH to /usr/sbin:/usr/bin:/sbin:/bin:/root/bin, where NixOS has only env and sh, so the tools come from
+# the system profile. A missing tool or a grep error stops the script with its own message, never as a content mismatch.
 set -euo pipefail
-cd /etc/nixos
+export PATH=/run/current-system/sw/bin
+for tool in grep stat cp cmp sed chown chmod; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "STOP: $tool is not in PATH=$PATH" >&2; exit 2; }
+done
+cd "${1:-/etc/nixos}" || { echo "STOP: cannot enter ${1:-/etc/nixos}" >&2; exit 2; }
 for b in configuration.nix.bak-claude10 flake.nix.bak-claude2 flake.lock.bak-claude; do
   [ ! -e "$b" ] || { echo "STOP: $b exists already" >&2; exit 2; }
 done
-count_fixed() { grep -cxF -- "$1" "$2" || true; }
-count_regex() { grep -cx -- "$1" "$2" || true; }
-[ "$(count_fixed '  claude-code' configuration.nix)" = 1 ] || { echo "STOP: configuration.nix has not exactly one line '  claude-code'" >&2; exit 2; }
-[ "$(count_fixed '    claude-code.url = "github:sadjow/claude-code-nix";' flake.nix)" = 1 ] || { echo "STOP: flake.nix has not exactly one claude-code.url line" >&2; exit 2; }
-[ "$(count_regex '[[:space:]]*inputs\.claude-code\.overlays\.default' flake.nix)" = 1 ] || { echo "STOP: flake.nix has not exactly one overlay line" >&2; exit 2; }
+# count_lines GREP_OPTIONS PATTERN FILE prints the number of matching lines, 0 when none match. Any other grep failure
+# stops the script (status 2) after grep's own message.
+count_lines() {
+  local n s=0
+  n=$(grep -c "$1" -- "$2" "$3") || s=$?
+  [ "$s" -le 1 ] || { echo "STOP: grep $1 failed on $3 (status $s)" >&2; exit 2; }
+  echo "$n"
+}
+n=$(count_lines -xF '  claude-code' configuration.nix)
+[ "$n" = 1 ] || { echo "STOP: configuration.nix has $n lines '  claude-code', not exactly one" >&2; exit 2; }
+n=$(count_lines -xF '    claude-code.url = "github:sadjow/claude-code-nix";' flake.nix)
+[ "$n" = 1 ] || { echo "STOP: flake.nix has $n claude-code.url lines, not exactly one" >&2; exit 2; }
+n=$(count_lines -xG '[[:space:]]*inputs\.claude-code\.overlays\.default' flake.nix)
+[ "$n" = 1 ] || { echo "STOP: flake.nix has $n overlay lines, not exactly one" >&2; exit 2; }
 owner_mode=$(stat -c '%U:%G %a' flake.nix)
 cp -a configuration.nix configuration.nix.bak-claude10
 cp -a flake.nix flake.nix.bak-claude2
@@ -1988,15 +2079,43 @@ sed -i '/^  claude-code$/d' configuration.nix
 sed -i -e '/^    claude-code\.url = "github:sadjow\/claude-code-nix";$/d' -e '/^[[:space:]]*inputs\.claude-code\.overlays\.default$/d' flake.nix
 chown --reference=flake.nix.bak-claude2 flake.nix
 chmod --reference=flake.nix.bak-claude2 flake.nix
-[ "$(count_fixed '  claude-code' configuration.nix)" = 0 ] || { echo "FAILED: configuration.nix still has the line" >&2; exit 1; }
-[ "$(grep -c 'claude-code' flake.nix || true)" = 0 ] || { echo "FAILED: flake.nix still mentions claude-code" >&2; exit 1; }
+n=$(count_lines -xF '  claude-code' configuration.nix)
+[ "$n" = 0 ] || { echo "FAILED: configuration.nix still has the line" >&2; exit 1; }
+n=$(count_lines -F 'claude-code' flake.nix)
+[ "$n" = 0 ] || { echo "FAILED: flake.nix still mentions claude-code ($n lines)" >&2; exit 1; }
 [ "$(stat -c '%U:%G %a' flake.nix)" = "$owner_mode" ] || { echo "FAILED: flake.nix owner or mode changed" >&2; exit 1; }
 echo "DONE: 3 lines removed; flake.nix still $owner_mode"
 ```
+
+The controls start the script exactly as step 3 does, with the system bash and pkexec's PATH; `env -i` passes nothing else. The stand-ins hold only the three lines the script removes, copied from `/etc/nixos` between comment lines; nothing else of those files is copied.
 ```bash
-M=/home/francois/.local/state/claude-code-plugins-migration
-chmod 755 "$M/work/etc-nixos-edit.sh"; bash -n "$M/work/etc-nixos-edit.sh" && echo "syntax ok"
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+E="$M/work/etc-nixos-edit.sh"; S="$M/work/etc-nixos-standin"; SAFE=/usr/sbin:/usr/bin:/sbin:/bin:/root/bin
+chmod 755 "$E"; bash -n "$E" && echo "syntax ok"
+mkdir "$S" "$M/work/etc-nixos-empty"
+{ echo '# stand-in'; grep -xF '  claude-code' /etc/nixos/configuration.nix; echo '# end'; } > "$S/configuration.nix"
+{ echo '# stand-in'; grep -xF '    claude-code.url = "github:sadjow/claude-code-nix";' /etc/nixos/flake.nix; grep -x '[[:space:]]*inputs\.claude-code\.overlays\.default' /etc/nixos/flake.nix; echo '# end'; } > "$S/flake.nix"
+echo '{}' > "$S/flake.lock"
+wc -l < "$S/configuration.nix"; wc -l < "$S/flake.nix"
+sed '/^export PATH=\/run\/current-system\/sw\/bin$/d' "$E" > "$M/work/etc-nixos-edit.no-path.sh"
+grep -c '^export PATH=' "$E" "$M/work/etc-nixos-edit.no-path.sh"
+"$R/scripts/run-check.sh" "$L" "control: without its PATH line the edit script stops on the missing tool under pkexec's PATH" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$M/work/etc-nixos-edit.no-path.sh" "$S"
+"$R/scripts/run-check.sh" "$L" "control: a grep error is not read as a content mismatch" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$M/work/etc-nixos-empty"
+"$R/scripts/run-check.sh" "$L" "control: the edit script works on stand-ins under pkexec's PATH" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
+diff "$S/configuration.nix.bak-claude10" "$S/configuration.nix"; echo '---'
+diff "$S/flake.nix.bak-claude2" "$S/flake.nix"; echo '---'
+"$R/scripts/run-check.sh" "$L" "control: a second run refuses, the backups exist" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
+rm -r "$S" "$M/work/etc-nixos-empty" "$M/work/etc-nixos-edit.no-path.sh"
 ```
+Expected:
+1. `syntax ok`.
+2. `3`, then `4`: the stand-ins hold the one line of `configuration.nix` and the two of `flake.nix`.
+3. `…/etc-nixos-edit.sh:1`, then `…/etc-nixos-edit.no-path.sh:0`.
+4. `STOP: grep is not in PATH=/usr/sbin:/usr/bin:/sbin:/bin:/root/bin`, then `as expected`.
+5. grep's own `No such file or directory`, then `STOP: grep -xF failed on configuration.nix (status 2)`, then `as expected`.
+6. `backups written…`, then `DONE: 3 lines removed; flake.nix still francois:users <mode>` (the stand-in's mode), then PASS.
+7. The first diff is `<   claude-code`; the second is the two removed lines of `flake.nix`, and nothing added.
+8. `STOP: configuration.nix.bak-claude10 exists already`, then `as expected`.
 
 - [ ] **Step 3: Tell the user the first password prompt is coming, then run it**
 
@@ -2046,7 +2165,7 @@ Expected:
 
 - [ ] **Step 7: Green: the same lock check**
 
-Run the exact command of step 5 without `--expect 1`, labelled `item 4: the system lock after the update`. Expected: PASS, 10 expectations.
+Run the exact command of step 5 without `--expect 1`, labelled `item 4: the system lock after the update`. Expected: PASS, 8 expectations: the five `--rev`, the `--same`, the `--absent` and the `--unchanged-since` (its `--except` and `--except-under` belong to it and are not counted).
 
 - [ ] **Step 8: Build the system as its lock now says (heavy, detached)**
 
