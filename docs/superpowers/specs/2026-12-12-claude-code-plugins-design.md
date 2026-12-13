@@ -4,7 +4,8 @@ Date: 2026-12-12, revised 2026-12-13 after the first written-form review. Status
 by section, plus four decisions taken after the review (decisions 8 to 11); written form approved by the user
 (`eac837d`). Amended 2026-12-13 for security-guidance (facts 15 and 16, decision 12, step 2 items 2, 3 and 5): the
 amendment passed four review rounds and was approved by the user on 2026-12-13 (`b26a941`). Step 2 item 2 then got
-one more report item, asked for by the user on 2026-12-13: new or changed skills that contradict the user's `CLAUDE.md`.
+one more report item, asked for by the user on 2026-12-13: new or changed skills, agent prompts and commands that
+contradict the user's `CLAUDE.md`.
 
 ## Problem
 
@@ -294,8 +295,11 @@ soon after the switch keeps that window short.
 2. Before building, read and report to the user:
    - each plugin's skill names before and after, in particular any superpowers skill that `CLAUDE.md` cites and that
      was renamed or removed between 5.0.5 and the new version;
-   - every new or changed skill whose text contradicts a process rule of the user's global `CLAUDE.md`, quoting both
-     texts with their line numbers as read on the day of the report. Examples, read on 2026-12-13 in superpowers
+   - every new or changed skill, agent prompt (`agents/`) or command (`commands/`) of the plugins whose text
+     contradicts a process rule of the user's global `CLAUDE.md`, quoting both texts with their line numbers as read
+     on the day of the report. Agent prompts and commands were added by the user on 2026-12-13, after a reviewer noted
+     that plugins such as plugin-dev, hookify and pr-review-toolkit give Claude process instructions through them.
+     Examples, read on 2026-12-13 in superpowers
      `executing-plans` 7.1.0 (also in 6.4.1):
      - "Four things stop you, and only these" and "Conflicts, ambiguities, plan defects — decide them" (lines 43 and
        36), against `CLAUDE.md`'s "Between steps I stop only for a question or a debatable choice", which stops for
