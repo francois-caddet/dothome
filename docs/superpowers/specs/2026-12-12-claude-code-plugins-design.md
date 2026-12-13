@@ -1,7 +1,9 @@
 # Claude Code and its plugins, pinned in home-manager
 
 Date: 2026-12-12, revised 2026-12-13 after the first written-form review. Status: design approved by the user section
-by section, plus four decisions taken after the review (decisions 8 to 11); written form awaiting review.
+by section, plus four decisions taken after the review (decisions 8 to 11); written form approved by the user
+(`eac837d`). Amended 2026-12-13 for security-guidance (facts 15 and 16, decision 12, step 2 items 2, 3 and 5): the
+amendment awaits review and the user's approval.
 
 ## Problem
 
@@ -91,27 +93,59 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - `ENABLE_STOP_REVIEW=0` turns off only the end-of-turn review (README switch table).
     - Every hook starts through `hooks/sg-python.sh`, which runs the first working interpreter among `python3.13` down
       to `python3.10`, then `python3`.
-    - The SessionStart hook runs `ensure_agent_sdk.py`. It does nothing when `claude_agent_sdk` imports in that
-      interpreter (`_sdk_on_syspath`, checked before any install). Otherwise it creates a virtualenv in the plugin's
-      data folder and installs the latest SDK there with pip, in the background of the session.
+    - `ensure_agent_sdk.py` installs the SDK. It does nothing when `claude_agent_sdk` imports in that interpreter
+      (`_sdk_on_syspath`, checked before any install). Otherwise it creates a virtualenv in the plugin's data folder,
+      `~/.claude/plugins/data/<plugin id with "@" as "-">/`, and installs the latest SDK there with pip. Two hooks
+      start it:
+      - the SessionStart hook, in the background of the session;
+      - every PostToolUse hook, through `_maybe_bootstrap_agent_sdk_async` (`security_reminder_hook.py` lines
+        3832-3871, called at line 3924). When the SDK does not import, this starts it detached, in a session of its
+        own, at most once every 5 minutes. It is not limited to remote setups.
     - `ENABLE_STOP_REVIEW=0` alone does not stop that install: only turning off all model reviews does
       (`llm_reviews_switched_off` in `hooks/_base.py`).
+    - The UserPromptSubmit hook is marked `"holdsTools": true`. Upstream, that lets the prompt go to the model without
+      waiting for the hook. Claude Code 2.1.337 honours the mark only for security-guidance from an official
+      marketplace: `hNe(pluginId)` requires the name `security-guidance`, and `Xwe` accepts only marketplaces of the
+      official set, which does not include `skills-dir`. This was read in the program, not run. In the copy
+      home-manager links, the hook would therefore make each prompt wait:
+      - It starts Python and takes a git snapshot of the repository (`handle_user_prompt_submit`,
+        `security_reminder_hook.py` lines 907-940). With `ENABLE_STOP_REVIEW=0`, only the turn baseline is taken.
+      - The baseline is also read by the pattern warnings on Write, to skip patterns a file held before the turn
+        (lines 4029-4043).
+      - The plugin's own comment puts a worktree walk at 2-5 s in a very large repository. Not measured here.
+      - The background wake-up (`asyncRewake`) has no such plugin gate.
+    - The commit reviewer's `claude`: the plugin first tries `SG_AGENTIC_CLI_PATH`, `CLAUDE_CODE_EXECPATH` and fixed
+      paths such as `~/.local/bin/claude` (`_user_cli_path`, `llm.py` lines 1012-1036). Only then does the SDK search
+      `PATH`.
     - The plugin writes a debug log to `~/.claude/security/log.txt`. Its hooks report usage numbers in their output,
       which Claude Code may add to its telemetry.
-    - The commit and push review runs in the background. It wakes Claude with its findings, and its texts tell Claude
-      to act on them:
-      - the `rewakeMessage` of its hooks, 6 times in `hooks/hooks.json`: "address or acknowledge the findings below,
-        then continue";
-      - the findings preamble, "Address each, or briefly note why it doesn't apply", followed by a "Suggested fix" per
-        finding: in `_format_vulns_guidance` in `hooks/llm.py` (line 1795), which `security_reminder_hook.py` also uses
-        on the commit path, and in `format_findings` in `hooks/review_api.py` (lines 387-393).
-
-      The search that found these was not exhaustive. Claude Code treats hook output as feedback from the user.
-16. nixpkgs `c555305` has `python3Packages.claude-agent-sdk` 0.2.180, for Python 3.12 to 3.14:
-    - It is built from Anthropic's source tag and is in cache.nixos.org. Upstream's latest is 0.2.192; nixpkgs master
-      on 2026-12-13 also has 0.2.180.
-    - Built from source, it has no bundled `claude` (its `_bundled` folder holds only a `.gitignore`). The SDK then
-      runs the `claude` found on `PATH` (`_find_cli` in `subprocess_cli.py`).
+    - The commit and push review runs in the background. It wakes Claude with its findings. Claude Code treats hook
+      output as feedback from the user. Three kinds of text tell Claude to act on findings:
+      - The plugin's fixed framing texts:
+        - the `rewakeMessage` of its hooks in `hooks/hooks.json`: "address or acknowledge the findings below, then
+          continue". It appears five times for commit, push and `gt`, and once for Stop;
+        - the findings preamble, "Address each, or briefly note why it doesn't apply", in `_format_vulns_guidance` in
+          `hooks/llm.py` (line 1795). Both review paths and the hook's commit and push paths use it;
+        - `CONTINUATION_SUFFIX` (`security_reminder_hook.py` lines 228-233): "After addressing or acknowledging this
+          finding, continue with the user's original request". It is appended to every commit and push finding.
+        - Others are reached only by the end-of-turn review: `NO_EDIT_RECORD_NOTE` (lines 241-249) and the Stop
+          `rewakeMessage`.
+        - `format_findings` in `hooks/review_api.py` (lines 387-393) holds the same preamble, but no hook calls it.
+      - The per-finding suggestions:
+        - a "Suggested fix" line under each finding, written by the reviewer model itself (`llm.py` line 1803);
+        - for live keys, the plugin's own fix texts (`key_scan.py` lines 335-345). If the commit is not pushed, they
+          say to amend it, or to take the key out with a fixup commit and a rebase.
+      - About 48 pattern-warning reminders, sent while Claude edits a file, for example "Use AES-256-GCM.".
+    - A commit review races a single-request review that starts after 180 s (`security_reminder_hook.py` lines
+      1696-1790).
+16. nixpkgs `c555305` has `python3Packages.claude-agent-sdk` 0.2.180:
+    - It is there for Python 3.12 to 3.15; 3.11 refuses it. `python3` there is 3.14.10, so `python3Packages` means
+      3.14.
+    - It is built from Anthropic's source tag. The 3.13 and 3.14 builds are in cache.nixos.org; the 3.12 and 3.15
+      builds are not.
+    - Upstream's latest is 0.2.192; nixpkgs master on 2026-12-13 also has 0.2.180.
+    - Built from source, it has no bundled `claude` (its `_bundled` folder holds only a `.gitignore`). When the plugin
+      passes no path (fact 15), the SDK runs the `claude` found on `PATH` (`_find_cli` in `subprocess_cli.py`).
     - Every name the plugin imports from the SDK exists in 0.2.180. This was read, not run.
     - The claude-code flake provides no SDK, at `1d5632bc` or at its head `7039c3c`.
 
@@ -145,16 +179,31 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 12. **security-guidance, from step 2: the end-of-turn review off, the commit and push review on, the SDK from Nix.**
     - The user wants the commit and push review whatever its token cost, and not the end-of-turn review (fact 15).
       The pattern warnings and the key search stay on. Chosen by the user.
-    - The SDK is `python3Packages.claude-agent-sdk` from dothome's nixpkgs (fact 16). Nothing is installed with pip
-      or into a virtualenv.
+    - The SDK is `claude-agent-sdk` from the nixpkgs that home-manager's `pkgs` gives: the system's through
+      `useGlobalPkgs` (fact 12), dothome's in the standalone setups. Both are `c555305` today (fact 16). Nothing is
+      installed with pip or into a virtualenv.
     - The setting and the interpreter apply to this plugin's hooks only. The user's `python3`, `PATH` and
       `settings.json` are unchanged (decisions 6 and 7).
     - Proposed after checking, for the user's approval.
-    - **Findings go to the user before any fix.** Every text the plugin sends Claude with review findings that tells it
-      to act on them (fact 15) is rewritten to say: report these findings to the user and wait for the user's decision
-      before changing any code. The rule itself is in the user's global `CLAUDE.md` ("Findings of an automated review
-      go to the user before any fix"); the rewrite removes the contradicting instruction at its source. Chosen by the
-      user, 2026-12-13.
+    - **Findings go to the user before any fix.** Chosen by the user, 2026-12-13, with this meaning and scope:
+      - **Meaning:** Claude reports the findings to the user at once, each with its file, line and claim. It changes no
+        code to address them unless the user asks, and otherwise goes on with what it was doing. Its work does not
+        stop.
+      - **Rewritten:** the plugin's fixed framing texts (fact 15). Their instruction to address the findings becomes:
+        "Report these findings to the user now, each with its file, line and what it claims. Do not change any code to
+        address them unless the user asks you to. Then continue with the user's original request, or keep waiting
+        for their reply." This includes the texts reached only by the end-of-turn review and by `format_findings`, so
+        that the built plugin holds none of the old instructions.
+      - **Left as they are:** the per-finding suggestions (the model's "Suggested fix" and the live-key fix texts).
+        Under the new framing they are suggestions to report, not instructions to follow.
+      - **Out of the rule:** the pattern warnings. They concern the edit Claude is making at that moment and wake no
+        one.
+      - The rule itself is in the user's global `CLAUDE.md` ("Findings of an automated review go to the user before any
+        fix"). The rewrite removes the contradicting instruction at its source.
+    - **The prompt hook is measured first.** In the copy home-manager links, the UserPromptSubmit hook makes each
+      prompt wait (fact 15). Before anything is built, its time is measured on copies of the user's largest
+      repositories. The user then chooses: keep it, drop it from the linked copy, or keep it with a time limit.
+      Chosen by the user, 2026-12-13.
 
 ## Design
 
@@ -235,30 +284,50 @@ soon after the switch keeps that window short.
    - whether the 11 Anthropic plugins and ralph-loop are still at `plugins/<name>` and still self-contained, and
      whether ralph-loop's two scripts still start with `#!/bin/bash` (otherwise the patch derivation fails, by design);
    - whether any manifest asks for a Claude Code newer than 2.1.337;
-   - for security-guidance (decision 12): whether its hooks still all start through `hooks/sg-python.sh`, the SDK
-     version nixpkgs gives against upstream's latest, and the facts of fact 15 as read at the new revision.
+   - for security-guidance (decision 12):
+     - whether its hooks still all start through `hooks/sg-python.sh`;
+     - the SDK version nixpkgs gives, against upstream's latest;
+     - the facts of fact 15 as read at the new revision, including every text that tells Claude to act on findings.
+       The code is re-read for such texts at each update: an exact-match guard catches a changed or removed text,
+       not a new one;
+     - the time the UserPromptSubmit hook takes, measured on copies of the user's largest repositories, without a
+       model call (decision 12). The user then chooses keep, drop or a time limit, and that choice goes into item 3.
 3. security-guidance becomes a derivation, like ralph-loop:
    - It is a copy of `plugins/security-guidance` whose hooks all run with `ENABLE_STOP_REVIEW=0`.
-   - They run under a Python from dothome's nixpkgs that has `claude-agent-sdk`, whatever interpreters are on `PATH`.
+   - They run under a Python from the nixpkgs of decision 12 that has `claude-agent-sdk`. This holds whatever
+     interpreters are on `PATH`, and whatever `PYTHONPATH` the session passes on, for example from `nix develop`.
+     `python -I` is not usable: the hooks import their sibling modules from the script's folder.
+   - The commit reviewer runs the Claude Code that home-manager installs, named explicitly (for example through
+     `SG_AGENTIC_CLI_PATH`), not found by the plugin's fixed paths or `PATH` (fact 15).
+   - The fixed framing texts are rewritten as decision 12 says. The derivation fails if a text it rewrites is not
+     found exactly as expected. In `hooks/hooks.json`, every `rewakeMessage` must equal the new text after the patch.
+   - The UserPromptSubmit hook is kept, dropped or given a time limit, as the user chose at item 2.
    - The derivation fails if the upstream files no longer have the shape the patch expects, so an upstream change
-     cannot leave a hook running another Python, or the end-of-turn review back on.
-   - The commit reviewer runs the Claude Code that home-manager installs.
-   - The texts that tell Claude to act on findings are rewritten (decision 12). Before the patch is written, the plan
-     reads the code at the new revision for every such text, not only those fact 15 lists. The derivation fails if a
-     text it rewrites is not found exactly as expected.
+     cannot leave a hook running another Python, the end-of-turn review back on, or an old instruction in place.
    - How the patch reaches every hook is settled in the plan.
 4. Then the same build checks, push (after asking), `nix flake update home-fcaddet`, the user's switch, and a new
    session confirming the skills under their names.
 5. security-guidance checks (decision 12):
-   - **Before the switch, on the built plugin:** every hook command reaches the Nix Python with
-     `ENABLE_STOP_REVIEW=0`, and `claude_agent_sdk` imports in that Python. `ensure_agent_sdk.py`, run with a scratch
-     data folder, finds the SDK and installs nothing. The end-of-turn review does not run; this is shown without a
-     model call. The built plugin holds none of the old instructions to act on findings, and the new text is where
-     each one was; a planted change to one of the upstream texts makes the derivation fail.
-   - **After the switch:** the first new session creates no `agent-sdk-*` entry, either in
-     `~/.claude/plugins/data/` or in `~/.claude/security/`.
-   - **Once:** a commit review runs to its end with the Nix SDK, in a scratch repository. It costs one review. If it
-     cannot be made to work with SDK 0.2.180, the work stops and the user decides.
+   - **Before the switch, on the built plugin:**
+     - Every hook command reaches the Nix Python with `ENABLE_STOP_REVIEW=0`, and `claude_agent_sdk` imports in that
+       Python, also with a foreign `PYTHONPATH` set.
+     - `ensure_agent_sdk.py`, run with a scratch data folder, reports outcome 0 (`NOOP_SYSTEM`) and creates nothing.
+     - The end-of-turn review is shown off by its own gate: skip reason 50, or the log line "Stop hook:
+       ENABLE_STOP_REVIEW=0". This is not shown by an earlier exit such as missing credentials. It is run with a
+       dummy key and `ANTHROPIC_BASE_URL` pointing at a closed local port, so no model can be reached even if the
+       gate were broken.
+     - The built plugin holds none of the old framing texts, and the new text is where each one was. A planted
+       change to one of the upstream texts makes the derivation fail.
+   - **After the switch:** a first new session that edits a file and runs a shell command, so that the SessionStart
+     and PostToolUse install paths both run. It creates no `agent-sdk-*` entry, searched recursively under
+     `~/.claude/plugins/data/` and `~/.claude/security/`.
+   - **Once:** a commit review runs to its end with the Nix SDK, in a scratch repository. It costs one review.
+     - The commit adds a source file with a planted, obvious vulnerability, so that there is a finding to report.
+     - The evidence shows the agent review ran, not its single-request fallback: no "agentic_review: SDK unavailable"
+       log line, and the inner run's transcript kept with `SECURITY_GUIDANCE_PERSIST_SESSIONS=1`.
+     - The finding reaches Claude with the new framing.
+     - Whether the inner reviewer loads the 14 linked plugins is recorded.
+     - If it fails, the work stops and the user decides.
 
 ### Step 3: serena
 
