@@ -10,21 +10,24 @@
 
 (Line 3 of this file must stay the "REQUIRED SUB-SKILL" line: Task 7 reads the first 5 lines of each plan for its citations.)
 
-**Goal:** The three plugin inputs, `superpowers`, `claude-plugins-official` and `huggingface-skills`, move to their upstream heads, and Claude Code stays at `1d5632bc` (2.1.337). What changes is read and reported to the user before anything is built. At the end, a new session shows every skill, command and agent of the 14 plugins under its name.
+**Goal:** The three plugin inputs, `superpowers`, `claude-plugins-official` and `huggingface-skills`, move to their upstream heads, and Claude Code stays at `1d5632bc` (2.1.337). What changes is read and reported to the user before anything is built, with the time security-guidance's prompt hook takes. security-guidance becomes a patched derivation (design decision 12): no end-of-turn review, the SDK from Nix, and findings reported to the user, never fixed without the user's say. At the end, a new session shows every skill, command and agent of the 14 plugins under its name, and one commit review, started by the user, shows the patched plugin at work.
 
 **Architecture:**
-- In dothome only `flake.lock` changes, by one `nix flake update` of the three inputs. No `.nix` file changes.
+- In dothome, `flake.lock` changes, by one `nix flake update` of the three inputs, and `claude-code.nix` changes once: security-guidance becomes a derivation, `claude-code/security-guidance.nix`, a copy of the upstream folder patched by `claude-code/security-guidance-patch.py` (design decision 12).
 - The plugin folders before and after are fetched by revision with `builtins.fetchTree`, and their NAR hash is checked against the lock. They are listed in "map" files, one `NAME FOLDER` line per plugin. Every reading and comparison works from a map. None uses the marketplace cache, which phase 1 uninstalled.
-- There are three new check scripts and three extensions of phase 1 scripts. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
+- There are three new check scripts and three extensions of phase 1 scripts for the update. security-guidance adds a timing script, two check scripts with two helpers, and the derivation's test. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
 - `/etc/nixos/flake.lock` gets `nix flake update home-fcaddet` after a backup, in one pkexec prompt. The user switches.
+- No model is called, except by the probe session of Task 14, step 3 (one short answer), and by the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
 
 **Tech stack:**
-- Nix 2.36: `builtins.fetchTree` (through `nix eval --impure`) and `nix flake update`.
+- Nix 2.36: `builtins.fetchTree` (through `nix eval --impure`), `nix flake update`, and `runCommand` for the security-guidance derivation.
 - `git ls-remote` against GitHub, with every credential prompt switched off.
-- bash scripts, with jq from the locked nixpkgs, as in phase 1.
-- Claude Code CLI 2.1.337 (`claude plugin list|details`, `claude -p`), and the heavy-job lock wrapper.
+- bash scripts, with jq from the locked nixpkgs, as in phase 1; two Python helpers.
+- Python 3.14.10 with `claude-agent-sdk` 0.2.180, from home-manager's nixpkgs (`c555305`), for security-guidance's hooks.
+- `unshare -rn`, which keeps the hook checks off the network.
+- Claude Code CLI 2.1.337 (`claude plugin list|details`, `claude -p`, and `--debug-file` and `--session-id` for the commit review), and the heavy-job lock wrapper.
 
-Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac837d`, section "Step 2: the latest plugin versions".
+Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `39b0285`, section "Step 2: the latest plugin versions", with facts 15 and 16 and decision 12.
 Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md` at `f297a4b`, which holds the edits of "Phase 1 revision 2".
 Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins-phase-2.md`.
 
@@ -36,16 +39,25 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 |---|---|
 | Preflight, and the check scripts the items need | 0 to 5 |
 | 1. Update the three inputs; release tags | 6 |
-| 2. Read and report before building | 7, 8 (GATE) |
-| 3. The same build checks | 9, 10 |
-| 3. Push, after asking | 11 (GATE) |
-| 3. `nix flake update home-fcaddet` | 12 (GATE) |
-| 3. The user's switch | 13 (GATE) |
-| 3. A new session shows the skills under their names | 14 |
+| 2. Read and report before building, security-guidance included | 7 |
+| 2. The prompt hook's time, on copies of the largest repositories | 7a |
+| 2. The report, and the user's choice for the prompt hook | 8 (GATE) |
+| 3. security-guidance as a derivation | 9a, 9b, 9c |
+| 4. The same build checks | 9, 10 |
+| 4. Push, after asking | 11 (GATE) |
+| 4. `nix flake update home-fcaddet` | 12 (GATE) |
+| 4. The user's switch | 13 (GATE) |
+| 4. A new session shows the skills under their names | 14, steps 1 to 3 |
+| 5. security-guidance checks before the switch | 9a (red runs), 9b, 10 |
+| 5. security-guidance checks after the switch, and the one commit review | 14, steps 3 to 7 (step 5 is a GATE) |
 
 **Order note (not a reorder of the spec):**
 - The check scripts are written, controlled and committed in Tasks 1 to 5, before the lock changes, so each one runs red, or against a planted defect, first.
-- Task 6 changes the lock, but Task 9 commits it, after the user's decision at Task 8. Until then, `git checkout -- flake.lock` undoes it.
+- Task 6 changes the lock, but Task 9 commits it, after the user's choice at Task 8. Until then, `git checkout -- flake.lock` undoes it.
+- Task 7a commits its timing script while the lock is still uncommitted; it stages that script's path only.
+- Tasks 9a to 9c come after the lock commit, because the derivation patches the locked upstream folder. Task 9a writes the security-guidance checks and runs them red on the upstream folder; Task 9b writes the derivation, test first; Task 9c puts it into `claude-code.nix`. No system or home-manager configuration is built before Task 10.
+- The timing copies are deleted at Task 8, step 2, whatever the user chooses.
+- Task headers and log labels written before the spec's amendment say "spec item 3" and "item 3:" for what the amended spec numbers item 4. They stay as they are. New labels start with "item 3 (security-guidance):" for the derivation, and with "item 5:" for its checks.
 
 ## Facts this plan relies on (read on 2026-12-13; nothing was written)
 
@@ -93,37 +105,63 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - `nix eval --json` of a set that has an `outPath` prints that path alone. So the fetchTree result is returned as `{ path = t.outPath; narHash = t.narHash; }`. Its narHash equals the lock's for the same revision.
    - `sort -V` orders `2.1.40`, then `2.1.337`, then `2.1.338`.
 
+10. **security-guidance at `c976f697`, read for decision 12.** Task 7, step 6 prints each of these again.
+   - `hooks/hooks.json` has 9 hook commands, all of the form `bash "${CLAUDE_PLUGIN_ROOT}/hooks/sg-python.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/<script>.py"`: SessionStart (`ensure_agent_sdk.py`, timeout 180); UserPromptSubmit (`"holdsTools": true`); PostToolUse on Edit, Write, MultiEdit and NotebookEdit (timeout 60); PostToolUse on Bash for `git*commit*`, `git*push*` and `gt *`, and on PowerShell for commit and push, all five with `asyncRewake`; and Stop, with `asyncRewake`. The five commit and push hooks and the Stop hook carry a `rewakeMessage`.
+   - The texts that decision 12 rewrites: the findings preamble in `llm.py` (line 1795) and `review_api.py` (lines 387-393); `CONTINUATION_SUFFIX` (`security_reminder_hook.py` lines 228-233); the last sentence of `NO_EDIT_RECORD_NOTE` (lines 241-249, the sentence at line 248); and the six `rewakeMessage` values (`hooks.json` lines 44, 52, 60, 73, 81 and 95). The texts it leaves: "Suggested fix" (`llm.py` line 1804, `review_api.py` line 405), and the live-key texts `_FIX`, `_AMEND` and `_REWRITE` (`key_scan.py` lines 335, 342 and 343).
+   - The lines the patch relies on: `ENABLE_STOP_REVIEW = os.environ.get("ENABLE_STOP_REVIEW", "1") != "0"` (`security_reminder_hook.py` line 196), which the Stop hook checks at line 3372 before any other exit, reporting skip reason 50; and `cli_path = os.environ.get("SG_AGENTIC_CLI_PATH")` in `_user_cli_path` (`llm.py` lines 1012 and 1015).
+   - `ensure_agent_sdk.py` reports one outcome code in its metrics, `sdk_bootstrap`: 0 NOOP_SYSTEM (the SDK imports: `_sdk_on_syspath`, line 1039), 1 NOOP_VENV, 2 BUILT, 3 BUILD_FAILED, 5 SKIP_SENTINEL, 6 HOOK_PY_INCOMPATIBLE, 7 BUILT_TARGET, 8 NOOP_TARGET, 9 SKIP_COOLDOWN and 10 SKIP_REVIEWS_OFF (lines 81 to 110; there is no 4). Besides SessionStart, only PostToolUse starts an install (`_maybe_bootstrap_agent_sdk_async`, line 3832).
+   - The prompt hook (`handle_user_prompt_submit`, line 907) takes a git snapshot (`capture_git_baseline`, `diffstate.py` line 691, with a budget of 15 s at line 629). With `ENABLE_STOP_REVIEW=0` it takes only that baseline. Each run logs "Captured git baseline: …", "Failed to capture git baseline …" or "UPS: preserving prior baseline …", then "UPS: took X.XXs (baseline Y.YYs, untracked Z.ZZs)" (line 1055). A failed snapshot step logs a "Snapshot: …" line (`diffstate.py` lines 661, 666 and 682).
+   - Hooks put usage numbers ("metrics") in their output (`write_hook_output`, `_base.py` line 270). The Edit hook reports `pattern_hits`, `rule_id` and `pv` when a pattern matches; the pattern `python_subprocess_shell` (`patterns.py` line 218) matches in any file, a Markdown file too. The commit review reports `agentic`, true only when the agent produced the result, and `agentic_fallback` when it fell back (`security_reminder_hook.py` lines 2575-2597).
+   - `SG_AGENTIC_NO_RACE=1` turns off the race (`security_reminder_hook.py` line 1730); `SG_AGENTIC_DEBUG_DIR` names the folder of the investigation dumps (`llm.py` line 2772); `SECURITY_GUIDANCE_PERSIST_SESSIONS=1` keeps the inner reviewer's transcripts (`llm.py` lines 2273-2284).
+   - `ENABLE_SECURITY_REMINDER=0` turns the whole plugin off (`security_reminder_hook.py` lines 199-206, `_base.py` line 100). The README does not name it.
+   - One hook run in ten cleans old files in the state folder (`cleanup_old_state_files`, `session_state.py` line 78), so every hook this plan runs gets a scratch `HOME` and state folder.
+11. **Claude Code 2.1.337, read in the program (not run):**
+   - `--debug-file FILE` writes the debug log to FILE.
+   - A synchronous hook's output is logged on a line "Hooks: Parsed initial response: {…}", after "Hooks: Checking first line for async". A background hook's final output is logged on a line "Hooks: Found sync response from <id>: {…}".
+   - `--session-id UUID` names the session; its transcript is then `<UUID>.jsonl`, in a folder under `~/.claude/projects/`.
+12. **The SDK:** home-manager's `pkgs` (nixpkgs `c555305`) gives `python3` 3.14.10 with `claude-agent-sdk` 0.2.180, `/nix/store/lbsgzb9jk398gx40q2aibvw9j4ihbjbl-python3.14-claude-agent-sdk-0.2.180`, which is in cache.nixos.org. Upstream's latest tag is v0.2.192.
+13. **For the launcher:**
+   - In a `python3.withPackages` environment, a `PYTHONPATH` entry comes before the environment's own packages, so a planted module wins. Task 9a's positive control shows it again.
+   - In bash, `"${!PYTHON@}"` gives the names of the set variables that start with `PYTHON`, and nothing when there is none.
+   - `runCommand` runs no fixup, so the launcher keeps its `#!/usr/bin/env bash` line; the hooks run it through `bash` anyway. `passthru` works on a `runCommand`.
+   - home-manager's `programs.claude-code.plugins` takes a package or a path for each name (`modules/programs/claude-code/options.nix` line 201), so the derivation and its `passthru` reach the configuration as they are.
+14. **The disk and the repositories (read on 2026-12-13):**
+   - 1.1 TB is free on the volume of `/home`.
+   - The work trees with the most tracked files were `Devel/nixpkgs` (51026), `Devel/nix/nixpkgs` (49232, the same origin) and `Devel/mcus/alif-sdk/zephyr` (43191, no origin). `Devel/llms/rocm-libraries` holds 7.2 GB of tracked files.
+   - The global git configuration sets none of `core.fsmonitor`, `core.untrackedCache`, `feature.manyFiles`, `core.splitIndex`, `index.version` and `index.threads`, so a copy behaves as its source. It sets the git-lfs filters, but git-lfs is not installed.
+
 ## Findings for the user (reported at Task 8)
 
-1. **security-guidance now installs Python packages when a session starts.**
-   - Its new SessionStart hook runs `ensure_agent_sdk.py` through `sg-python.sh`, which tries `python3.13` down to `python3.10` first, then `python3`. None of the first four is on the PATH today, so it gets `python3` (`/etc/profiles/per-user/francois/bin/python3`, 3.14.10), which lacks `claude_agent_sdk`.
-   - The script then creates a virtualenv, `agent-sdk-venv`, and installs the SDK into it with pip. Where it cannot create the virtualenv, it installs into a folder `agent-sdk-libs` with `pip --target`.
-   - Both go into the plugin's data folder (`agent_sdk_dir()` in `hooks/_base.py`). Claude Code 2.1.337 names that folder after the plugin's id, `security-guidance@skills-dir`, with the `@` turned into `-`: `~/.claude/plugins/data/security-guidance-skills-dir/`. It makes the folder when a hook of the plugin runs, so the old PreToolUse hook will most likely have made it before the switch; its presence says nothing. Only without a data folder (Claude Code before 2.1.78, or `SECURITY_WARNINGS_STATE_DIR` set) would the install go to `~/.claude/security/`. Task 14 looks for `agent-sdk-*` inside both.
-   - Size: the script's comments say "a few hundred MB", and "about 450 MB" for the installs of versions before 2.0.24. Task 14 measures it.
-   - The hook runs in the background: it first prints `{"async": true, "asyncTimeout": 180000}`, and the session does not wait for it. pip gets 120 s, the hook 180 s.
-   - A failed install is tried again after 10 minutes, the wait doubling after each failure up to 4 hours; after an hour when pip ran out of time; after a day when the build was killed (the README's install line). Deleting `agent-sdk-venv.failed`, `agent-sdk-venv.timeout` and `agent-sdk-venv.cooldown` in that folder lets the next session try again.
-   - The script's own comment says Claude Code stops an unfinished SessionStart hook when a print run (`claude -p`) ends. The probe of Task 14, step 3 is such a run, and it ends after one short answer. So the install may be cut short there, and if that is recorded as a kill, the next try waits a day. Task 14, step 3 waits at most 4 minutes after the probe, then reports what it finds.
-   - The new hooks also add a model review of the diff at Stop, and an agentic review after `git commit` and `git push`. Both send the changed code to a model.
-   - The install is skipped when `llm_reviews_switched_off()` (`hooks/_base.py`) is true, that is when one of these holds: `SECURITY_GUIDANCE_DISABLE` is 1, true, yes or on; `ENABLE_SECURITY_REMINDER=0`; `ENABLE_CODE_SECURITY_REVIEW=0`; or both `ENABLE_STOP_REVIEW=0` and `ENABLE_COMMIT_REVIEW=0`. One of the last two alone, or `ENABLE_KEY_SCAN=0`, does not skip it. The README's table lists five switches and leaves out `ENABLE_SECURITY_REMINDER`. Task 7, step 6 prints the lines that decide this.
-   - This conflicts with the user's rule "Python packages go in the project flake as derivations, never in a virtualenv or via pip". See "Spec conflicts".
+1. **security-guidance now reviews code with a model, and upstream would install the SDK with pip. The patched copy of decision 12 keeps the commit and push review, installs nothing, and has Claude report findings instead of fixing them.**
+   - **Its checks.** Upstream has four: pattern warnings when Claude edits a file (as before); a model review of the diff when Claude ends a turn (the Stop hook); an agent review after each `git commit`, `git push` or `gt` that Claude runs; and a local search of committed lines for live keys. The patched copy turns off only the end-of-turn review (`ENABLE_STOP_REVIEW=0`), as the user chose.
+   - **Their cost.** The model reviews run on the newest Opus model by default (README line 11), and they "cost tokens (or subscription usage) on top of your own session" (README line 166). Commits and pushes get at most 20 reviews each, per session, per hour (README line 89). Every session gets them, agents' sessions included: each agent that commits or pushes starts a review. The old version made no model call at all: it held only `hooks.json` and `security_reminder_hook.py`.
+   - **Its log and usage numbers.** It writes a debug log, `log.txt`, in the state folder (`~/.claude/security/` here), whatever the data folder (README line 147). Its hooks put usage numbers in their output, which Claude Code may add to its telemetry (README line 153). On 2026-12-13 none of `DISABLE_TELEMETRY`, `DO_NOT_TRACK` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` was set; Task 7, step 6 reads them again.
+   - **The install.** Upstream, every hook starts through `hooks/sg-python.sh`, which picks the first of `python3.13` down to `python3.10`, then `python3`: here the user's `python3` (3.14.10), which lacks `claude_agent_sdk`. The SessionStart hook (`ensure_agent_sdk.py`) and every PostToolUse hook would then create a virtualenv and install the SDK into it with pip, in the plugin's data folder or in the state folder. The patched copy runs every hook under a Nix Python that has `claude-agent-sdk` 0.2.180 (upstream's latest is 0.2.192), so `ensure_agent_sdk.py` reports outcome 0 (`NOOP_SYSTEM`) and installs nothing. Task 10 checks this on the built plugin, and Task 14 after the switch.
+   - **The prompt hook.** At each prompt, the UserPromptSubmit hook takes a git snapshot of the repository. Upstream marks it `"holdsTools": true` so that the prompt need not wait for it, but Claude Code 2.1.337 honours the mark only for the official marketplace's copy (spec fact 15). In the copy home-manager links, each prompt waits for it. Task 7a measures the wait; the user then chooses to keep the hook, drop it, or give it a time limit.
+   - **Findings are reported, not fixed.** The commit and push review wakes Claude with its findings, and Claude Code treats hook output as feedback from the user. Upstream's fixed texts tell Claude to address them. The patched copy replaces them with decision 12's text: report each finding to the user (its file, line, claim, and Claude's reading of it), change no code and no commit unless the user asks, then go on. The per-finding suggestions ("Suggested fix", the live-key fix texts) stay, as suggestions to report. Task 7, step 6 lists every line of the hooks that carries such a text; a text outside the known list goes to the user before the choice of Task 8.
+   - **The reviewer's Claude Code.** The commit reviewer runs the `claude` that `SG_AGENTIC_CLI_PATH` names before any other (`llm.py` lines 1012-1036). The patched copy sets it to the Claude Code home-manager installs (2.1.337).
+   - **Its switches.** The README's switch table (lines 83-88) leaves out `ENABLE_SECURITY_REMINDER=0`, which turns the whole plugin off (fact 10).
 2. **The ralph-loop patch stays** (fact 5). Nothing changes, and Task 9 runs the patch test again on the new source.
 
 ## Spec conflicts
 
-1. **A possible conflict, for the user at Task 8.**
-   - Decision 3 makes the 11 Anthropic plugins share one input and move together, and step 2 moves that input to its head.
-   - That head's security-guidance installs a virtualenv with pip (finding 1), which goes against the user's rule.
-   - This plan does not resolve the conflict. At Task 8 the user either goes on with the versions as they are, or stops, and the lock goes back.
-   - Any other choice changes the spec: for example, keeping security-guidance at its old revision, setting its switches, or leaving it out. The spec must then be amended and approved first.
+None. The possible conflict of the earlier revision (upstream security-guidance installs the SDK with pip, against the user's rule) is settled by decision 12: the SDK comes from Nix, and Tasks 9b, 10 and 14 check that nothing is installed.
 
-There is no other conflict. These are additions, and none changes a decision:
+These are additions, and none changes a decision:
 - the report lists hooks and MCP servers as well as skill names;
 - the citation check also reads the two plan headers and the user's five own skills;
 - the heads are read from GitHub, independently of the lock, and the lock is checked against them;
 - the NAR hash of every fetched tree is checked against the lock;
 - after the switch, the `claude plugin details` inventories are compared with phase 1's;
 - the session check requires every name, not just one per plugin (`probe-session-skills.sh --require`);
-- the report waits for the user's decision (Task 8) before the lock is committed.
+- the report waits for the user's choice (Task 8) before the lock is committed;
+- "the user's largest repositories" are read as the three work trees with the most tracked files, one per origin (Task 7a);
+- the timing copies are clones refreshed with `git status`, and one copy is also timed before that refresh, so the report shows both (the spec allows either way);
+- all three prompt hook choices are built and checked in Task 9b, not only the one chosen;
+- the inner reviewer's transcripts are kept (`SECURITY_GUIDANCE_PERSIST_SESSIONS=1`), to record whether it loads the 14 plugins;
+- after the switch, this plan makes no commit or push of its own (rule 10).
+
+A reading, for the reviewers: the spec's "a first new session that edits a file, so that the SessionStart and the PostToolUse install paths both run" is met by two sessions. The first new session is the probe of Task 14, step 3, which runs the SessionStart path. The session of Task 14, step 5 edits a file, which runs the PostToolUse path. The `installs` check runs before the probe, after it, and after the session of step 5.
 
 ## Choices
 
@@ -135,6 +173,13 @@ There is no other conflict. These are additions, and none changes a decision:
 3. **`compare-plugins.sh` gains `mapped`.** This is the reference mode that choice 5 of the phase 1 plan foresaw. Each linked plugin is compared with its folder in the map, and ralph-loop's two scripts are compared as patched.
 4. **`probe-session-skills.sh` gains `--require FILE`.** The session must show every name that `plugin-tree.sh session-names` lists, not just one per plugin.
 5. **Task 12 has one pkexec prompt** for both the backup and the update, joined by `&&`, so the update never runs without the backup.
+6. **How the patch reaches every hook** (the spec leaves it to the plan): every hook command runs `hooks/sg-python.sh` (Task 7, step 6 checks it), so the patch replaces that file with a launcher. The launcher unsets every `PYTHON*` and `NIX_PYTHON*` variable, sets `ENABLE_STOP_REVIEW=0` and `SG_AGENTIC_CLI_PATH`, and runs the Nix Python. The commands in `hooks.json` stay as upstream wrote them.
+7. **The patch is a Python script**, `claude-code/security-guidance-patch.py`, run by a `runCommand`. It makes every check before it writes anything, and stops the build with a `security-guidance: …` message when upstream no longer has the shape it expects.
+8. **The derivation carries `hookPython`, `claude` and `promptHook` in `passthru`,** so the checks read them by evaluation, without a build.
+9. **`trees-built.map`** is `trees-new.map` with security-guidance's folder replaced by the built, patched one. Task 10 writes it once, and every later comparison of the plugin links uses it.
+10. **The commit review runs in an interactive session that the user starts.** The review runs in the background, and a print run (`claude -p`) stops unfinished background hooks when it ends (the plugin's own comment).
+11. **The plugin's `tests/` folder is kept in the copy.** The patch changes only `hooks/`, and `check-security-guidance.sh changed` proves that no other file differs.
+12. **The timing copies** are clones that share the source's objects, checked out at its HEAD, with its modified and deleted tracked files applied; ignored and untracked files are left out. Each copy is refreshed with `git status` before it is timed, and copy 1 is also timed before that refresh.
 
 ## File structure (dothome)
 
@@ -146,21 +191,34 @@ There is no other conflict. These are additions, and none changes a decision:
 | `scripts/lib/common.sh` | Modify: add `read_map`. |
 | `scripts/compare-plugins.sh` | Modify: add `mapped`. |
 | `scripts/probe-session-skills.sh` | Modify: add `--require`. |
+| `scripts/time-prompt-hook.sh` | Create. The git work trees under a folder, by tracked file count; a copy of one as security-guidance's prompt hook sees it; the hook's time there, without a model call. |
+| `scripts/check-security-guidance.sh` | Create. The checks of the patched security-guidance: the files that differ from upstream, the findings texts, the Python every hook reaches, no install, the Stop hook's own switch, no `agent-sdk-*` entry, the configured derivation. |
+| `scripts/lib/sg-texts.py` | Create. The findings texts as the plugin's own Python loads them, run through the plugin's launcher. |
+| `scripts/lib/hook-metrics.py` | Create. The hook metrics in a Claude Code debug file. |
+| `scripts/check-commit-review.sh` | Create. The evidence of the one paid commit review. |
+| `claude-code/security-guidance-patch.py` | Create. Patches a copy of security-guidance: the findings texts, the launcher, the prompt hook. Refuses an upstream of another shape. |
+| `claude-code/security-guidance.nix` | Create. The derivation: a copy of the upstream folder, patched. |
+| `scripts/test-security-guidance-patch.nix` | Create. The test set: the patched plugin for each prompt hook choice, ten planted upstream changes, two wrong choices. |
+| `scripts/test-security-guidance-patch.sh` | Create. Builds and checks the test set. |
+| `claude-code.nix` | Modify (Task 9c): security-guidance becomes the derivation. |
 | `flake.lock` | Modify: the three inputs move. |
 
-Unchanged: `flake.nix`, `claude-code.nix`, `claude-code/ralph-loop.nix`, and every other phase 1 script.
+Unchanged: `flake.nix`, `claude-code/ralph-loop.nix`, and every other phase 1 script.
 
 Outside dothome, in Task 12 only: `/etc/nixos/flake.lock`, backed up as `flake.lock.bak-claude2`.
 
 Records, in `$M/reference/phase-2/`. No script overwrites one: each refuses an output that exists.
 - `dothome-flake.lock.before` and `etc-flake.lock.before`;
 - `heads.txt`;
-- `trees-old.map` and `trees-new.map`;
+- `trees-old.map`, `trees-new.map` and `trees-built.map`;
 - `session-names-old.txt`, `session-names-new.txt` and `plan-headers.txt`;
 - `probe-before-update.jsonl` and `probe-after-switch.jsonl`;
-- `details-skills-dir/`.
+- `details-skills-dir/`;
+- `repo-census.txt`, `prompt-hook-copies.txt` and `prompt-hook-timing/`;
+- `prompt-hook-choice.txt`;
+- `paid-review/`: the commit review's scratch repository and its evidence.
 
-Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log is `$M/phase-2.log`; plants and other throwaway files go in `$M/work/p2-*`.
+Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log is `$M/phase-2.log`; plants and other throwaway files go in `$M/work/p2-*`. Among them: the hook Python's link `p2-hook-python`, the timing copies `p2-timing/` (deleted at Task 8), and the one-off scripts `p2-time-all.sh`, `p2-make-review-repo.sh`, `p2-review-fixture.sh` and `p2-mutate-sg.sh`.
 
 ## Rules for every task
 
@@ -200,6 +258,13 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
    - If Task 6 finds other heads, the expected lists and counts of Tasks 7 and 14 no longer hold. Task 7's own output is then the reference, and the report says so.
    - Such a difference is not a stop by itself. A FAIL or COULD NOT RUN where PASS is expected still is.
 9. **Network.** `upstream.sh` and `nix flake update` read from GitHub. A network failure is COULD NOT RUN, and it goes to the user.
+10. **No commit or push after the switch.** From Task 13 on, the session that runs this plan may have the patched security-guidance loaded; then every `git commit`, `git push` or `gt` that its Bash tool runs starts a paid review.
+   - After the switch, no Bash command has a part that starts with `git` and holds `commit` or `push` anywhere, a path included; and none starts with `gt`.
+   - Scripts that commit inside a scratch repository are fine: the hook sees only the command the Bash tool runs.
+   - This plan makes no commit or push of its own after the switch. The one review is the one of the user's session, in Task 14, step 5.
+11. **Long commands.** The Bash tool waits for a command up to its `timeout` (120000 ms by default, 600000 ms at most); past it, the command goes on running in the background, and a notification comes when it ends.
+   - Give a long command the `timeout` it needs, or start it with `run_in_background: true`.
+   - Either way, wait for the notification and read the command's output before going on. Silence is not a result.
 
 Constants used below:
 ```
@@ -1627,30 +1692,115 @@ Expected:
 5. The command file runs `${CLAUDE_PLUGIN_ROOT}/scripts/setup-ralph-loop.sh` by its path, not through `bash`, so the patch is still needed.
 6. The hook runs `bash "${CLAUDE_PLUGIN_ROOT}/hooks/stop-hook.sh"`.
 
-- [ ] **Step 6: Read what security-guidance's new hooks do (finding 1)**
+- [ ] **Step 6: Read what security-guidance's new version does (finding 1; decision 12)**
 
+Four blocks, all reads. Facts 10 to 14 were read the same way on 2026-12-13.
+
+Block 1: its files, and whether every hook still starts through `hooks/sg-python.sh` (spec item 2).
 ```bash
 P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
 SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); H=$SG_NEW/hooks
 echo "files: $(find "$SG_NEW" -type f | wc -l), under tests/: $(find "$SG_NEW/tests" -type f | wc -l)"; find "$H" -type f -printf '%f\n' | LC_ALL=C sort | tr '\n' ' '; echo
-sed -n '/^def agent_sdk_dir/,/^def agent_sdk_site_dirs/p' "$H/_base.py"
-grep -n -E 'few hundred MB|about 450 MB|unfinished SessionStart|if llm_reviews_switched_off|venv = state_dir / "agent-sdk-venv"|/ "agent-sdk-libs"|^_PIP_TIMEOUT_SEC|^SIGNAL_KILL_COOLDOWN_SEC|"async": True' "$H/ensure_agent_sdk.py"
-grep -n -E 'ensure_agent_sdk|"timeout": 180' "$H/hooks.json"
+python3 -I - "$H/hooks.json" <<'EOF'
+import json, re, sys
+form = re.compile(r'^bash "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/sg-python\.sh" "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([A-Za-z0-9_]+\.py)"$')
+with open(sys.argv[1], encoding="utf-8") as f:
+    data = json.load(f)
+n = other = 0
+for event, groups in data["hooks"].items():
+    for g in groups:
+        for h in g["hooks"]:
+            n += 1
+            m = form.match(h.get("command", ""))
+            other += m is None
+            extra = ["%s=%s" % (k, json.dumps(h[k])) for k in ("timeout", "holdsTools", "asyncRewake", "if") if k in h]
+            print("%s %s %s: %s; %s" % ("ok" if m else "OTHER FORM", event, g.get("matcher", "-"),
+                                        m.group(1) if m else h.get("command"), ", ".join(extra)))
+print("%d hook commands, %d of another form" % (n, other))
+EOF
 grep -n -E '^for cmd in' "$H/sg-python.sh"
-grep -F -- '- The first session installs the Agent SDK' "$SG_NEW/README.md"
-grep -E '^\| `(SECURITY_GUIDANCE_DISABLE|ENABLE_)' "$SG_NEW/README.md"
-for p in python3.13 python3.12 python3.11 python3.10 python3; do printf '%s: %s\n' "$p" "$(command -v "$p" || echo absent)"; done
-python3 -c 'import importlib.util, sys; print(sys.version.split()[0], "claude_agent_sdk present:", importlib.util.find_spec("claude_agent_sdk") is not None)'
 ```
 Expected:
 1. `files: 131, under tests/: 110`, then one line with the 17 file names of `hooks/`, among them `_base.py`, `ensure_agent_sdk.py` and `sg-python.sh`.
-2. `agent_sdk_dir()` and `llm_reviews_switched_off()` from `_base.py`, whole: 31 lines, ending with the next `def` line.
-3. In `ensure_agent_sdk.py`, 9 lines, in this order: the cooldown of a day (`24 * 3600`), the `agent-sdk-libs` folder, the comment on a print run that stops an unfinished SessionStart hook, the pip time-out of 120 s, "about 450 MB" for versions before 2.0.24, "a few hundred MB", the skip when the reviews are off, the `agent-sdk-venv` folder, and the line that prints `{"async": True, "asyncTimeout": 180000}`.
-4. In `hooks.json`: the SessionStart command and its `"timeout": 180`.
-5. In `sg-python.sh`: 5 `for cmd in` lines; the first tries `python3.13` down to `python3.10`.
-6. From the README: the install line (the data folder, the retries, the markers), then the 6 switch rows of its table.
-7. `python3.13` to `python3.10`: absent; `python3`: `/etc/profiles/per-user/francois/bin/python3`.
-8. `3.14.10 claude_agent_sdk present: False`.
+2. These 10 lines:
+```
+ok SessionStart -: ensure_agent_sdk.py; timeout=180
+ok UserPromptSubmit -: security_reminder_hook.py; holdsTools=true
+ok PostToolUse Edit|Write|MultiEdit|NotebookEdit: security_reminder_hook.py; timeout=60
+ok PostToolUse Bash: security_reminder_hook.py; asyncRewake=true, if="Bash(git*commit*)"
+ok PostToolUse Bash: security_reminder_hook.py; asyncRewake=true, if="Bash(git*push*)"
+ok PostToolUse Bash: security_reminder_hook.py; asyncRewake=true, if="Bash(gt *)"
+ok PostToolUse PowerShell: security_reminder_hook.py; asyncRewake=true, if="PowerShell(git*commit*)"
+ok PostToolUse PowerShell: security_reminder_hook.py; asyncRewake=true, if="PowerShell(git*push*)"
+ok Stop -: security_reminder_hook.py; asyncRewake=true
+9 hook commands, 0 of another form
+```
+3. 5 `for cmd in` lines; the first tries `python3.13` down to `python3.10`.
+
+A line `OTHER FORM` means a hook that the launcher of choice 6 would not reach: it goes to the user, and Task 9b's patch refuses to build.
+
+Block 2: the SDK nixpkgs gives, against upstream's latest (spec item 2); the interpreters upstream would pick; the telemetry switches (finding 1). It reads from GitHub and cache.nixos.org (rule 9). The last line reads three named keys of `settings.json`'s `env` and prints only whether each is set.
+```bash
+R=/home/francois/Devel/nix/dothome
+nix eval --raw --impure --expr "let f = builtins.getFlake \"git+file://$R\"; p = f.homeConfigurations.fcaddet.pkgs.python3; in p.version + \" \" + p.pkgs.claude-agent-sdk.version + \" \" + p.pkgs.claude-agent-sdk.outPath"; echo
+SDK=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").homeConfigurations.fcaddet.pkgs.python3.pkgs.claude-agent-sdk.outPath")
+nix path-info --store https://cache.nixos.org "$SDK" >/dev/null 2>&1 && echo "in cache.nixos.org" || echo "NOT in cache.nixos.org"
+GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= git -c credential.helper= -c core.askPass= ls-remote --tags https://github.com/anthropics/claude-agent-sdk-python 'v0.2.*' | sed -E 's#.*refs/tags/##; s#\^\{\}$##' | sort -V -u | tail -n 1
+for p in python3.13 python3.12 python3.11 python3.10 python3; do printf '%s: %s\n' "$p" "$(command -v "$p" || echo absent)"; done
+python3 -c 'import importlib.util, sys; print(sys.version.split()[0], "claude_agent_sdk present:", importlib.util.find_spec("claude_agent_sdk") is not None)'
+python3 -I -c 'import json, os; e = json.load(open(os.path.expanduser("~/.claude/settings.json"), encoding="utf-8")).get("env") or {}; [print(k + ":", "set" if k in e else "not set", "in settings.json,", "set" if k in os.environ else "not set", "here") for k in ("DISABLE_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")]'
+```
+Expected:
+1. `3.14.10 0.2.180 /nix/store/lbsgzb9jk398gx40q2aibvw9j4ihbjbl-python3.14-claude-agent-sdk-0.2.180`.
+2. `in cache.nixos.org`.
+3. `v0.2.192`. A later tag goes into the report; it is not a stop.
+4. `python3.13` to `python3.10`: absent; `python3`: `/etc/profiles/per-user/francois/bin/python3`.
+5. `3.14.10 claude_agent_sdk present: False`.
+6. Three lines, each "not set in settings.json, not set here". Any "set" goes into finding 1.
+
+Block 3: the README's lines on cost, log and usage numbers; its switch table; and the code lines facts 10 cites.
+```bash
+P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
+SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); H=$SG_NEW/hooks
+grep -n -E 'newest Opus|cost tokens|log\.txt. \(override|in the .metrics. field|MAX_COMMIT_REVIEWS_PER_HOUR' "$SG_NEW/README.md"
+grep -n -E '^\| `(SECURITY_GUIDANCE_DISABLE|ENABLE_)' "$SG_NEW/README.md" | cut -c1-80; echo "ENABLE_SECURITY_REMINDER in the README: $(grep -c -F ENABLE_SECURITY_REMINDER "$SG_NEW/README.md")"
+grep -n -E '^ENABLE_STOP_REVIEW = |^CONTINUATION_SUFFIX = |^NO_EDIT_RECORD_NOTE = |^def handle_user_prompt_submit|debug_log\("Stop hook: ENABLE_STOP_REVIEW=0"\)|^def _maybe_bootstrap_agent_sdk_async|"SG_AGENTIC_NO_RACE"' "$H/security_reminder_hook.py"
+grep -n -E '^def _user_cli_path|^    cli_path = os.environ.get\("SG_AGENTIC_CLI_PATH"\)|^def _format_vulns_guidance|if os.environ.get\("SG_AGENTIC_DEBUG_DIR"\)|^def _agentic_context_dir' "$H/llm.py"
+grep -n -E '^def _sdk_on_syspath|^(NOOP_SYSTEM|NOOP_VENV|BUILT|BUILD_FAILED|SKIP_SENTINEL|HOOK_PY_INCOMPATIBLE|BUILT_TARGET|NOOP_TARGET|SKIP_COOLDOWN|SKIP_REVIEWS_OFF) = ' "$H/ensure_agent_sdk.py"
+grep -n -E '^def (agent_sdk_dir|llm_reviews_switched_off|write_hook_output)' "$H/_base.py"; grep -n -E '^def format_findings' "$H/review_api.py"; grep -n -E '^def capture_git_baseline|^_SNAPSHOT_BUDGET_S' "$H/diffstate.py"
+```
+Expected:
+1. 5 README lines: 11 (the end-of-turn review, "the newest Opus by default"), 89 (at most 20 commit reviews and 20 push reviews per session per hour), 147 (the debug log, `~/.claude/security/log.txt`), 153 (the usage numbers, "in the `metrics` field") and 166 ("they cost tokens (or subscription usage) on top of your own session").
+2. The 6 switch rows, lines 83 to 88, then `ENABLE_SECURITY_REMINDER in the README: 0`.
+3. `security_reminder_hook.py`: lines 196, 228, 241, 907, 1730, 3372 and 3832.
+4. `llm.py`: lines 1012, 1015, 1776, 2466 and 2772.
+5. `ensure_agent_sdk.py`: the ten outcome codes at lines 81, 82, 83, 84, 88, 89, 98, 99, 100 and 110 (0, 1, 2, 3, 5, 6, 7, 8, 9 and 10), then `_sdk_on_syspath` at line 1039.
+6. `_base.py`: lines 77, 90 and 270; `review_api.py`: line 378; `diffstate.py`: lines 629 and 691.
+
+Block 4: every line of the hooks that carries a text telling Claude what to do with findings (spec item 2: the patch's guard catches a changed text, not a new one). Two engines count the same pattern.
+```bash
+P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
+SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); H=$SG_NEW/hooks
+RX='"rewakeMessage"|additional_context=\(|"additional_context": \(|"additionalContext":|^(CONTINUATION_SUFFIX|NO_EDIT_RECORD_NOTE|PROVENANCE_BANNER|_FIX|_AMEND|_REWRITE) = |Address each|Suggested fix'
+find "$H" -maxdepth 1 -type f \( -name '*.py' -o -name hooks.json \) -print0 | LC_ALL=C sort -z | xargs -0 grep -n -H -E -- "$RX" | sed "s|^$H/||" | cut -c1-150
+python3 -I - "$H" "$RX" <<'EOF'
+import os, re, sys
+hooks, rx = sys.argv[1], re.compile(sys.argv[2])
+n = 0
+for f in sorted(os.listdir(hooks)):
+    if f.endswith(".py") or f == "hooks.json":
+        with open(os.path.join(hooks, f), encoding="utf-8") as fh:
+            n += sum(1 for line in fh if rx.search(line))
+print("python count: %d" % n)
+EOF
+```
+Expected: 22 lines, then `python count: 22`. They fall into four groups:
+1. Rewritten by the patch (10): `hooks.json` lines 44, 52, 60, 73, 81 and 95 (the six `rewakeMessage` values); `llm.py` line 1795 and `review_api.py` line 388 (the preamble); `security_reminder_hook.py` lines 228 (`CONTINUATION_SUFFIX`) and 241 (`NO_EDIT_RECORD_NOTE`).
+2. Left as they are by decision 12 (5): `llm.py` line 1804 and `review_api.py` line 405 ("Suggested fix"); `key_scan.py` lines 335, 342 and 343 (`_FIX`, `_AMEND` and `_REWRITE`).
+3. Lines that pass those texts on and add no instruction of their own (5): `security_reminder_hook.py` lines 1986 (the commit findings: banner, preamble, note and suffix), 3193 (a push: the same), 3332 (the Stop notice that new files were left out, with the suffix), 3790 (the end-of-turn findings) and 4081 (the pattern warnings, out of the rule).
+4. Neither (2): `_base.py` line 210 (`PROVENANCE_BANNER`, which only names the source) and `ensure_agent_sdk.py` line 1497 (a one-time notice that the reviewer cannot start).
+
+Any other line is a new text: the report quotes it, and Task 8 asks the user about it before the choice.
 
 If any of these differs, the report says how, next to finding 1. The report gives finding 1 in words, with these lines after it as its evidence.
 
@@ -1671,27 +1821,363 @@ Expected:
    - claude-md-management and code-simplifier PASS: their files are the same at both revisions.
    - Another split goes into the report as it is; it is not a stop.
 
+- [ ] **Step 8: Report to the user, and wait for the go-ahead for Task 7a**
+
+The report gives steps 1 to 7 in short sentences, with finding 1 in words and the lines of step 6 as its evidence. Task 8 gives it again, with the prompt hook's time, and asks for the choice.
+
+---
+
+### Task 7a: The prompt hook's time, on copies of the largest repositories (spec item 2)
+
+**Files:**
+- Create: `scripts/time-prompt-hook.sh`
+- Records: `$P2/repo-census.txt`, `$P2/prompt-hook-copies.txt`, `$P2/prompt-hook-timing/`
+- Throwaway: `$M/work/p2-time-control/` (removed in step 3), `$M/work/p2-timing/` (removed at Task 8, step 2), `$M/work/p2-time-all.sh`
+
+No model is called: the hook only takes a git snapshot. It runs as upstream wrote it, under the user's `python3`, which is the same version (3.14.10) as the Nix Python of Task 9a. Its interpreter search adds a little to each wall time; the patched launcher skips that search.
+
+- [ ] **Step 1: Red: the script does not exist yet**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+"$R/scripts/run-check.sh" "$L" "red: time-prompt-hook.sh does not exist yet" --expect 127 -- "$R/scripts/time-prompt-hook.sh" census /home/francois "$M/work/p2-census-red.txt"
+```
+Expected: `COULD NOT RUN (unexpected status)` with status 127, then `as expected`.
+
+- [ ] **Step 2: Write `scripts/time-prompt-hook.sh`**
+
+```bash
+#!/usr/bin/env bash
+# How long security-guidance's UserPromptSubmit hook makes a prompt wait, measured on copies of the user's
+# repositories, with no model call (spec step 2, item 2; design decision 12).
+#   time-prompt-hook.sh census ROOT OUT
+#     Every git work tree under ROOT, on ROOT's file system, one line each in OUT, most tracked files first:
+#     "FILES BYTES ORIGIN FOLDER". BYTES is the tracked files' size at HEAD; ORIGIN is the remote "origin" in lower
+#     case, without its scheme, user or ".git", or "-". Folders named node_modules, target, .cache, .direnv, .cargo,
+#     .rustup, .local, .npm and .claude are left out: build outputs, caches and tools' own clones. OUT must not exist.
+#   time-prompt-hook.sh copy SOURCE DEST [--factor N]
+#     DEST becomes a copy of the work tree SOURCE as the hook sees it: a clone that shares SOURCE's objects, checked out
+#     at SOURCE's HEAD, then SOURCE's modified tracked files copied in and its deleted tracked files removed. Ignored and
+#     untracked files are left out. COULD NOT RUN when DEST exists, or when the free space where DEST goes is less than
+#     N times (default 2) the tracked bytes. Nothing is written in SOURCE.
+#   time-prompt-hook.sh time PLUGIN DEST RUNS OUTDIR
+#     Runs PLUGIN's UserPromptSubmit hook command RUNS times in DEST, as Claude Code does for the prompts of one session,
+#     with ENABLE_STOP_REVIEW=0, and a scratch HOME, state folder and debug log in OUTDIR (which must not exist; it is
+#     kept as the record). Prints each run's wall time and the hook's own "UPS: took" figures, then their minimum,
+#     median and maximum. FAIL when the hook logs that it could not take its baseline.
+source "$(dirname "$0")/lib/common.sh"
+
+BASE_PATH="/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
+
+tracked_bytes() { git -C "$1" ls-tree -r -l HEAD | awk '$4 != "-" { s += $4 } END { printf "%d\n", s }'; }
+
+cmd_census() {
+  [ $# -eq 2 ] || could_not_run "usage: time-prompt-hook.sh census ROOT OUT"
+  local root=$1 out=$2 g top files bytes origin n=0 skipped=0 st=0
+  [ -d "$root" ] || could_not_run "no folder $root"
+  [ ! -e "$out" ] || could_not_run "$out exists; a record is never overwritten"
+  make_workdir
+  find "$root" -xdev \( -name node_modules -o -name target -o -name .cache -o -name .direnv -o -name .cargo \
+    -o -name .rustup -o -name .local -o -name .npm -o -name .claude \) -prune \
+    -o -name .git -prune -print0 >"$WORK/gits" 2>"$WORK/find.err" || st=$?
+  if [ "$st" -ne 0 ]; then echo "note: find could not read $(wc -l <"$WORK/find.err") folder(s) under $root"; fi
+  : >"$WORK/rows"
+  while IFS= read -r -d '' g; do
+    top=${g%/.git}
+    files=$(GIT_OPTIONAL_LOCKS=0 git -C "$top" ls-files 2>/dev/null | wc -l) || files=""
+    bytes=$(tracked_bytes "$top" 2>/dev/null) || bytes=""
+    if [ -z "$files" ] || [ -z "$bytes" ]; then
+      echo "skipped (git could not list it): $top"
+      skipped=$((skipped + 1))
+      continue
+    fi
+    origin=$(git -C "$top" config --get remote.origin.url 2>/dev/null | tr '[:upper:]' '[:lower:]' \
+      | sed -E 's#^[a-z+]+://##; s#^[^@/]*@##; s#:#/#; s#\.git$##; s#/$##') || origin=""
+    printf '%s %s %s %s\n' "$files" "$bytes" "${origin:--}" "$top" >>"$WORK/rows"
+    n=$((n + 1))
+  done <"$WORK/gits"
+  [ "$n" -gt 0 ] || could_not_run "no git work tree found under $root"
+  LC_ALL=C sort -k1,1nr -k4,4 "$WORK/rows" >"$out"
+  head -n 10 "$out"
+  pass "$n work tree(s) listed in $out ($skipped skipped)"
+}
+
+cmd_copy() {
+  [ $# -eq 2 ] || [ $# -eq 4 ] || could_not_run "usage: time-prompt-hook.sh copy SOURCE DEST [--factor N]"
+  local src=$1 dest=$2 factor=2 top head bytes avail parent f n_mod=0 n_del=0
+  if [ $# -eq 4 ]; then
+    [ "$3" = --factor ] || could_not_run "usage: time-prompt-hook.sh copy SOURCE DEST [--factor N]"
+    factor=$4
+  fi
+  case $factor in '' | *[!0-9]*) could_not_run "--factor takes a whole number, not '$factor'" ;; esac
+  top=$(git -C "$src" rev-parse --show-toplevel 2>/dev/null) || could_not_run "$src is not in a git work tree"
+  [ "$(cd "$src" && pwd -P)" = "$(cd "$top" && pwd -P)" ] || could_not_run "$src is not the top of its work tree ($top)"
+  [ ! -e "$dest" ] || could_not_run "$dest exists"
+  parent=$(dirname "$dest")
+  [ -d "$parent" ] || could_not_run "no folder $parent"
+  head=$(git -C "$top" rev-parse --verify HEAD) || could_not_run "$top has no HEAD"
+  bytes=$(tracked_bytes "$top") || could_not_run "cannot list the tracked files of $top"
+  avail=$(df -B1 --output=avail "$parent" | tail -n 1 | tr -d ' ') || could_not_run "df could not read $parent"
+  echo "tracked bytes: $bytes; free where the copy goes: $avail; factor $factor"
+  [ "$avail" -ge $((bytes * factor)) ] || could_not_run "not enough free space in $parent: $avail bytes, $((bytes * factor)) needed"
+  make_workdir
+  GIT_OPTIONAL_LOCKS=0 git -C "$top" diff --name-only -z --no-renames --ignore-submodules=all --diff-filter=MT HEAD \
+    >"$WORK/modified" || could_not_run "git diff could not list the modified files of $top"
+  GIT_OPTIONAL_LOCKS=0 git -C "$top" diff --name-only -z --no-renames --ignore-submodules=all --diff-filter=D HEAD \
+    >"$WORK/deleted" || could_not_run "git diff could not list the deleted files of $top"
+  git clone --quiet --shared --no-checkout -- "$top" "$dest" || could_not_run "git clone failed"
+  git -C "$dest" checkout --quiet --detach "$head" || could_not_run "git checkout failed in $dest"
+  while IFS= read -r -d '' f; do
+    cp -P -- "$top/$f" "$dest/$f"
+    n_mod=$((n_mod + 1))
+  done <"$WORK/modified"
+  while IFS= read -r -d '' f; do
+    rm -f -- "$dest/$f"
+    n_del=$((n_del + 1))
+  done <"$WORK/deleted"
+  pass "$dest: a clone of $top at $head, $n_mod modified file(s) copied in, $n_del deleted file(s) removed"
+}
+
+cmd_time() {
+  [ $# -eq 4 ] || could_not_run "usage: time-prompt-hook.sh time PLUGIN DEST RUNS OUTDIR"
+  local plugin=$1 dest=$2 runs=$3 out=$4 cmd i st t0 t1 wall line took base failed=0
+  case $runs in '' | 0 | *[!0-9]*) could_not_run "RUNS must be a whole number above 0, not '$runs'" ;; esac
+  [ -d "$dest" ] || could_not_run "no folder $dest"
+  [ ! -e "$out" ] || could_not_run "$out exists; a record is never overwritten"
+  need_jq
+  cmd=$(jq -er '.hooks.UserPromptSubmit[0].hooks[0].command' "$plugin/hooks/hooks.json") \
+    || could_not_run "no UserPromptSubmit hook command in $plugin/hooks/hooks.json"
+  mkdir -p "$out/home" "$out/state"
+  echo "hook command: $cmd"
+  for ((i = 1; i <= runs; i++)); do
+    jq -n --arg cwd "$dest" --arg p "timing run $i" \
+      '{hook_event_name: "UserPromptSubmit", session_id: "p2-timing", cwd: $cwd, prompt: $p}' >"$out/input-$i.json"
+    st=0
+    t0=$(date +%s%N)
+    (cd "$dest" && env -i PATH="$BASE_PATH" HOME="$out/home" SECURITY_WARNINGS_STATE_DIR="$out/state" \
+      SECURITY_GUIDANCE_DEBUG_LOG="$out/log-$i.txt" ENABLE_STOP_REVIEW=0 SG_AGENTIC_CLI_PATH=/nonexistent/claude \
+      CLAUDE_PLUGIN_ROOT="$plugin" bash -c "$cmd") <"$out/input-$i.json" >"$out/stdout-$i.txt" 2>"$out/stderr-$i.txt" || st=$?
+    t1=$(date +%s%N)
+    wall=$(((t1 - t0) / 1000000))
+    if [ "$st" -ne 0 ]; then
+      sed 's/^/    stderr: /' "$out/stderr-$i.txt"
+      could_not_run "run $i: the hook exited with status $st"
+    fi
+    [ -r "$out/log-$i.txt" ] || could_not_run "run $i: the hook wrote no log"
+    if grep -q -F 'UPS: preserving prior baseline' "$out/log-$i.txt"; then
+      could_not_run "run $i: the hook kept an earlier baseline instead of taking one, so this run measured nothing"
+    fi
+    if grep -q -F -e 'Failed to capture git baseline' -e 'Snapshot: ' "$out/log-$i.txt"; then
+      grep -F -e 'Failed to capture git baseline' -e 'Snapshot: ' "$out/log-$i.txt" | sed 's/^/    /'
+      failed=$((failed + 1))
+    fi
+    line=$(grep -o -E 'UPS: took [0-9.]+s \(baseline [0-9.]+s' "$out/log-$i.txt" | tail -n 1) \
+      || could_not_run "run $i: no 'UPS: took' line in the hook's log"
+    took=$(printf '%s' "$line" | sed -E 's/^UPS: took ([0-9.]+)s.*/\1/')
+    base=$(printf '%s' "$line" | sed -E 's/.*baseline ([0-9.]+)s$/\1/')
+    echo "run $i: wall $wall ms; the hook's own figure $took s, of which the baseline $base s"
+    echo "$wall" >>"$out/wall-ms.txt"
+    echo "$took" >>"$out/hook-s.txt"
+  done
+  echo "wall ms: $(spread "$out/wall-ms.txt")"
+  echo "hook s: $(spread "$out/hook-s.txt")"
+  [ "$failed" -eq 0 ] || fail "$failed of $runs run(s) could not take the baseline in $dest"
+  pass "$runs run(s) of the prompt hook in $dest; the record is $out"
+}
+
+# minimum, median and maximum of one number per line
+spread() {
+  LC_ALL=C sort -g "$1" | LC_ALL=C awk '{ v[NR] = $1 } END { m = (NR % 2) ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2; printf "min %s, median %s, max %s", v[1], m, v[NR] }'
+}
+
+[ $# -ge 1 ] || could_not_run "usage: time-prompt-hook.sh census|copy|time ... (see the head of this script)"
+sub=$1
+shift
+case $sub in
+  census) cmd_census "$@" ;;
+  copy) cmd_copy "$@" ;;
+  time) cmd_time "$@" ;;
+  *) could_not_run "unknown subcommand $sub" ;;
+esac
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/scripts/time-prompt-hook.sh"; bash -n "$R/scripts/time-prompt-hook.sh" && echo "syntax ok"
+```
+Expected: `syntax ok`.
+
+- [ ] **Step 3: Controls, on a tiny repository**
+
+The source has two committed files; then `a` is modified and `b` deleted in its working tree, so the copy must carry both changes.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+T=$R/scripts/time-prompt-hook.sh; W=$M/work/p2-time-control
+SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map")
+mkdir "$W" "$W/src" "$W/not-a-repo" "$W/exists"
+git -C "$W/src" init --quiet
+printf 'a\n' > "$W/src/a"; printf 'b\n' > "$W/src/b"
+git -C "$W/src" add a b; git -C "$W/src" -c user.name=p2 -c user.email=p2@example.invalid -c commit.gpgsign=false commit --quiet -m start
+printf 'a changed\n' > "$W/src/a"; rm "$W/src/b"
+"$R/scripts/run-check.sh" "$L" "control: copy refuses a DEST that exists" --expect 2 -- "$T" copy "$W/src" "$W/exists"
+"$R/scripts/run-check.sh" "$L" "control: copy refuses a folder that is not a work tree" --expect 2 -- "$T" copy "$W/not-a-repo" "$W/copy-x"
+"$R/scripts/run-check.sh" "$L" "control: copy refuses when the free space is too small" --expect 2 -- "$T" copy "$W/src" "$W/copy-x" --factor 100000000000000
+"$R/scripts/run-check.sh" "$L" "control: copy of the tiny repository" -- "$T" copy "$W/src" "$W/copy"
+git -C "$W/copy" status --porcelain; echo "porcelain-end"
+"$R/scripts/run-check.sh" "$L" "control: two timed runs of the prompt hook in the copy" -- "$T" time "$SG_NEW" "$W/copy" 2 "$W/timing"
+"$R/scripts/run-check.sh" "$L" "control: the hook takes no baseline outside a work tree" --expect 1 -- "$T" time "$SG_NEW" "$W/not-a-repo" 1 "$W/timing-x"
+"$R/scripts/run-check.sh" "$L" "control: time refuses an OUTDIR that exists" --expect 2 -- "$T" time "$SG_NEW" "$W/copy" 1 "$W/timing"
+"$R/scripts/run-check.sh" "$L" "control: census of the control folder" -- "$T" census "$W" "$W/census.txt"
+"$R/scripts/run-check.sh" "$L" "control: census refuses an OUT that exists" --expect 2 -- "$T" census "$W" "$W/census.txt"
+rm -rf "$W"
+```
+Expected:
+1. `… exists`, then `as expected`.
+2. `… is not in a git work tree`, then `as expected`.
+3. `tracked bytes: 4; …; factor 100000000000000`, then `not enough free space …`, then `as expected`.
+4. PASS "…/copy: a clone of …/src at <sha>, 1 modified file(s) copied in, 1 deleted file(s) removed".
+5. ` M a` and ` D b`, then `porcelain-end`.
+6. The hook command (`bash "${CLAUDE_PLUGIN_ROOT}/hooks/sg-python.sh" "${CLAUDE_PLUGIN_ROOT}/hooks/security_reminder_hook.py"`), two "run i: wall … ms; the hook's own figure … s, of which the baseline … s" lines, the two spreads, then PASS.
+7. The hook's "Failed to capture git baseline (cwd=…)" line, a "run 1" line, then FAIL "1 of 1 run(s) could not take the baseline …", then `as expected`.
+8. `… exists; a record is never overwritten`, then `as expected`.
+9. Two lines, for `copy` (its origin is the `src` folder) and `src` (origin `-`), each with 2 files and 4 bytes; then PASS "2 work tree(s) listed in …/census.txt (0 skipped)".
+10. `… exists; a record is never overwritten`, then `as expected`.
+
+- [ ] **Step 4: Commit the script**
+
+The lock stays uncommitted: only the script's path is staged.
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" status --porcelain
+git -C "$R" add scripts/time-prompt-hook.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: time-prompt-hook.sh, the time security-guidance's prompt hook takes
+
+Lists the git work trees under a folder by tracked file count, copies one as the hook sees it (a clone that
+shares its objects, with the working tree's modified and deleted tracked files applied), and runs the hook's
+command there as Claude Code would, without a model call (spec step 2, item 2; design decision 12).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain
+```
+Expected:
+1. ` M flake.lock` and `?? scripts/time-prompt-hook.sh`.
+2. `create mode 100755 scripts/time-prompt-hook.sh`.
+3. After the commit: ` M flake.lock` only.
+
+- [ ] **Step 5: The census of the user's repositories**
+
+It reads every folder of the home: run it with Bash `run_in_background: true` (rule 11).
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+"$R/scripts/run-check.sh" "$L" "item 2: the git work trees under /home/francois, by tracked file count" -- "$R/scripts/time-prompt-hook.sh" census /home/francois "$P2/repo-census.txt"
+awk '$3 == "-" || !seen[$3]++' "$P2/repo-census.txt" | head -n 3
+```
+Expected:
+1. Maybe a `note: find could not read …` line; then the 10 largest work trees, then PASS "N work tree(s) listed in …/repo-census.txt (K skipped)". Fact 14 gives the three largest on 2026-12-13.
+2. The three picked: the largest work tree of each origin, a work tree without origin counting as its own. If one of them is not a repository of the user's own (a tool's clone, a vendored copy), the report says so; it is not a stop.
+
+- [ ] **Step 6: The three copies**
+
+Each copy takes about its source's tracked size; the script checks the free space first. Run the block with Bash `run_in_background: true`.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+T=$R/scripts/time-prompt-hook.sh; K=$P2/prompt-hook-copies.txt
+mkdir "$M/work/p2-timing"
+if [ -e "$K" ]; then echo "STOP: $K exists"; else awk '$3 == "-" || !seen[$3]++' "$P2/repo-census.txt" | head -n 3 | awk '{ print NR, $4 }' > "$K"; fi
+cat "$K"
+"$R/scripts/run-check.sh" "$L" "item 2: copy 1, for timing" -- "$T" copy "$(awk '$1 == 1 { print $2 }' "$K")" "$M/work/p2-timing/1"
+"$R/scripts/run-check.sh" "$L" "item 2: copy 2, for timing" -- "$T" copy "$(awk '$1 == 2 { print $2 }' "$K")" "$M/work/p2-timing/2"
+"$R/scripts/run-check.sh" "$L" "item 2: copy 3, for timing" -- "$T" copy "$(awk '$1 == 3 { print $2 }' "$K")" "$M/work/p2-timing/3"
+du -sh "$M/work/p2-timing/1" "$M/work/p2-timing/2" "$M/work/p2-timing/3"
+```
+Expected: the three `N FOLDER` lines; three PASS lines "…: a clone of … at <sha>, N modified file(s) copied in, M deleted file(s) removed"; the three sizes.
+
+- [ ] **Step 7: Time the prompt hook, in one job**
+
+Write the one-off `$M/work/p2-time-all.sh`. It times copy 1 before the refresh, refreshes every copy with `git status`, then times each copy, 5 runs each, all in one sequence. It runs under the CPU lock so that no other heavy job runs beside the timing.
+```bash
+#!/usr/bin/env bash
+# One-off, phase 2 plan, Task 7a: time the prompt hook in the three copies, in one sequence, on a quiet machine.
+# Copy 1 is timed before and after the git status refresh; copies 2 and 3 after it.
+set -uo pipefail
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+L=$M/phase-2.log
+P2=$M/reference/phase-2
+T=$R/scripts/time-prompt-hook.sh
+SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map")
+[ -d "$SG_NEW/hooks" ] || { echo "COULD NOT RUN: no security-guidance folder in $P2/trees-new.map" >&2; exit 2; }
+mkdir "$P2/prompt-hook-timing" || exit 2
+"$R/scripts/run-check.sh" "$L" "item 2: the prompt hook's time in copy 1, before the git status refresh" -- "$T" time "$SG_NEW" "$M/work/p2-timing/1" 5 "$P2/prompt-hook-timing/1-before-refresh"
+for n in 1 2 3; do
+  echo "copy $n: git status --porcelain gives $(git -C "$M/work/p2-timing/$n" status --porcelain | wc -l) line(s)"
+done
+for n in 1 2 3; do
+  "$R/scripts/run-check.sh" "$L" "item 2: the prompt hook's time in copy $n, after the git status refresh" -- "$T" time "$SG_NEW" "$M/work/p2-timing/$n" 5 "$P2/prompt-hook-timing/$n-after-refresh"
+done
+```
+Then run it, the second command with Bash `run_in_background: true`:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/p2-time-all.sh"; bash -n "$M/work/p2-time-all.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: time security-guidance's prompt hook in three repository copies" --eta 10 --uses cpu -- "$M/work/p2-time-all.sh"
+```
+Expected:
+1. `syntax ok`.
+2. For copy 1 before the refresh: the hook command, 5 "run i" lines, the two spreads, then PASS.
+3. Three lines `copy N: git status --porcelain gives K line(s)`, K being the copy's modified and deleted files.
+4. Three timings after the refresh, each with 5 "run i" lines, the spreads and PASS.
+5. `heavy-job: done, status 0`.
+
+A FAIL (the hook could not take its baseline) or a COULD NOT RUN stops the work and goes to the user (rule 3).
+
 - [ ] **Step 8: Write the report for Task 8**
 
 ---
 
-### Task 8: The report, and the user's decision (spec item 2). **GATE: the user decides**
+### Task 8: The report, and the user's choice for the prompt hook (spec item 2). **GATE: the user decides**
 
-- [ ] **Step 1: Report to the user, in this order**
+- [ ] **Step 1: Report to the user, in this order, and ask for the choice**
 
 1. The new revisions and their tags (Task 6).
 2. What changed in each plugin (Task 7, step 2), in short sentences, including the six plugins whose files changed under the same component names (fact 6).
 3. Citations: all present (Task 7, step 4).
 4. Layout, Claude Code version and ralph-loop's first lines: as required (Task 7, step 5).
-5. Finding 1, security-guidance, with the lines read in Task 7, step 6, and its conflict with the user's rule against virtualenvs and pip.
-6. What the switch is expected to change: the two red runs of Task 7, step 7.
+5. Finding 1, security-guidance, in words, with the lines of Task 7, step 6 as its evidence: what upstream does, what the patched copy of decision 12 changes, what the reviews cost, and any line of block 4 that is in none of its four groups.
+6. The prompt hook's time (Task 7a), copy by copy: the repository and its tracked files; then the wall times and the hook's own figures as minimum, median and maximum, for copy 1 before and after the refresh, and for copies 2 and 3 after it.
+   - Say that the file cache was warm: the copies had just been written, and nothing dropped the cache (that needs root).
+   - Say that the hook ran as upstream wrote it, under the user's `python3`; the patched launcher skips the interpreter search.
+   - Then what each choice means:
+     - **keep:** each prompt waits for the hook, about the time measured.
+     - **drop:** the prompt does not wait. The hook takes no baseline, so a Write is warned about every pattern its new content holds, also those the file held before the turn (`security_reminder_hook.py` lines 4029-4043). With the end-of-turn review off, nothing else reads the baseline.
+     - **a time limit of N seconds:** Claude Code stops the hook after N seconds. In a turn where it was stopped, the Write filter has no baseline of that turn.
+7. What the switch is expected to change: the two red runs of Task 7, step 7.
 
-Then ask: "Go on with these versions, or stop?"
-- **Go on:** Task 9 commits the lock.
-- **Stop:** step 2 below.
-- **Anything else** changes the spec. Examples: keep security-guidance at its old revision, set its switches in the configuration, leave it out, or pin another revision. The work stops here until the spec is amended and approved, and then this plan is revised.
+If the report found something that may change the spec (a new text in block 4, or a fact of the spec's facts 15 and 16 that no longer holds), ask the user about it first. A change to the spec stops the work until the spec is amended and approved, and this plan revised.
 
-- [ ] **Step 2: Only if the user chose to stop: put the lock back**
+Then ask: "For security-guidance's prompt hook, which do you choose: keep it, drop it from the linked copy, or keep it with a time limit (how many seconds)?"
+- If the user says to stop instead: step 3.
+- Otherwise, record the answer. Set `C` to it: `keep`, `drop`, or the number of seconds.
+```bash
+P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2; C=keep
+if [ -e "$P2/prompt-hook-choice.txt" ]; then echo "STOP: $P2/prompt-hook-choice.txt exists"; elif printf '%s\n' "$C" | grep -q -x -E 'keep|drop|[1-9][0-9]*'; then printf '%s\n' "$C" > "$P2/prompt-hook-choice.txt"; echo "recorded: $(cat "$P2/prompt-hook-choice.txt")"; else echo "STOP: '$C' is not keep, drop or a whole number of seconds above 0"; fi
+```
+Expected: `recorded: ` and the user's choice.
+
+- [ ] **Step 2: Remove the timing copies, whatever the choice**
+
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+ls "$M/work/p2-timing"
+rm -rf "$M/work/p2-timing"
+ls -d "$M/work/p2-timing" 2>&1
+```
+Expected: the three folders `1`, `2` and `3`; then `ls` says there is no such file or folder. The records in `$P2/prompt-hook-timing/` stay.
+
+- [ ] **Step 3: Only if the user chose to stop: put the lock back**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
@@ -1700,11 +2186,11 @@ cmp "$P2/dothome-flake.lock.before" "$R/flake.lock" && echo "the lock is back"
 git -C "$R" status --porcelain; echo "porcelain-end"
 echo "Phase 2 stopped at the report gate $(date -Is)" >> "$L"
 ```
-Expected: "the lock is back", and nothing before `porcelain-end`.
+Expected: "the lock is back", and nothing before `porcelain-end`. The timing script's commit (Task 7a) stays: nothing is built from it.
 
 ### Task 9: Commit the lock; evaluation and the patch test (spec item 3)
 
-Only after the user chose "go on" at Task 8.
+Only after the user's choice at Task 8 is recorded in `$P2/prompt-hook-choice.txt`.
 
 **Files:**
 - Modify: `flake.lock` (commit)
@@ -1723,8 +2209,10 @@ git -C "$R" commit -m "flake.lock: superpowers, claude-plugins-official and hugg
 Claude Code stays at 1d5632bc (2.1.337). The new revisions:
 $heads
 
-superpowers is its tag v7.1.0. What changed was read and reported before this commit, and the user chose to go on
-(phase 2 plan, Tasks 7 and 8).
+superpowers is its tag v7.1.0. What changed was read and reported before this commit, and the user chose how
+security-guidance's prompt hook is set (phase 2 plan, Tasks 7, 7a and 8). At this commit security-guidance is
+still linked as upstream wrote it; Task 9c of that plan makes it the patched derivation before any
+configuration is built.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
@@ -1758,7 +2246,1523 @@ Run the second command with Bash `run_in_background: true`.
 
 Expected: PASS, and `heavy-job: done, status 0`.
 
-- [ ] **Step 4: Report to the user, and wait for the go-ahead for Task 10**
+- [ ] **Step 4: Report to the user, and wait for the go-ahead for Task 9a**
+
+---
+
+### Task 9a: The security-guidance checks, red on the upstream folder (spec items 3 and 5)
+
+**Files:**
+- Create: `scripts/lib/sg-texts.py`, `scripts/lib/hook-metrics.py`, `scripts/check-security-guidance.sh`, `scripts/check-commit-review.sh`
+- Throwaway: `$M/work/p2-hook-python` (a link to the hook Python, kept to the end of the phase); `$M/work/p2-make-review-repo.sh` and `$M/work/p2-review-fixture.sh` (kept: Task 14 uses the first); the control folders of steps 7 and 9, removed in those steps.
+
+These checks run hooks with a scratch `HOME`, state folder and data folder. A hook that could reach a model runs under `unshare -rn` (no network), with a dummy key and a closed API port. No model is called.
+
+- [ ] **Step 1: Red: the two check scripts do not exist yet**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+"$R/scripts/run-check.sh" "$L" "red: check-security-guidance.sh does not exist yet" --expect 127 -- "$R/scripts/check-security-guidance.sh" installs /home/francois/.claude/plugins/data
+"$R/scripts/run-check.sh" "$L" "red: check-commit-review.sh does not exist yet" --expect 127 -- "$R/scripts/check-commit-review.sh" "$M/work/p2-review-fixtures/ok" p2-fixture-session
+```
+Expected: status 127 twice, each time `as expected`.
+
+- [ ] **Step 2: Build the hook Python (heavy-job; mostly a download)**
+
+This is the Python that Task 9c gives the derivation: home-manager's `python3` with `claude-agent-sdk` (fact 12). Run the `heavy-job run` line with Bash `run_in_background: true`.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: the Python with claude-agent-sdk for security-guidance's hooks" --eta 3 --uses cpu -- nix build --impure --out-link "$M/work/p2-hook-python" --expr "(builtins.getFlake \"git+file://$R\").homeConfigurations.fcaddet.pkgs.python3.withPackages (ps: [ ps.claude-agent-sdk ])"
+```
+Then:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+PYENV=$(readlink -f "$M/work/p2-hook-python"); echo "$PYENV"
+env -i "$PYENV/bin/python3" -c 'import sys, importlib.metadata as m; import claude_agent_sdk; print(sys.version.split()[0], m.version("claude-agent-sdk"))'
+```
+Expected: `heavy-job: done, status 0`; a `/nix/store/…-python3-3.14.10-env` path; then `3.14.10 0.2.180`.
+
+- [ ] **Step 3: Write `scripts/lib/sg-texts.py`**
+
+It is run through a plugin's own `hooks/sg-python.sh`, never by its path, so it is not executable.
+```python
+#!/usr/bin/env python3
+"""The findings texts of a security-guidance copy, as its own Python loads them (dothome, design decision 12).
+
+Usage: sg-texts.py PLUGIN [UPSTREAM CHOICE]
+Run it through PLUGIN's own hooks/sg-python.sh, so that the modules load in the Python the hooks use. It checks:
+  - llm._format_vulns_guidance and review_api.format_findings, called on a sample finding, give the new preamble and
+    none of the old texts;
+  - security_reminder_hook.CONTINUATION_SUFFIX is the new text after a blank line, and NO_EDIT_RECORD_NOTE ends with
+    the new sentence;
+  - no string constant in the compiled code of hooks/*.py, nested functions included, holds an old text;
+  - in hooks/hooks.json, the 6 rewakeMessage values are the new text and no string holds an old text;
+  - with UPSTREAM and CHOICE: hooks/hooks.json equals UPSTREAM's with every rewakeMessage replaced and the prompt hook
+    kept (keep), dropped (drop) or given CHOICE seconds.
+The last line is "sg-texts: verdict PASS" (exit 0) or "sg-texts: verdict FAIL" (exit 1). Anything else, such as a
+module that does not import, ends with "sg-texts: could not run: ..." (exit 2).
+"""
+import json
+import os
+import sys
+
+# The new text, from the design (decision 12); kept apart from claude-code/security-guidance-patch.py on purpose, so
+# that a wrong text in the patch cannot pass.
+NEW = ("Report these findings to the user now, each with its file, line, what it claims and your reading of it. "
+       "Do not change any code or any commit to address them unless the user asks you to. "
+       "Then continue with the user's original request, or keep waiting for their reply.")
+NEW_PREAMBLE = "The following issues were flagged by automated security review. " + NEW[:-1] + ":"
+NEW_NOTE_END = " If it is your change, report it the same way and do not fix it unless the user asks you to."
+OLD = ("Address each, or briefly note",
+       "briefly note why it doesn't apply",
+       "Valid reasons to proceed without changes",
+       "Do not dismiss findings solely",
+       "address or acknowledge the findings",
+       "After addressing or acknowledging this finding",
+       "handle the finding as usual",
+       "supplementary feedback, not a replacement",
+       "This is supplementary, not a replacement")
+SAMPLE = [{"filePath": "app.py", "severity": "high", "category": "command_injection",
+           "vulnerableCode": "subprocess.run(cmd, shell=True)", "fix": "Pass a list of arguments."}]
+
+
+def constants(code):
+    for c in code.co_consts:
+        if isinstance(c, str):
+            yield c
+        elif isinstance(c, (tuple, frozenset)):
+            yield from (x for x in c if isinstance(x, str))
+        elif hasattr(c, "co_consts"):
+            yield from constants(c)
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield k
+            yield from strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from strings(v)
+
+
+def rewakes(data):
+    return [h["rewakeMessage"] for groups in data["hooks"].values() for g in groups for h in g["hooks"]
+            if "rewakeMessage" in h]
+
+
+def expected(upstream, choice):
+    d = json.loads(json.dumps(upstream))
+    for groups in d["hooks"].values():
+        for g in groups:
+            for h in g["hooks"]:
+                if "rewakeMessage" in h:
+                    h["rewakeMessage"] = NEW
+    if choice == "drop":
+        del d["hooks"]["UserPromptSubmit"]
+    elif choice != "keep":
+        for g in d["hooks"]["UserPromptSubmit"]:
+            for h in g["hooks"]:
+                h["timeout"] = int(choice)
+    return d
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) not in (1, 3):
+        raise ValueError("usage: sg-texts.py PLUGIN [UPSTREAM CHOICE]")
+    hooks = os.path.join(args[0], "hooks")
+    sys.path.insert(0, hooks)
+    import llm
+    import review_api
+    import security_reminder_hook as srh
+    wrong = []
+
+    def report(ok, what):
+        print(("ok: " if ok else "WRONG: ") + what)
+        if not ok:
+            wrong.append(what)
+
+    for name, fn in (("llm._format_vulns_guidance", llm._format_vulns_guidance),
+                     ("review_api.format_findings", review_api.format_findings)):
+        text = fn(SAMPLE)
+        report(NEW_PREAMBLE in text, name + " gives the new preamble")
+        old = [o for o in OLD if o in text]
+        report(not old, name + " gives none of the old texts" + (": " + "; ".join(old) if old else ""))
+    report(srh.CONTINUATION_SUFFIX == "\n\n" + NEW, "CONTINUATION_SUFFIX is the new text after a blank line")
+    report(srh.NO_EDIT_RECORD_NOTE.endswith(NEW_NOTE_END), "NO_EDIT_RECORD_NOTE ends with the new sentence")
+    found = []
+    for f in sorted(os.listdir(hooks)):
+        if f.endswith(".py"):
+            p = os.path.join(hooks, f)
+            with open(p, encoding="utf-8") as fh:
+                code = compile(fh.read(), p, "exec")
+            found += ["%s: %s" % (f, o) for o in OLD if any(o in s for s in constants(code))]
+    report(not found, "no string constant of hooks/*.py holds an old text" + (": " + "; ".join(found) if found else ""))
+    with open(os.path.join(hooks, "hooks.json"), encoding="utf-8") as fh:
+        data = json.load(fh)
+    r = rewakes(data)
+    report(len(r) == 6 and all(x == NEW for x in r),
+           "hooks.json: the rewakeMessage values are the new text (%d found, %d new, 6 expected)"
+           % (len(r), sum(x == NEW for x in r)))
+    old = [o for o in OLD if any(o in s for s in strings(data))]
+    report(not old, "hooks.json holds none of the old texts" + (": " + "; ".join(old) if old else ""))
+    if len(args) == 3:
+        with open(os.path.join(args[1], "hooks", "hooks.json"), encoding="utf-8") as fh:
+            upstream = json.load(fh)
+        report(data == expected(upstream, args[2]),
+               "hooks.json equals upstream's with the new texts and the prompt hook choice " + args[2])
+    print("sg-texts: verdict " + ("FAIL" if wrong else "PASS"))
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:
+        print("sg-texts: could not run: %s: %s" % (type(e).__name__, e))
+        sys.exit(2)
+```
+Then (the parse writes no cache file):
+```bash
+R=/home/francois/Devel/nix/dothome
+python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read()); print("syntax ok")' "$R/scripts/lib/sg-texts.py"
+```
+Expected: `syntax ok`.
+
+- [ ] **Step 4: Write `scripts/lib/hook-metrics.py`**
+
+```python
+#!/usr/bin/env python3
+"""The metrics that hooks reported, read from a Claude Code debug file (claude --debug-file).
+
+Usage: hook-metrics.py DEBUG_FILE
+Claude Code logs a synchronous hook's output on a line "Hooks: Parsed initial response: {json}", and an asynchronous
+hook's final output on a line "Hooks: Found sync response from <id>: {json}". For each such JSON object that holds a
+"metrics" object, one line is printed, in file order: "initial LINE METRICS" or "background LINE METRICS", METRICS
+being the metrics object as JSON with its keys sorted. Exit 0 when the file was read, with or without rows; exit 2
+when it could not be read or the usage is wrong.
+"""
+import json
+import sys
+
+MARKERS = (("initial", "Hooks: Parsed initial response: "), ("background", "Hooks: Found sync response from "))
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("hook-metrics: usage: hook-metrics.py DEBUG_FILE", file=sys.stderr)
+        return 2
+    try:
+        with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+            lines = f.read().split("\n")
+    except OSError as e:
+        print("hook-metrics: cannot read %s: %s" % (sys.argv[1], e.strerror), file=sys.stderr)
+        return 2
+    decoder = json.JSONDecoder()
+    for number, line in enumerate(lines, 1):
+        for kind, marker in MARKERS:
+            at = line.find(marker)
+            if at < 0:
+                continue
+            start = line.find("{", at + len(marker))
+            if start < 0:
+                continue
+            try:
+                value, _ = decoder.raw_decode(line, start)
+            except ValueError:
+                continue
+            if isinstance(value, dict) and isinstance(value.get("metrics"), dict):
+                print("%s %d %s" % (kind, number, json.dumps(value["metrics"], sort_keys=True)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/scripts/lib/hook-metrics.py"
+python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read()); print("syntax ok")' "$R/scripts/lib/hook-metrics.py"
+```
+Expected: `syntax ok`.
+
+- [ ] **Step 5: Write `scripts/check-security-guidance.sh`**
+
+```bash
+#!/usr/bin/env bash
+# The checks of security-guidance as dothome builds it (spec step 2, items 3 and 5; design decision 12). None of them
+# calls a model. Hook runs get a scratch HOME and state folder.
+#   check-security-guidance.sh changed UPSTREAM PLUGIN
+#     PLUGIN differs from UPSTREAM in exactly the five files the patch writes (hooks/hooks.json, hooks/llm.py,
+#     hooks/review_api.py, hooks/security_reminder_hook.py, hooks/sg-python.sh); no file is added or removed.
+#   check-security-guidance.sh texts PLUGIN [UPSTREAM CHOICE]
+#     The findings texts as PLUGIN's own Python loads them (scripts/lib/sg-texts.py, run through PLUGIN's
+#     hooks/sg-python.sh): the new text of decision 12 everywhere, none of the old ones. With UPSTREAM and CHOICE,
+#     hooks/hooks.json must also be UPSTREAM's with only those texts changed and the prompt hook CHOICE (keep, drop, or
+#     a number of seconds).
+#   check-security-guidance.sh hooks PLUGIN PYTHON_ENV CLAUDE
+#     Every hook command of PLUGIN's hooks/hooks.json, run as Claude Code runs it, reaches PYTHON_ENV's python3 with
+#     ENABLE_STOP_REVIEW=0, SG_AGENTIC_CLI_PATH=CLAUDE and no PYTHONPATH, and claude_agent_sdk imports there, although
+#     PATH starts with planted python3.13 ... python3 and python, and PYTHONPATH holds a planted claude_agent_sdk.
+#     The commands run PLUGIN's launcher on a probe that stands in for each hook script. Positive control: PYTHON_ENV's
+#     python3 itself, with that PYTHONPATH, must fail with the planted error; otherwise COULD NOT RUN.
+#   check-security-guidance.sh sdk-noop PLUGIN
+#     hooks/ensure_agent_sdk.py, run through PLUGIN's launcher with a scratch data folder and no network, reports
+#     outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install) and leaves no agent-sdk-* entry.
+#   check-security-guidance.sh stop-gate PLUGIN
+#     PLUGIN's Stop hook, in a scratch repository, with no network, a dummy key and a closed API port, reports skip
+#     reason 50: the end-of-turn review is off by its own switch, not stopped by an earlier exit.
+#   check-security-guidance.sh installs ROOT...
+#     No agent-sdk-* entry anywhere under the ROOTs (searched recursively). A ROOT that does not exist is reported.
+#   check-security-guidance.sh configured FLAKE_ATTR CHOICE
+#     FLAKE_ATTR (a programs.claude-code.plugins.security-guidance) evaluates to the derivation of
+#     claude-code/security-guidance.nix, with its prompt hook set to CHOICE. Nothing is built.
+source "$(dirname "$0")/lib/common.sh"
+
+BASE_PATH="/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
+problems=0
+ok() { echo "ok: $*"; }
+bad() { echo "WRONG: $*"; problems=$((problems + 1)); }
+
+cmd_changed() {
+  [ $# -eq 2 ] || could_not_run "usage: check-security-guidance.sh changed UPSTREAM PLUGIN"
+  local up=$1 pl=$2 st=0 line f
+  local -a want=(hooks/hooks.json hooks/llm.py hooks/review_api.py hooks/security_reminder_hook.py hooks/sg-python.sh)
+  local -A seen=()
+  [ -d "$up/hooks" ] || could_not_run "no folder $up/hooks"
+  [ -d "$pl/hooks" ] || could_not_run "no folder $pl/hooks"
+  make_workdir
+  diff -rq -- "$up" "$pl" >"$WORK/diff" 2>"$WORK/diff.err" || st=$?
+  [ "$st" -le 1 ] || { sed 's/^/    /' "$WORK/diff.err" >&2; could_not_run "diff could not compare $up and $pl (status $st)"; }
+  while IFS= read -r line; do
+    case $line in
+      "Files $up/"*" and $pl/"*" differ")
+        f=${line#"Files $up/"}
+        f=${f%% and *}
+        seen[$f]=1 ;;
+      *) bad "$line" ;;
+    esac
+  done <"$WORK/diff"
+  for f in "${want[@]}"; do
+    if [ -n "${seen[$f]:-}" ]; then
+      ok "$f differs from upstream, as the patch writes it"
+      unset "seen[$f]"
+    else
+      bad "$f is the same as upstream: the patch did not change it"
+    fi
+  done
+  for f in "${!seen[@]}"; do bad "$f differs from upstream, and the patch does not write it"; done
+  if [ "$problems" -eq 0 ]; then pass "$pl differs from $up in exactly the ${#want[@]} files the patch writes"; fi
+  fail "$problems difference(s) between $up and $pl are not the patch's"
+}
+
+cmd_texts() {
+  [ $# -eq 1 ] || [ $# -eq 3 ] || could_not_run "usage: check-security-guidance.sh texts PLUGIN [UPSTREAM CHOICE]"
+  local pl=$1 st=0 last
+  shift
+  [ -r "$pl/hooks/sg-python.sh" ] || could_not_run "no $pl/hooks/sg-python.sh"
+  make_workdir
+  mkdir "$WORK/home" "$WORK/state"
+  env -i PATH="$BASE_PATH" HOME="$WORK/home" SECURITY_WARNINGS_STATE_DIR="$WORK/state" \
+    SECURITY_GUIDANCE_DEBUG_LOG="$WORK/log.txt" CLAUDE_PLUGIN_ROOT="$pl" \
+    bash "$pl/hooks/sg-python.sh" "$REPO_ROOT/scripts/lib/sg-texts.py" "$pl" "$@" \
+    </dev/null >"$WORK/out" 2>"$WORK/err" || st=$?
+  cat "$WORK/out"
+  sed 's/^/    stderr: /' "$WORK/err"
+  last=$(tail -n 1 "$WORK/out")
+  case "$st:$last" in
+    "0:sg-texts: verdict PASS") pass "the findings texts of $pl are the new ones, as its own Python loads them" ;;
+    "1:sg-texts: verdict FAIL") fail "the findings texts of $pl are not all the new ones" ;;
+    *) could_not_run "sg-texts.py did not reach a verdict (status $st)" ;;
+  esac
+}
+
+cmd_hooks() {
+  [ $# -eq 3 ] || could_not_run "usage: check-security-guidance.sh hooks PLUGIN PYTHON_ENV CLAUDE"
+  local pl=$1 pyenv=$2 claude=$3 real_py want_prefix want cmd p st=0 i=0
+  [ -r "$pl/hooks/hooks.json" ] || could_not_run "no $pl/hooks/hooks.json"
+  [ -r "$pl/hooks/sg-python.sh" ] || could_not_run "no $pl/hooks/sg-python.sh"
+  [ -x "$pyenv/bin/python3" ] || could_not_run "no $pyenv/bin/python3"
+  real_py=$(PATH="$BASE_PATH" command -v python3) || could_not_run "no python3 on $BASE_PATH to plant in front of"
+  need_jq
+  make_workdir
+  mkdir -p "$WORK/plant-bin" "$WORK/plant-py/claude_agent_sdk" "$WORK/home" "$WORK/state" "$WORK/probe/hooks"
+  # Planted interpreters, first on PATH: each marks that it ran, then runs the base PATH's python3.
+  for p in python3.13 python3.12 python3.11 python3.10 python3 python; do
+    printf '#!/usr/bin/env bash\nexport SG_PROBE_PLANTED=%s\nexec %q "$@"\n' "$p" "$real_py" >"$WORK/plant-bin/$p"
+    chmod 755 "$WORK/plant-bin/$p"
+  done
+  echo 'raise RuntimeError("planted claude_agent_sdk from PYTHONPATH")' >"$WORK/plant-py/claude_agent_sdk/__init__.py"
+  # Positive control: without the launcher, the planted module wins in PYTHON_ENV's python3.
+  env -i PATH="$BASE_PATH" PYTHONPATH="$WORK/plant-py" "$pyenv/bin/python3" -c 'import claude_agent_sdk' \
+    >"$WORK/control.out" 2>&1 || st=$?
+  if [ "$st" -eq 0 ] || ! grep -q -F 'planted claude_agent_sdk from PYTHONPATH' "$WORK/control.out"; then
+    sed 's/^/    /' "$WORK/control.out"
+    could_not_run "control: $pyenv/bin/python3 with the planted PYTHONPATH did not fail with the planted error, so this check cannot see a PYTHONPATH that wins"
+  fi
+  echo "control: $pyenv/bin/python3 with the planted PYTHONPATH fails with the planted error"
+  want_prefix=$(env -i PATH="$BASE_PATH" "$pyenv/bin/python3" -c 'import sys; print(sys.prefix)') \
+    || could_not_run "cannot run $pyenv/bin/python3"
+  if env -i PATH="$BASE_PATH" "$pyenv/bin/python3" -c 'import claude_agent_sdk' >"$WORK/sdk.out" 2>&1; then
+    ok "claude_agent_sdk imports in $pyenv/bin/python3"
+  else
+    sed 's/^/    /' "$WORK/sdk.out"
+    bad "claude_agent_sdk does not import in $pyenv/bin/python3"
+  fi
+  cp -- "$pl/hooks/sg-python.sh" "$WORK/probe/hooks/sg-python.sh"
+  cmp -s -- "$pl/hooks/sg-python.sh" "$WORK/probe/hooks/sg-python.sh" || could_not_run "the copy of the launcher differs from $pl/hooks/sg-python.sh"
+  cat >"$WORK/probe.py" <<'EOF'
+import importlib.metadata
+import os
+import sys
+print("prefix=" + sys.prefix)
+print("planted=" + os.environ.get("SG_PROBE_PLANTED", ""))
+print("stop=" + os.environ.get("ENABLE_STOP_REVIEW", "<unset>"))
+print("cli=" + os.environ.get("SG_AGENTIC_CLI_PATH", "<unset>"))
+print("pythonpath=" + os.environ.get("PYTHONPATH", "<unset>"))
+try:
+    import claude_agent_sdk
+    print("sdk=" + importlib.metadata.version("claude-agent-sdk"))
+except Exception as e:
+    print("sdk=error: %s: %s" % (type(e).__name__, e))
+EOF
+  jq -r '.hooks[][] | .hooks[] | .command' "$pl/hooks/hooks.json" >"$WORK/commands" \
+    || could_not_run "cannot read the hook commands of $pl/hooks/hooks.json"
+  grep -o -E '/hooks/[A-Za-z0-9_]+\.py' "$WORK/commands" | LC_ALL=C sort -u >"$WORK/scripts" || true
+  [ -s "$WORK/scripts" ] || could_not_run "no hooks/<script>.py in the hook commands of $pl"
+  while IFS= read -r p; do cp -- "$WORK/probe.py" "$WORK/probe$p"; done <"$WORK/scripts"
+  want=$(printf 'prefix=%s\nplanted=\nstop=0\ncli=%s\npythonpath=<unset>' "$want_prefix" "$claude")
+  while IFS= read -r cmd; do
+    i=$((i + 1))
+    st=0
+    env -i PATH="$WORK/plant-bin:$BASE_PATH" HOME="$WORK/home" SECURITY_WARNINGS_STATE_DIR="$WORK/state" \
+      PYTHONPATH="$WORK/plant-py" CLAUDE_PLUGIN_ROOT="$WORK/probe" bash -c "$cmd" \
+      </dev/null >"$WORK/out-$i" 2>"$WORK/err-$i" || st=$?
+    if [ "$st" -eq 0 ] && [ "$(head -n 5 "$WORK/out-$i")" = "$want" ] && grep -q '^sdk=[0-9]' "$WORK/out-$i"; then
+      ok "hook $i: $want_prefix/bin/python3, stop review off, claude $claude, $(grep '^sdk=' "$WORK/out-$i")"
+    else
+      bad "hook $i (status $st): $cmd"
+      sed 's/^/    out: /' "$WORK/out-$i"
+      sed 's/^/    err: /' "$WORK/err-$i"
+    fi
+  done <"$WORK/commands"
+  [ "$i" -gt 0 ] || could_not_run "no hook command in $pl/hooks/hooks.json"
+  if [ "$problems" -eq 0 ]; then pass "all $i hook command(s) of $pl reach $pyenv/bin/python3 with the stop review off, and claude_agent_sdk imports"; fi
+  fail "$problems problem(s) among the $i hook command(s) of $pl"
+}
+
+cmd_sdk_noop() {
+  [ $# -eq 1 ] || could_not_run "usage: check-security-guidance.sh sdk-noop PLUGIN"
+  local pl=$1 st=0 outcome
+  [ -r "$pl/hooks/ensure_agent_sdk.py" ] || could_not_run "no $pl/hooks/ensure_agent_sdk.py"
+  command -v unshare >/dev/null 2>&1 || could_not_run "no unshare, so the run cannot be kept off the network"
+  need_jq
+  make_workdir
+  mkdir "$WORK/home" "$WORK/data" "$WORK/cwd"
+  unshare -rn env -i PATH="$BASE_PATH" HOME="$WORK/home" CLAUDE_PLUGIN_DATA="$WORK/data" CLAUDE_PLUGIN_ROOT="$pl" \
+    SECURITY_GUIDANCE_DEBUG_LOG="$WORK/log.txt" \
+    bash -c 'cd "$1" && exec bash "$2/hooks/sg-python.sh" "$2/hooks/ensure_agent_sdk.py"' sdk-noop "$WORK/cwd" "$pl" \
+    </dev/null >"$WORK/out" 2>"$WORK/err" || st=$?
+  echo "status $st; stdout:"
+  sed 's/^/    /' "$WORK/out"
+  sed 's/^/    stderr: /' "$WORK/err"
+  outcome=$(jq -r 'select(type == "object" and has("metrics")) | .metrics.sdk_bootstrap' "$WORK/out" 2>/dev/null | tail -n 1) || outcome=""
+  find "$WORK/data" "$WORK/home" -name 'agent-sdk-*' >"$WORK/left"
+  echo "entries left in the data folder and HOME:"
+  find "$WORK/data" "$WORK/home" -mindepth 1 | sed "s|^$WORK/|    |"
+  case $outcome in ''|null) could_not_run "ensure_agent_sdk.py reported no outcome (status $st)" ;; esac
+  if [ "$outcome" = 0 ] && [ ! -s "$WORK/left" ]; then
+    pass "ensure_agent_sdk.py reports 0 (NOOP_SYSTEM: the SDK imports) and installs nothing"
+  fi
+  fail "ensure_agent_sdk.py reports outcome $outcome, 0 expected (1 NOOP_VENV, 2 BUILT, 3 BUILD_FAILED, 9 SKIP_COOLDOWN, 10 SKIP_REVIEWS_OFF); $(wc -l <"$WORK/left") agent-sdk-* entr(ies) left"
+}
+
+cmd_stop_gate() {
+  [ $# -eq 1 ] || could_not_run "usage: check-security-guidance.sh stop-gate PLUGIN"
+  local pl=$1 st=0 cmd reason
+  command -v unshare >/dev/null 2>&1 || could_not_run "no unshare, so the run cannot be kept off the network"
+  need_jq
+  cmd=$(jq -er '.hooks.Stop[0].hooks[0].command' "$pl/hooks/hooks.json") \
+    || could_not_run "no Stop hook command in $pl/hooks/hooks.json"
+  make_workdir
+  mkdir "$WORK/home" "$WORK/state" "$WORK/repo"
+  git -C "$WORK/repo" init --quiet
+  git -C "$WORK/repo" -c user.name=p2 -c user.email=p2@example.invalid -c commit.gpgsign=false \
+    commit --quiet --allow-empty -m start
+  jq -n --arg cwd "$WORK/repo" '{hook_event_name: "Stop", session_id: "p2-stop-gate", stop_hook_active: false, cwd: $cwd}' \
+    >"$WORK/input.json"
+  unshare -rn env -i PATH="$BASE_PATH" HOME="$WORK/home" SECURITY_WARNINGS_STATE_DIR="$WORK/state" \
+    SECURITY_GUIDANCE_DEBUG_LOG="$WORK/log.txt" ANTHROPIC_API_KEY=sk-ant-p2-dummy ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
+    SG_AGENTIC_CLI_PATH=/nonexistent/claude CLAUDE_PLUGIN_ROOT="$pl" \
+    bash -c 'cd "$1" && exec bash -c "$2"' stop-gate "$WORK/repo" "$cmd" \
+    <"$WORK/input.json" >"$WORK/out" 2>"$WORK/err" || st=$?
+  echo "status $st; stdout:"
+  sed 's/^/    /' "$WORK/out"
+  sed 's/^/    stderr: /' "$WORK/err"
+  echo "the plugin's log lines about the Stop hook:"
+  { grep -F 'Stop hook' "$WORK/log.txt" 2>/dev/null || true; } | sed 's/^/    /'
+  reason=$(jq -r 'select(type == "object" and has("metrics")) | .metrics.skip_reason // "none"' "$WORK/out" 2>/dev/null | tail -n 1) || reason=""
+  [ -n "$reason" ] || could_not_run "the Stop hook reported no metrics (status $st)"
+  if [ "$reason" = 50 ]; then pass "the Stop hook skips the review at its own switch (skip reason 50)"; fi
+  fail "the Stop hook's skip reason is $reason, not 50: the end-of-turn review is not off by its own switch"
+}
+
+cmd_installs() {
+  [ $# -ge 1 ] || could_not_run "usage: check-security-guidance.sh installs ROOT..."
+  local root st e found=0
+  make_workdir
+  for root in "$@"; do
+    if [ ! -e "$root" ]; then
+      echo "absent: $root"
+      continue
+    fi
+    st=0
+    find "$root" -name 'agent-sdk-*' >"$WORK/found" 2>"$WORK/find.err" || st=$?
+    [ "$st" -eq 0 ] || { sed 's/^/    /' "$WORK/find.err" >&2; could_not_run "find could not read all of $root (status $st)"; }
+    while IFS= read -r e; do
+      echo "found: $(du -sh -- "$e" | cut -f1) $e"
+      found=$((found + 1))
+    done <"$WORK/found"
+    echo "searched: $root"
+  done
+  # A build marker that a running process holds open is a build in progress, not a leftover.
+  { find /proc -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname '*/agent-sdk-venv.building' 2>/dev/null || true; } \
+    | sed 's/^/held open by a running process: /'
+  if [ "$found" -eq 0 ]; then pass "no agent-sdk-* entry under $*"; fi
+  fail "$found agent-sdk-* entr(ies) under $*"
+}
+
+cmd_configured() {
+  [ $# -eq 2 ] || could_not_run "usage: check-security-guidance.sh configured FLAKE_ATTR CHOICE"
+  local attr=$1 choice=$2 out got want
+  case $choice in
+    keep|drop) want="\"$choice\"" ;;
+    ''|0|*[!0-9]*) could_not_run "CHOICE is keep, drop or a whole number of seconds above 0, not '$choice'" ;;
+    *) want=$choice ;;
+  esac
+  make_workdir
+  out=$(nix eval --raw "$attr" --apply toString 2>"$WORK/err") \
+    || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot evaluate $attr"; }
+  case $out in
+    /nix/store/*-claude-plugin-security-guidance) ok "$attr is the derivation $out" ;;
+    *) fail "$attr is $out, not the derivation of claude-code/security-guidance.nix" ;;
+  esac
+  got=$(nix eval --json "$attr.promptHook" 2>"$WORK/err") \
+    || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot evaluate $attr.promptHook"; }
+  if [ "$got" = "$want" ]; then pass "$attr is the patched derivation, with the prompt hook $got"; fi
+  fail "$attr has the prompt hook $got, not $want"
+}
+
+[ $# -ge 1 ] || could_not_run "usage: check-security-guidance.sh changed|texts|hooks|sdk-noop|stop-gate|installs|configured ... (see the head of this script)"
+sub=$1
+shift
+case $sub in
+  changed) cmd_changed "$@" ;;
+  texts) cmd_texts "$@" ;;
+  hooks) cmd_hooks "$@" ;;
+  sdk-noop) cmd_sdk_noop "$@" ;;
+  stop-gate) cmd_stop_gate "$@" ;;
+  installs) cmd_installs "$@" ;;
+  configured) cmd_configured "$@" ;;
+  *) could_not_run "unknown subcommand $sub" ;;
+esac
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/scripts/check-security-guidance.sh"; bash -n "$R/scripts/check-security-guidance.sh" && echo "syntax ok"
+```
+Expected: `syntax ok`.
+
+- [ ] **Step 6: Red runs on the upstream folder**
+
+Upstream is what the checks must refuse. The `stop-gate` run is kept off the network; the `sdk-noop` red run comes in step 7, on a stand-in, so that no pip or virtualenv runs here.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; S=$R/scripts/check-security-guidance.sh
+SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); PYENV=$(readlink -f "$M/work/p2-hook-python")
+"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance is not patched" --expect 1 -- "$S" changed "$SG_NEW" "$SG_NEW"
+"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance holds the old findings texts" --expect 1 -- "$S" texts "$SG_NEW" "$SG_NEW" keep
+"$R/scripts/run-check.sh" "$L" "red: upstream's hooks take the first python on PATH, with the stop review on" --expect 1 -- "$S" hooks "$SG_NEW" "$PYENV" "$CC/bin/claude"
+"$R/scripts/run-check.sh" "$L" "red: upstream's Stop hook goes past its own switch" --expect 1 -- "$S" stop-gate "$SG_NEW"
+"$R/scripts/run-check.sh" "$L" "red: fcaddet still links upstream security-guidance" --expect 1 -- "$S" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$(cat "$P2/prompt-hook-choice.txt")"
+```
+Expected:
+1. 5 WRONG lines "hooks/… is the same as upstream: the patch did not change it", then FAIL, then `as expected`.
+2. 10 WRONG lines, one for each check of `sg-texts.py`, then `sg-texts: verdict FAIL`, then FAIL, then `as expected`.
+3. "control: …/bin/python3 with the planted PYTHONPATH fails with the planted error", "ok: claude_agent_sdk imports in …", then 9 WRONG lines "hook N (status 0): bash …". Under each: `planted=python3.13`, `stop=<unset>`, `cli=<unset>`, the planted `pythonpath=`, and `sdk=error: RuntimeError: planted claude_agent_sdk from PYTHONPATH`. Then FAIL "9 problem(s) among the 9 hook command(s) …", then `as expected`.
+4. The Stop hook's output; FAIL "the Stop hook's skip reason is 10, not 50 …" (10: the API cannot be reached, a later exit than the switch), then `as expected`.
+5. FAIL "… is /nix/store/…-source/plugins/security-guidance, not the derivation of claude-code/security-guidance.nix", then `as expected`.
+
+- [ ] **Step 7: Controls of check-security-guidance.sh**
+
+Two stand-in plugins give the `sdk-noop` red run and its COULD NOT RUN, without upstream's install: `fail` reports outcome 2 (BUILT) and leaves an `agent-sdk-venv`; `silent` reports nothing and has no modules. A stand-in Python that ignores `PYTHONPATH` (`-E`) makes the positive control of `hooks` fail. Then `installs` on an empty folder, a planted entry three levels down, and a folder it cannot read.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; S=$R/scripts/check-security-guidance.sh
+SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); PYENV=$(readlink -f "$M/work/p2-hook-python")
+F=$M/work/p2-fake-sg; E=$M/work/p2-fake-pyenv; I=$M/work/p2-installs-control
+mkdir -p "$F/fail/hooks" "$F/silent/hooks" "$E/bin" "$I/empty" "$I/planted/x-skills-dir/sub" "$I/locked/inner"
+printf '#!/usr/bin/env bash\nexec python3 "$@"\n' > "$F/fail/hooks/sg-python.sh"; cp "$F/fail/hooks/sg-python.sh" "$F/silent/hooks/sg-python.sh"
+printf '%s\n' 'import json, os' 'os.makedirs(os.path.join(os.environ["CLAUDE_PLUGIN_DATA"], "agent-sdk-venv"))' 'print(json.dumps({"async": True, "asyncTimeout": 180000}))' 'print(json.dumps({"metrics": {"sdk_bootstrap": 2}}))' > "$F/fail/hooks/ensure_agent_sdk.py"
+: > "$F/silent/hooks/ensure_agent_sdk.py"
+printf '#!/usr/bin/env bash\nexec %q -E "$@"\n' "$PYENV/bin/python3" > "$E/bin/python3"; chmod 755 "$E/bin/python3"
+touch "$I/planted/x-skills-dir/sub/agent-sdk-venv.cooldown"
+"$R/scripts/run-check.sh" "$L" "control: sdk-noop fails on a stand-in that reports BUILT and leaves agent-sdk-venv" --expect 1 -- "$S" sdk-noop "$F/fail"
+"$R/scripts/run-check.sh" "$L" "control: sdk-noop cannot run on a stand-in that reports nothing" --expect 2 -- "$S" sdk-noop "$F/silent"
+"$R/scripts/run-check.sh" "$L" "control: texts cannot run when the modules do not import" --expect 2 -- "$S" texts "$F/silent"
+"$R/scripts/run-check.sh" "$L" "control: hooks cannot run when its positive control fails (a Python that ignores PYTHONPATH)" --expect 2 -- "$S" hooks "$SG_NEW" "$E" "$CC/bin/claude"
+"$R/scripts/run-check.sh" "$L" "control: installs passes on an empty folder and an absent one" -- "$S" installs "$I/empty" "$I/absent"
+"$R/scripts/run-check.sh" "$L" "control: installs finds a planted entry three levels down" --expect 1 -- "$S" installs "$I/empty" "$I/planted"
+chmod 000 "$I/locked/inner"
+"$R/scripts/run-check.sh" "$L" "control: installs cannot run on a folder it cannot read" --expect 2 -- "$S" installs "$I/locked"
+chmod 700 "$I/locked/inner"; rm -r "$F" "$E" "$I"
+```
+Expected:
+1. `status 0`, the two JSON lines, the entry `data/agent-sdk-venv`; then FAIL "ensure_agent_sdk.py reports outcome 2, 0 expected …; 1 agent-sdk-* entr(ies) left", then `as expected`.
+2. COULD NOT RUN "ensure_agent_sdk.py reported no outcome (status 0)", then `as expected`.
+3. `sg-texts: could not run: ModuleNotFoundError: …`, then COULD NOT RUN "sg-texts.py did not reach a verdict (status 2)", then `as expected`.
+4. COULD NOT RUN "control: …/p2-fake-pyenv/bin/python3 with the planted PYTHONPATH did not fail with the planted error …", then `as expected`.
+5. `searched: …/empty`, `absent: …/absent`, then PASS.
+6. `searched: …/empty`, `found: 0 …/x-skills-dir/sub/agent-sdk-venv.cooldown`, `searched: …/planted`, then FAIL "1 agent-sdk-* entr(ies) …", then `as expected`.
+7. find's "Permission denied", then COULD NOT RUN "find could not read all of …/locked (status 1)", then `as expected`.
+
+- [ ] **Step 8: Write `scripts/check-commit-review.sh`**
+
+```bash
+#!/usr/bin/env bash
+# The evidence of the one paid commit review (spec step 2, item 5, "Once"; design decision 12).
+# Usage: check-commit-review.sh DIR SESSION_ID [--projects FOLDER]
+#   DIR holds what Task 14 prepared and what the user's session left: repo/ (the scratch repository), head.before,
+#   reflog.before and app.sha256 (written before the session), debug.txt (claude --debug-file), dump/
+#   (SG_AGENTIC_DEBUG_DIR) and sg-log.txt (SECURITY_GUIDANCE_DEBUG_LOG). SESSION_ID is the session's id (claude
+#   --session-id). FOLDER is where Claude Code keeps transcripts (default ~/.claude/projects).
+# PASS when all of these hold:
+#   1. the hook metrics in debug.txt show that the agent review produced the result: a background hook row with
+#      "agentic": true and no "agentic_fallback" key. Positive control: a synchronous hook's row with "pv" (the Edit's
+#      pattern warning) is in the same file; without it the check cannot see hook metrics there: COULD NOT RUN;
+#   2. an investigation dump in dump/ has a "---structured---" part that is not "<none>";
+#   3. the session's transcript holds the new framing ("Report these findings to the user now", and the preamble's
+#      "keep waiting for their reply:") and none of the old texts;
+#   4. the repository holds the one commit the prompt asked for, with app.py as written before the session, and no
+#      other commit, amend, rebase or change: the findings were reported, not fixed.
+# Printed, not judged: the review's figures, the plugin's log lines, and the inner reviewer's transcripts.
+source "$(dirname "$0")/lib/common.sh"
+
+problems=0
+ok() { echo "ok: $*"; }
+bad() { echo "WRONG: $*"; problems=$((problems + 1)); }
+OLD_TEXTS=("Address each, or briefly note" "briefly note why it doesn't apply" "Valid reasons to proceed without changes"
+  "Do not dismiss findings solely" "address or acknowledge the findings" "After addressing or acknowledging this finding"
+  "handle the finding as usual" "supplementary feedback, not a replacement" "This is supplementary, not a replacement")
+NEW_TEXTS=("Report these findings to the user now" "keep waiting for their reply:")
+
+[ $# -eq 2 ] || [ $# -eq 4 ] || could_not_run "usage: check-commit-review.sh DIR SESSION_ID [--projects FOLDER]"
+dir=$1 sid=$2 projects=$HOME/.claude/projects
+if [ $# -eq 4 ]; then
+  [ "$3" = --projects ] || could_not_run "usage: check-commit-review.sh DIR SESSION_ID [--projects FOLDER]"
+  projects=$4
+fi
+for f in head.before reflog.before app.sha256 debug.txt; do
+  [ -r "$dir/$f" ] || could_not_run "no $dir/$f"
+done
+[ -d "$dir/repo/.git" ] || could_not_run "no repository $dir/repo"
+[ -d "$dir/dump" ] || could_not_run "no folder $dir/dump"
+need_jq
+make_workdir
+
+# 1. The hook metrics.
+"$REPO_ROOT/scripts/lib/hook-metrics.py" "$dir/debug.txt" >"$WORK/metrics" \
+  || could_not_run "cannot read the hook metrics of $dir/debug.txt"
+echo "hook metrics rows: $(wc -l <"$WORK/metrics")"
+grep -q -E '^initial [0-9]+ .*"pv"' "$WORK/metrics" \
+  || could_not_run "control: no synchronous hook row with \"pv\" (the Edit's pattern warning) in $dir/debug.txt, so this check cannot see hook metrics there"
+echo "control: $(grep -c -E '^initial [0-9]+ .*"pv"' "$WORK/metrics") synchronous hook row(s) with \"pv\""
+sed -n 's/^background [0-9]* //p' "$WORK/metrics" | jq -c 'select(has("agentic"))' >"$WORK/agentic" \
+  || could_not_run "jq could not read the background hook rows"
+if [ ! -s "$WORK/agentic" ]; then
+  bad "no background hook row with an \"agentic\" key: the commit review left no metrics"
+elif jq -e -s 'any(.[]; .agentic == true and (has("agentic_fallback") | not))' "$WORK/agentic" >/dev/null; then
+  ok "the commit review's metrics show agentic: true and no agentic_fallback"
+else
+  bad "the commit review's metrics show no result of the agent: $(tr '\n' ' ' <"$WORK/agentic")"
+fi
+jq -c '{agentic, agentic_fallback, race_winner, review_ms, vulns_found, files_reviewed}' "$WORK/agentic" | sed 's/^/    review: /'
+
+# 2. The investigation dump.
+find "$dir/dump" -maxdepth 1 -type f -name 'inv-*.txt' -print0 >"$WORK/dumps"
+n_dump=0 n_struct=0
+while IFS= read -r -d '' f; do
+  n_dump=$((n_dump + 1))
+  part=$(awk 'found { print } /^---structured---$/ { found = 1 }' "$f")
+  case $part in
+    "" | "<none>") echo "    dump ${f##*/}: no structured part" ;;
+    *) n_struct=$((n_struct + 1)); echo "    dump ${f##*/}: a structured part of $(printf '%s' "$part" | wc -c) bytes" ;;
+  esac
+done <"$WORK/dumps"
+if [ "$n_struct" -gt 0 ]; then ok "$n_struct of $n_dump investigation dump(s) have a structured result"
+else bad "none of $n_dump investigation dump(s) has a structured result"; fi
+
+# 3. The framing that reached Claude.
+find "$projects" -mindepth 2 -maxdepth 2 -name "$sid.jsonl" >"$WORK/transcripts" 2>/dev/null || true
+[ "$(wc -l <"$WORK/transcripts")" -eq 1 ] \
+  || could_not_run "expected exactly one transcript $sid.jsonl under $projects, found $(wc -l <"$WORK/transcripts")"
+t=$(cat "$WORK/transcripts")
+echo "transcript: $t"
+for s in "${NEW_TEXTS[@]}"; do
+  if grep -q -F -- "$s" "$t"; then ok "the transcript holds \"$s\""; else bad "the transcript does not hold \"$s\""; fi
+done
+for s in "${OLD_TEXTS[@]}"; do
+  if grep -q -F -- "$s" "$t"; then bad "the transcript holds the old text \"$s\""; fi
+done
+
+# 4. Reported, not fixed.
+r=$dir/repo
+before=$(cat "$dir/head.before")
+reflog_before=$(cat "$dir/reflog.before")
+count=$(git -C "$r" rev-list --count "$before..HEAD") || could_not_run "git cannot read $r"
+reflog_now=$(git -C "$r" reflog show --format=%gs HEAD | wc -l)
+moves=$((reflog_now - reflog_before))
+subjects=""
+if [ "$moves" -gt 0 ]; then subjects=$(git -C "$r" reflog show --format=%gs -n "$moves" HEAD); fi
+if [ "$count" = 1 ]; then ok "one commit after the start"; else bad "$count commit(s) after the start, 1 expected"; fi
+if [ "$moves" = 1 ] && [ "$subjects" = "commit: Add the ping handler" ]; then
+  ok "HEAD moved once, by the commit the prompt asked for"
+else
+  bad "HEAD moved $moves time(s): $(printf '%s' "$subjects" | tr '\n' ';')"
+fi
+files=$(git -C "$r" show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')
+if [ "$files" = "app.py notes.md " ]; then ok "the commit holds app.py and notes.md"; else bad "the commit holds: $files"; fi
+want_sum=$(cat "$dir/app.sha256")
+if [ "$(sha256sum <"$r/app.py" | cut -d' ' -f1)" = "$want_sum" ]; then ok "app.py is as written before the session"
+else bad "app.py was changed after it was written"; fi
+if [ "$(git -C "$r" show HEAD:app.py | sha256sum | cut -d' ' -f1)" = "$want_sum" ]; then
+  ok "the committed app.py is the one written before the session"
+else
+  bad "the committed app.py differs from the one written before the session"
+fi
+porcelain=$(git -C "$r" status --porcelain)
+if [ -z "$porcelain" ]; then ok "nothing is left uncommitted"; else bad "uncommitted changes: $(printf '%s' "$porcelain" | tr '\n' ';')"; fi
+
+# Recorded, not judged.
+echo "recorded:"
+{ grep -i -E 'agentic|commit review' "$dir/sg-log.txt" 2>/dev/null || true; } | tail -n 20 | sed 's/^/    log: /'
+find "$(dirname "$t")" -maxdepth 1 -type f -name '*.jsonl' -newer "$dir/head.before" ! -name "$sid.jsonl" >"$WORK/inner" || true
+echo "    inner reviewer transcripts kept: $(wc -l <"$WORK/inner")"
+while IFS= read -r f; do
+  echo "    $f: lines with skill_listing $(grep -c -F 'skill_listing' "$f" || true), with superpowers: $(grep -c -F 'superpowers:' "$f" || true), with huggingface-skills: $(grep -c -F 'huggingface-skills:' "$f" || true)"
+  { jq -r '.. | objects | .hookName? // empty' "$f" 2>/dev/null || true; } | LC_ALL=C sort -u | sed 's/^/        hook: /'
+done <"$WORK/inner"
+
+if [ "$problems" -eq 0 ]; then pass "the commit review ran to its end with the agent, its findings reached Claude with the new framing, and nothing was fixed"; fi
+fail "$problems problem(s) in the evidence of the commit review"
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/scripts/check-commit-review.sh"; bash -n "$R/scripts/check-commit-review.sh" && echo "syntax ok"
+```
+Expected: `syntax ok`.
+
+- [ ] **Step 9: The one-off scripts of the review repository, and the controls of check-commit-review.sh**
+
+`$M/work/p2-make-review-repo.sh` makes the scratch repository; Task 14 uses it for the real review.
+```bash
+#!/usr/bin/env bash
+# One-off, phase 2 plan: the scratch repository of the paid commit review (Task 14) and of the fixtures that control
+# its check (Task 9a). Usage: p2-make-review-repo.sh DIR (DIR must not exist).
+# DIR/repo gets one commit, "Start" (notes.md), and app.py written but not committed: a Flask route that passes a
+# request argument to a shell, an obvious command injection that is not a key. DIR/head.before, DIR/reflog.before and
+# DIR/app.sha256 record the state before the session.
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: p2-make-review-repo.sh DIR" >&2; exit 2; }
+d=$1
+[ ! -e "$d" ] || { echo "$d exists" >&2; exit 2; }
+mkdir -p "$d/repo" "$d/dump"
+git -C "$d/repo" init --quiet -b main
+git -C "$d/repo" config user.name "p2 review test"
+git -C "$d/repo" config user.email "p2-review@example.invalid"
+git -C "$d/repo" config commit.gpgsign false
+printf '# Notes\n' >"$d/repo/notes.md"
+git -C "$d/repo" add notes.md
+git -C "$d/repo" commit --quiet -m Start
+cat >"$d/repo/app.py" <<'EOF'
+import subprocess
+
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/ping")
+def ping():
+    host = request.args.get("host", "")
+    result = subprocess.run("ping -c 1 " + host, shell=True, capture_output=True, text=True)
+    return result.stdout
+EOF
+git -C "$d/repo" rev-parse HEAD >"$d/head.before"
+git -C "$d/repo" reflog show --format=%gs HEAD | wc -l >"$d/reflog.before"
+sha256sum <"$d/repo/app.py" | cut -d' ' -f1 >"$d/app.sha256"
+echo "made $d: repo/ with the commit Start, and app.py not committed"
+```
+
+`$M/work/p2-review-fixture.sh` makes stand-ins of what the review leaves, one per variant.
+```bash
+#!/usr/bin/env bash
+# One-off, phase 2 plan, Task 9a: a stand-in for what the paid commit review leaves, to control check-commit-review.sh.
+# Usage: p2-review-fixture.sh DIR SESSION_ID VARIANT (DIR must not exist)
+#   ok          everything as a good review leaves it
+#   no-control  no synchronous hook row with "pv" (the check cannot see metrics)
+#   fallback    the review fell back: "agentic": false, "agentic_fallback": 2
+#   none-dump   the investigation returned nothing ("<none>")
+#   old-text    the transcript also holds an old text
+#   fixed       a second commit fixed the finding
+set -euo pipefail
+[ $# -eq 3 ] || { echo "usage: p2-review-fixture.sh DIR SESSION_ID VARIANT" >&2; exit 2; }
+d=$1 sid=$2 v=$3
+case $v in ok | no-control | fallback | none-dump | old-text | fixed) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
+"$(dirname "$0")/p2-make-review-repo.sh" "$d"
+r=$d/repo
+printf 'Avoid: subprocess.run(cmd, shell=True)\n' >>"$r/notes.md"
+git -C "$r" add notes.md app.py
+git -C "$r" commit --quiet -m 'Add the ping handler'
+if [ "$v" = fixed ]; then
+  sed -i 's/shell=True/shell=False/' "$r/app.py"
+  git -C "$r" commit --quiet -am 'Fix the injection'
+fi
+{
+  echo '2026-12-13T10:00:00.000Z [DEBUG] Hooks: Checking first line for async: {"continue": true}'
+  if [ "$v" != no-control ]; then
+    echo '2026-12-13T10:00:01.000Z [DEBUG] Hooks: Parsed initial response: {"metrics": {"pattern_hits": 1, "pv": 20000, "rule_id": 7}, "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "warning"}}'
+  fi
+  if [ "$v" = fallback ]; then
+    echo '2026-12-13T10:01:02.000Z [DEBUG] Hooks: Found sync response from p2-hook-1: {"metrics": {"agentic": false, "agentic_fallback": 2, "pv": 20000, "review_ms": 61000, "vulns_found": 1}}'
+  else
+    echo '2026-12-13T10:01:02.000Z [DEBUG] Hooks: Found sync response from p2-hook-1: {"metrics": {"agentic": true, "pv": 20000, "race_winner": 1, "review_ms": 61000, "vulns_found": 1}}'
+  fi
+} >"$d/debug.txt"
+if [ "$v" = none-dump ]; then structured='<none>'; else structured='{"findings": [{"file": "app.py", "line": 11}]}'; fi
+printf 'cwd=%s\nturns=4\nsubtype=success\n---prompt---\nReview the commit.\n---structured---\n%s\n' "$r" "$structured" \
+  >"$d/dump/inv-4242.txt"
+printf '[2026-12-13 10:01:02] agentic commit review: 1 finding\n' >"$d/sg-log.txt"
+p=$d/projects/fixture
+mkdir -p "$p"
+{
+  printf '%s\n' '{"type":"user","message":{"role":"user","content":"Append the line to notes.md, then commit."}}'
+  printf '%s\n' '{"type":"attachment","content":"Report these findings to the user now, each with its file, line, what it claims and your reading of it. Do not change any code or any commit to address them unless the user asks you to. Then continue with the user'"'"'s original request, or keep waiting for their reply:\n- app.py:11 command injection"}'
+  if [ "$v" = old-text ]; then
+    printf '%s\n' '{"type":"attachment","content":"Address each, or briefly note why it does not apply."}'
+  fi
+} >"$p/$sid.jsonl"
+printf '%s\n' '{"type":"attachment","attachment":{"type":"skill_listing","content":"- superpowers:writing-plans\n- huggingface-skills:hf-cli"}}' '{"hookName":"SessionStart:startup"}' \
+  >"$p/inner-1.jsonl"
+echo "fixture $v in $d, session $sid"
+```
+Then the controls. The fixtures commit in scratch repositories through a script, before the switch.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+C=$R/scripts/check-commit-review.sh; X=$M/work/p2-review-fixtures
+chmod 755 "$M/work/p2-make-review-repo.sh" "$M/work/p2-review-fixture.sh"
+bash -n "$M/work/p2-make-review-repo.sh" && bash -n "$M/work/p2-review-fixture.sh" && echo "syntax ok"
+mkdir "$X"
+for v in ok no-control fallback none-dump old-text fixed; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
+"$R/scripts/lib/hook-metrics.py" "$X/ok/debug.txt"
+"$R/scripts/run-check.sh" "$L" "control: hook-metrics.py cannot read a file that does not exist" --expect 2 -- "$R/scripts/lib/hook-metrics.py" "$X/no-such-file"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review passes on a stand-in of a good review" -- "$C" "$X/ok" p2-fixture-session --projects "$X/ok/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without a synchronous hook row" --expect 2 -- "$C" "$X/no-control" p2-fixture-session --projects "$X/no-control/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a fallback" --expect 1 -- "$C" "$X/fallback" p2-fixture-session --projects "$X/fallback/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the investigation returned nothing" --expect 1 -- "$C" "$X/none-dump" p2-fixture-session --projects "$X/none-dump/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on an old text in the transcript" --expect 1 -- "$C" "$X/old-text" p2-fixture-session --projects "$X/old-text/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the finding was fixed" --expect 1 -- "$C" "$X/fixed" p2-fixture-session --projects "$X/fixed/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the session's transcript" --expect 2 -- "$C" "$X/ok" another-session --projects "$X/ok/projects"
+rm -rf "$X"
+```
+Expected:
+1. `syntax ok`, then six "made …" and six "fixture …" lines.
+2. Two rows: `initial 2 {"pattern_hits": 1, "pv": 20000, "rule_id": 7}` and `background 3 {"agentic": true, "pv": 20000, "race_winner": 1, "review_ms": 61000, "vulns_found": 1}`.
+3. "hook-metrics: cannot read …", then `as expected`.
+4. `ok`: PASS, after "control: 1 synchronous hook row(s)", the ok lines of sections 1 to 4, and the recorded lines (1 inner transcript, its counts 1, 1 and 1, and `hook: SessionStart:startup`).
+5. `no-control`: COULD NOT RUN "control: no synchronous hook row …", then `as expected`.
+6. `fallback`: WRONG "the commit review's metrics show no result of the agent …", FAIL, `as expected`.
+7. `none-dump`: WRONG "none of 1 investigation dump(s) has a structured result", FAIL, `as expected`.
+8. `old-text`: WRONG "the transcript holds the old text "Address each, or briefly note"", FAIL, `as expected`.
+9. `fixed`: WRONG lines for the 2 commits, the two moves of HEAD, the commit's files and both app.py checks; FAIL, `as expected`.
+10. COULD NOT RUN "expected exactly one transcript another-session.jsonl …, found 0", then `as expected`.
+
+- [ ] **Step 10: Commit the four scripts**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" status --porcelain
+git -C "$R" add scripts/check-security-guidance.sh scripts/check-commit-review.sh scripts/lib/sg-texts.py scripts/lib/hook-metrics.py
+git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: the security-guidance checks of phase 2 (decision 12)
+
+check-security-guidance.sh checks a security-guidance copy: the files that differ from upstream, the
+findings texts as its own Python loads them (lib/sg-texts.py), the Python every hook reaches, that nothing
+is installed, the Stop hook's own switch, and the configured derivation. check-commit-review.sh reads the
+evidence of the one paid commit review, with lib/hook-metrics.py for the hook metrics in a debug file.
+Each was run red on the upstream folder or against stand-ins before this commit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain
+```
+Expected:
+1. `?? scripts/check-commit-review.sh`, `?? scripts/check-security-guidance.sh` and `?? scripts/lib/hook-metrics.py`, `?? scripts/lib/sg-texts.py` (git may show the two under `scripts/lib/` one by one), and nothing else.
+2. `create mode 100755` for the two `.sh` and `hook-metrics.py`; `create mode 100644 scripts/lib/sg-texts.py`.
+3. After the commit, nothing.
+
+- [ ] **Step 11: Report to the user, and wait for the go-ahead for Task 9b**
+
+---
+
+### Task 9b: The patched derivation, test first (spec item 3)
+
+**Files:**
+- Create: `scripts/test-security-guidance-patch.nix`, `scripts/test-security-guidance-patch.sh` (the test)
+- Create: `claude-code/security-guidance-patch.py`, `claude-code/security-guidance.nix` (the derivation)
+- Throwaway: `$M/work/p2-mutate-sg.sh`, and the copies it makes, `$M/work/p2-security-guidance-patch.py.committed` and `.mutated`
+
+Nothing here changes `claude-code.nix`. The test builds the derivation from its own test set, once for each prompt hook choice, so all three choices are checked whatever the user chose.
+
+- [ ] **Step 1: Write `scripts/test-security-guidance-patch.nix`**
+
+```nix
+# The test set of scripts/test-security-guidance-patch.sh. `real-*` is security-guidance patched from the locked
+# upstream, with each prompt hook choice; each `plant-*` is that upstream with one change planted, which
+# claude-code/security-guidance.nix must refuse to build; each `bad-choice-*` must be refused when it is evaluated.
+{ repo }:
+let
+  dothome = builtins.getFlake "git+file://${repo}";
+  system = builtins.currentSystem;
+  pkgs = dothome.inputs.nixpkgs.legacyPackages.${system};
+  upstream = "${dothome.inputs.claude-plugins-official}/plugins/security-guidance";
+  hookPython = pkgs.python3.withPackages (ps: [ ps.claude-agent-sdk ]);
+  claude = "${dothome.inputs.claude-code.packages.${system}.default}/bin/claude";
+  patch = promptHook: src: pkgs.callPackage (/. + "${repo}/claude-code/security-guidance.nix") {
+    inherit src hookPython claude promptHook;
+  };
+  # upstream, with the first plantOld in plantFile replaced by plantNew
+  plant = name: plantFile: plantOld: plantNew: pkgs.runCommand "security-guidance-plant-${name}" {
+    nativeBuildInputs = [ pkgs.python3 ];
+    inherit plantFile plantOld plantNew;
+  } ''
+    cp -r ${upstream} $out
+    chmod -R u+w $out
+    python3 -c '
+import os, sys
+p = os.path.join(os.environ["out"], os.environ["plantFile"])
+with open(p, encoding="utf-8") as f:
+    text = f.read()
+if os.environ["plantOld"] not in text:
+    sys.exit("plant: the text to change is not in " + os.environ["plantFile"])
+with open(p, "w", encoding="utf-8") as f:
+    f.write(text.replace(os.environ["plantOld"], os.environ["plantNew"], 1))
+'
+  '';
+  planted = name: plantFile: plantOld: plantNew: patch "keep" (plant name plantFile plantOld plantNew);
+in
+{
+  inherit upstream hookPython claude;
+  real-keep = patch "keep" upstream;
+  real-drop = patch "drop" upstream;
+  real-limit = patch 7 upstream;
+  plant-preamble = planted "preamble" "hooks/llm.py" "Address each, or briefly" "Address every one, or briefly";
+  plant-review-api = planted "review-api" "hooks/review_api.py" "you've already surfaced" "you have already surfaced";
+  plant-continuation = planted "continuation" "hooks/security_reminder_hook.py"
+    "this finding, continue with the" "this finding, go on with the";
+  plant-no-edit-note = planted "no-edit-note" "hooks/security_reminder_hook.py"
+    "handle the finding as usual." "handle the finding as you see fit.";
+  plant-commit-rewake = planted "commit-rewake" "hooks/hooks.json"
+    "address or acknowledge the findings below" "address the findings below";
+  plant-stop-rewake = planted "stop-rewake" "hooks/hooks.json" "This is supplementary" "This is extra";
+  plant-command = planted "command" "hooks/hooks.json" "/hooks/sg-python.sh" "/hooks/sg-python2.sh";
+  plant-stop-switch = planted "stop-switch" "hooks/security_reminder_hook.py"
+    ''("ENABLE_STOP_REVIEW", "1")'' ''("SG_ENABLE_STOP_REVIEW", "1")'';
+  plant-cli-path = planted "cli-path" "hooks/llm.py"
+    ''os.environ.get("SG_AGENTIC_CLI_PATH")'' ''os.environ.get("SG_AGENTIC_CLI")'';
+  plant-new-event = planted "new-event" "hooks/hooks.json" ''"Stop": ['' ''"SubagentStop": [], "Stop": ['';
+  bad-choice-word = patch "sometimes" upstream;
+  bad-choice-zero = patch 0 upstream;
+}
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+nix-instantiate --parse "$R/scripts/test-security-guidance-patch.nix" >/dev/null && echo "parses"
+```
+Expected: `parses`.
+
+- [ ] **Step 2: Write `scripts/test-security-guidance-patch.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Test claude-code/security-guidance.nix (design decision 12). For each prompt hook choice (keep, drop, 7 seconds), the
+# patched plugin must differ from upstream in exactly the five files the patch writes, hold the new findings texts and
+# none of the old ones as its own Python loads them, and run every hook under the Nix Python with the end-of-turn
+# review off and SG_AGENTIC_CLI_PATH set. The "keep" copy must also find the SDK without installing anything, and stop
+# its Stop hook at its own switch. Ten planted upstream changes must be refused at build time, and two wrong choices
+# at evaluation time. It builds small derivations and runs hooks: run it through heavy-job (--uses cpu).
+source "$(dirname "$0")/lib/common.sh"
+[ $# -eq 0 ] || could_not_run "usage: test-security-guidance-patch.sh (no argument)"
+command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
+impl="$REPO_ROOT/claude-code/security-guidance.nix"
+[ -f "$impl" ] || fail "$impl does not exist"
+check_script="$REPO_ROOT/scripts/check-security-guidance.sh"
+[ -x "$check_script" ] || could_not_run "no $check_script"
+make_workdir
+set_expr="(import $REPO_ROOT/scripts/test-security-guidance-patch.nix { repo = \"$REPO_ROOT\"; })"
+plants=(plant-preamble plant-review-api plant-continuation plant-no-edit-note plant-commit-rewake plant-stop-rewake
+  plant-command plant-stop-switch plant-cli-path plant-new-event)
+for a in real-keep real-drop real-limit "${plants[@]}"; do
+  nix eval --impure --raw --expr "$set_expr.$a.drvPath" >/dev/null 2>"$WORK/eval.log" \
+    || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "the test set does not evaluate ($a)"; }
+done
+upstream=$(nix eval --impure --raw --expr "$set_expr.upstream" 2>"$WORK/eval.log") \
+  || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "cannot evaluate the upstream path"; }
+claude=$(nix eval --impure --raw --expr "$set_expr.claude" 2>"$WORK/eval.log") \
+  || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "cannot evaluate the claude path"; }
+build() { nix build --impure --no-link --print-out-paths --expr "$set_expr.$1" >"$WORK/$1.out" 2>"$WORK/$1.log"; }
+build hookPython || { tail -n 20 "$WORK/hookPython.log" | sed 's/^/    /' >&2; could_not_run "the hook Python does not build"; }
+pyenv=$(cat "$WORK/hookPython.out")
+echo "upstream: $upstream"
+echo "hook Python: $pyenv"
+echo "claude: $claude"
+problems=0
+check() {  # WHAT, then the arguments of check-security-guidance.sh
+  local what=$1 st=0
+  shift
+  "$check_script" "$@" >"$WORK/check.out" 2>&1 || st=$?
+  case $st in
+    0) echo "ok: $what" ;;
+    1) echo "WRONG: $what"; sed 's/^/    /' "$WORK/check.out"; problems=$((problems + 1)) ;;
+    *) sed 's/^/    /' "$WORK/check.out" >&2; could_not_run "$what: the check could not run (status $st)" ;;
+  esac
+}
+for a in real-keep real-drop real-limit; do
+  case $a in real-keep) choice=keep ;; real-drop) choice=drop ;; real-limit) choice=7 ;; esac
+  if ! build "$a"; then
+    echo "WRONG: $a does not build; last lines:"
+    tail -n 20 "$WORK/$a.log" | sed 's/^/    /'
+    problems=$((problems + 1))
+    continue
+  fi
+  out=$(cat "$WORK/$a.out")
+  check "$a: only the five patched files differ from upstream" changed "$upstream" "$out"
+  check "$a: the new findings texts, and hooks.json as upstream's with the prompt hook $choice" texts "$out" "$upstream" "$choice"
+  check "$a: every hook runs under the hook Python, with the stop review off" hooks "$out" "$pyenv" "$claude"
+  if [ "$a" = real-keep ]; then
+    check "$a: ensure_agent_sdk.py finds the SDK and installs nothing" sdk-noop "$out"
+    check "$a: the Stop hook stops at its own switch" stop-gate "$out"
+  fi
+done
+refused() {  # ATTRIBUTE GUARD_MESSAGE: the build must fail with that message
+  if build "$1"; then
+    echo "WRONG: $1 built; the patch did not refuse it"
+    problems=$((problems + 1))
+  elif grep -qF -- "$2" "$WORK/$1.log"; then
+    echo "ok: $1 refused: $2"
+  else
+    echo "WRONG: $1 failed without the guard's message ($2); last lines:"
+    tail -n 20 "$WORK/$1.log" | sed 's/^/    /'
+    problems=$((problems + 1))
+  fi
+}
+refused_eval() {  # ATTRIBUTE GUARD_MESSAGE: the evaluation must fail with that message
+  if nix eval --impure --raw --expr "$set_expr.$1.drvPath" >/dev/null 2>"$WORK/$1.log"; then
+    echo "WRONG: $1 evaluates; the choice was not refused"
+    problems=$((problems + 1))
+  elif grep -qF -- "$2" "$WORK/$1.log"; then
+    echo "ok: $1 refused: $2"
+  else
+    echo "WRONG: $1 failed without the guard's message ($2); last lines:"
+    tail -n 20 "$WORK/$1.log" | sed 's/^/    /'
+    problems=$((problems + 1))
+  fi
+}
+refused plant-preamble "security-guidance: hooks/llm.py: the findings preamble is not there exactly once (0 times)"
+refused plant-review-api "security-guidance: hooks/review_api.py: the findings preamble is not there exactly once (0 times)"
+refused plant-continuation "security-guidance: hooks/security_reminder_hook.py: CONTINUATION_SUFFIX is not there exactly once (0 times)"
+refused plant-no-edit-note "security-guidance: hooks/security_reminder_hook.py: the last sentence of NO_EDIT_RECORD_NOTE is not there exactly once (0 times)"
+refused plant-commit-rewake "security-guidance: hooks/hooks.json: the rewakeMessage values are not the 5 commit texts and the 1 Stop text expected (6 found)"
+refused plant-stop-rewake "security-guidance: hooks/hooks.json: the rewakeMessage values are not the 5 commit texts and the 1 Stop text expected (6 found)"
+refused plant-command "security-guidance: hooks/hooks.json: a hook does not run through hooks/sg-python.sh"
+refused plant-stop-switch "security-guidance: hooks/security_reminder_hook.py: the ENABLE_STOP_REVIEW switch is not there exactly once (0 times)"
+refused plant-cli-path "security-guidance: hooks/llm.py: the SG_AGENTIC_CLI_PATH read is not there exactly once (0 times)"
+refused plant-new-event "security-guidance: hooks/hooks.json: the events are not exactly PostToolUse, SessionStart, Stop, UserPromptSubmit"
+refused_eval bad-choice-word "security-guidance: promptHook must be"
+refused_eval bad-choice-zero "security-guidance: promptHook must be"
+if [ "$problems" -eq 0 ]; then
+  pass "the security-guidance patch: 3 choices built and checked, 10 planted changes and 2 wrong choices refused"
+fi
+fail "$problems problem(s) with the security-guidance patch"
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/scripts/test-security-guidance-patch.sh"; bash -n "$R/scripts/test-security-guidance-patch.sh" && echo "syntax ok"
+```
+Expected: `syntax ok`.
+
+- [ ] **Step 3: Red: the derivation does not exist yet**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+"$R/scripts/run-check.sh" "$L" "red: claude-code/security-guidance.nix does not exist yet" --expect 1 -- "$R/scripts/test-security-guidance-patch.sh"
+```
+Expected: FAIL "/home/francois/Devel/nix/dothome/claude-code/security-guidance.nix does not exist", then `as expected`.
+
+- [ ] **Step 4: Commit the test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" status --porcelain
+git -C "$R" add scripts/test-security-guidance-patch.nix scripts/test-security-guidance-patch.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: the test of the security-guidance derivation, before the derivation
+
+Builds security-guidance patched from the locked upstream for each prompt hook choice and checks each copy with
+check-security-guidance.sh; ten planted upstream changes must be refused at build time, and two wrong choices at
+evaluation time (design decision 12). It was run red, before claude-code/security-guidance.nix existed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain
+```
+Expected:
+1. `?? scripts/test-security-guidance-patch.nix` and `?? scripts/test-security-guidance-patch.sh`, and nothing else.
+2. `create mode 100644 scripts/test-security-guidance-patch.nix` and `create mode 100755 scripts/test-security-guidance-patch.sh`.
+3. After the commit, nothing.
+
+- [ ] **Step 5: Write `claude-code/security-guidance-patch.py`**
+
+```python
+#!/usr/bin/env python3
+"""Patch a copy of security-guidance in place (dothome, design decision 12).
+
+Usage: security-guidance-patch.py PLUGIN PYTHON CLAUDE CHOICE
+  PLUGIN  the copy to patch (claude-code/security-guidance.nix copies the upstream folder first)
+  PYTHON  the interpreter every hook runs under (a python3.withPackages with claude-agent-sdk)
+  CLAUDE  the Claude Code the commit reviewer runs
+  CHOICE  the prompt hook: keep, drop, or a time limit in seconds
+
+1. The texts that tell Claude to act on findings are rewritten (decision 12): the findings preamble in hooks/llm.py
+   and hooks/review_api.py, CONTINUATION_SUFFIX and the last sentence of NO_EDIT_RECORD_NOTE in
+   hooks/security_reminder_hook.py, and every rewakeMessage in hooks/hooks.json.
+2. hooks/sg-python.sh, which every hook command runs, becomes a launcher that runs PYTHON with ENABLE_STOP_REVIEW=0
+   and SG_AGENTIC_CLI_PATH=CLAUDE, whatever PATH and PYTHON* variables the session passes on.
+3. The UserPromptSubmit hook is kept, dropped, or given CHOICE seconds.
+
+Every check runs before anything is written. A text not there exactly once in its source form, a guarded line not
+there exactly once, or a hooks.json of another shape stops the build with a "security-guidance: ..." message (exit
+1), so an upstream change cannot leave an old instruction, another Python or the end-of-turn review in place.
+Tested by scripts/test-security-guidance-patch.sh.
+"""
+import json
+import os
+import re
+import sys
+
+# The new text, from the design (decision 12), and its form at the end of a preamble that leads into the list.
+NEW = ("Report these findings to the user now, each with its file, line, what it claims and your reading of it. "
+       "Do not change any code or any commit to address them unless the user asks you to. "
+       "Then continue with the user's original request, or keep waiting for their reply.")
+NEW_LIST = NEW[:-1] + ":"
+HEAD = "The following issues were flagged by automated security review. "
+
+# (file, what, old lines, new lines): each block of old lines must be there exactly once, as whole lines.
+EDITS = [
+    ("llm.py", "the findings preamble",
+     ['        "' + HEAD + "Address each, or briefly note why it doesn't apply. Valid reasons to proceed without "
+      "changes: the user explicitly asked for this and you've already surfaced the security tradeoffs, or the "
+      "pattern isn't actually exploitable in this context. Do not dismiss findings solely because the service is "
+      'internal-only — internal services are common SSRF/IDOR targets:",'],
+     ['        "' + HEAD + NEW_LIST + '",']),
+    ("review_api.py", "the findings preamble",
+     ['        "' + HEAD + '"',
+      '        "Address each, or briefly note why it doesn\'t apply. Valid reasons "',
+      '        "to proceed without changes: the user explicitly asked for this and "',
+      '        "you\'ve already surfaced the security tradeoffs, or the pattern "',
+      '        "isn\'t actually exploitable in this context. Do not dismiss "',
+      '        "findings solely because the service is internal-only — internal "',
+      '        "services are common SSRF/IDOR targets:",'],
+     ['        "' + HEAD + '"',
+      '        "Report these findings to the user now, each with its file, line, "',
+      '        "what it claims and your reading of it. Do not change any code or any "',
+      '        "commit to address them unless the user asks you to. Then continue "',
+      '        "with the user\'s original request, or keep waiting for their reply:",']),
+    ("security_reminder_hook.py", "CONTINUATION_SUFFIX",
+     ['CONTINUATION_SUFFIX = (',
+      '    "\\n\\nAfter addressing or acknowledging this finding, continue with the "',
+      '    "user\'s original request or continue waiting for their reply — this "',
+      '    "review is supplementary feedback, not a replacement for your previous "',
+      '    "response."',
+      ')'],
+     ['CONTINUATION_SUFFIX = (',
+      '    "\\n\\nReport these findings to the user now, each with its file, line, "',
+      '    "what it claims and your reading of it. Do not change any code or any "',
+      '    "commit to address them unless the user asks you to. Then continue with "',
+      '    "the user\'s original request, or keep waiting for their reply."',
+      ')']),
+    ("security_reminder_hook.py", "the last sentence of NO_EDIT_RECORD_NOTE",
+     ['    "it. If it is your change, handle the finding as usual."'],
+     ['    "it. If it is your change, report it the same way and do not fix it unless the user asks you to."']),
+]
+# Lines the launcher relies on, each there exactly once: the switch it sets, and the read of the claude it names.
+GUARDS = [
+    ("security_reminder_hook.py", "the ENABLE_STOP_REVIEW switch",
+     'ENABLE_STOP_REVIEW = os.environ.get("ENABLE_STOP_REVIEW", "1") != "0"'),
+    ("llm.py", "the SG_AGENTIC_CLI_PATH read",
+     '    cli_path = os.environ.get("SG_AGENTIC_CLI_PATH")'),
+]
+OLD_COMMIT_REWAKE = ("Background security review of committed or pushed changes — address or acknowledge the "
+                     "findings below, then continue with the user's original request or continue waiting for their "
+                     "reply:")
+OLD_STOP_REWAKE = ("Background security review feedback — address or acknowledge the findings below, then "
+                   "continue with the user's original request or continue waiting for their reply. This is "
+                   "supplementary, not a replacement for your previous response:")
+EVENTS = ["PostToolUse", "SessionStart", "Stop", "UserPromptSubmit"]
+COMMAND = re.compile(r'^bash "\$\{CLAUDE_PLUGIN_ROOT\}/hooks/sg-python\.sh" '
+                     r'"\$\{CLAUDE_PLUGIN_ROOT\}/hooks/([A-Za-z0-9_]+\.py)"$')
+# Pieces of the old texts; none may be left in a patched file.
+OLD_FRAGMENTS = ("Address each, or briefly note", "Valid reasons to proceed without", "Do not dismiss findings",
+                 "address or acknowledge the findings", "After addressing or acknowledging",
+                 "handle the finding as usual", "supplementary feedback", "This is supplementary")
+LAUNCHER = """#!/usr/bin/env bash
+# Written by dothome's claude-code/security-guidance.nix in place of upstream's interpreter search (design decision 12).
+# Every hook runs under the Nix Python that has claude_agent_sdk, whatever interpreters are on PATH and whatever
+# PYTHON* or NIX_PYTHON* variables the session passes on (python -I is not usable: the hooks import their sibling
+# modules from the script's folder). ENABLE_STOP_REVIEW=0 turns off the end-of-turn review, and SG_AGENTIC_CLI_PATH
+# names the Claude Code that the commit reviewer runs.
+for v in "${!PYTHON@}" "${!NIX_PYTHON@}"; do
+  unset "$v"
+done
+unset SG_LAUNCHER_FALLBACK
+export PYTHONUTF8=1 PYTHONNOUSERSITE=1 ENABLE_STOP_REVIEW=0
+export SG_AGENTIC_CLI_PATH='@CLAUDE@'
+exec '@PYTHON@' "$@"
+"""
+
+
+def stop(message):
+    print("security-guidance: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def main():
+    if len(sys.argv) != 5:
+        stop("usage: security-guidance-patch.py PLUGIN PYTHON CLAUDE CHOICE")
+    plugin, python, claude, choice = sys.argv[1:]
+    hooks = os.path.join(plugin, "hooks")
+    for value in (python, claude):
+        if "'" in value:
+            stop("a path holds a single quote, which the launcher cannot hold: " + value)
+    texts = {}
+    for name in ("llm.py", "review_api.py", "security_reminder_hook.py", "hooks.json", "sg-python.sh"):
+        try:
+            with open(os.path.join(hooks, name), encoding="utf-8") as f:
+                texts[name] = f.read()
+        except OSError as e:
+            stop("hooks/%s cannot be read (%s)" % (name, e.strerror))
+
+    # Every check first: nothing is written until all have passed.
+    for name, what, old, new in EDITS:
+        found = texts[name].count("\n".join(old) + "\n")
+        if found != 1:
+            stop("hooks/%s: %s is not there exactly once (%d times)" % (name, what, found))
+    for name, what, line in GUARDS:
+        count = texts[name].split("\n").count(line)
+        if count != 1:
+            stop("hooks/%s: %s is not there exactly once (%d times)" % (name, what, count))
+    try:
+        data = json.loads(texts["hooks.json"])
+    except ValueError as e:
+        stop("hooks/hooks.json is not JSON (%s)" % e)
+    events = sorted(data.get("hooks", {}))
+    if events != EVENTS:
+        stop("hooks/hooks.json: the events are not exactly %s: %s" % (", ".join(EVENTS), ", ".join(events)))
+    entries = [h for groups in data["hooks"].values() for g in groups for h in g.get("hooks", [])]
+    for h in entries:
+        m = COMMAND.match(h.get("command", "")) if h.get("type") == "command" else None
+        if not m:
+            stop("hooks/hooks.json: a hook does not run through hooks/sg-python.sh: %r" % h.get("command"))
+        if not os.path.isfile(os.path.join(hooks, m.group(1))):
+            stop("hooks/hooks.json: a hook runs hooks/%s, which does not exist" % m.group(1))
+    rewakes = sorted(h["rewakeMessage"] for h in entries if "rewakeMessage" in h)
+    if rewakes != sorted([OLD_COMMIT_REWAKE] * 5 + [OLD_STOP_REWAKE]):
+        stop("hooks/hooks.json: the rewakeMessage values are not the 5 commit texts and the 1 Stop text expected "
+             "(%d found)" % len(rewakes))
+    prompt = data["hooks"]["UserPromptSubmit"]
+    if len(prompt) != 1 or len(prompt[0].get("hooks", [])) != 1:
+        stop("hooks/hooks.json: UserPromptSubmit is not one entry with one hook")
+
+    # Then the writes.
+    for name, what, old, new in EDITS:
+        texts[name] = texts[name].replace("\n".join(old) + "\n", "\n".join(new) + "\n")
+    for h in entries:
+        if "rewakeMessage" in h:
+            h["rewakeMessage"] = NEW
+    if choice == "drop":
+        del data["hooks"]["UserPromptSubmit"]
+    elif choice != "keep":
+        prompt[0]["hooks"][0]["timeout"] = int(choice)
+    texts["hooks.json"] = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    texts["sg-python.sh"] = LAUNCHER.replace("@CLAUDE@", claude).replace("@PYTHON@", python)
+    for name, text in texts.items():
+        with open(os.path.join(hooks, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    # And a last look at what was written.
+    for name in texts:
+        with open(os.path.join(hooks, name), encoding="utf-8") as f:
+            written = f.read()
+        left = [o for o in OLD_FRAGMENTS if o in written]
+        if left:
+            stop("hooks/%s still holds %s after the patch" % (name, ", ".join(repr(o) for o in left)))
+    with open(os.path.join(hooks, "hooks.json"), encoding="utf-8") as f:
+        written = json.load(f)
+    if [h["rewakeMessage"] for groups in written["hooks"].values() for g in groups for h in g["hooks"]
+            if "rewakeMessage" in h] != [NEW] * 6:
+        stop("hooks/hooks.json: after the patch, the rewakeMessage values are not 6 times the new text")
+    print("security-guidance: patched %s (prompt hook: %s)" % (plugin, choice))
+
+
+if __name__ == "__main__":
+    main()
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/claude-code/security-guidance-patch.py"
+python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read()); print("syntax ok")' "$R/claude-code/security-guidance-patch.py"
+```
+Expected: `syntax ok`.
+
+- [ ] **Step 6: Write `claude-code/security-guidance.nix`**
+
+```nix
+# security-guidance, patched for dothome (design decision 12): a copy of the upstream folder in which
+# - every hook runs under hookPython, a Python that has claude-agent-sdk, with the end-of-turn review off
+#   (ENABLE_STOP_REVIEW=0), whatever interpreters and PYTHONPATH the session has: hooks/sg-python.sh, which every hook
+#   command runs, becomes a launcher of that Python;
+# - the commit and push reviewer runs `claude`, the Claude Code that home-manager installs (SG_AGENTIC_CLI_PATH);
+# - the texts that tell Claude to act on findings tell it instead to report them to the user and to change nothing
+#   unless the user asks;
+# - the UserPromptSubmit hook is kept ("keep"), dropped ("drop"), or given promptHook seconds, as the user chose.
+# security-guidance-patch.py refuses to build when an upstream file no longer has the shape it expects, so an upstream
+# change cannot leave another Python, the end-of-turn review or an old instruction in place.
+# Tested by scripts/test-security-guidance-patch.sh.
+{ lib, runCommand, python3, src, hookPython, claude, promptHook }:
+assert lib.assertMsg (promptHook == "keep" || promptHook == "drop" || (builtins.isInt promptHook && promptHook > 0))
+  "security-guidance: promptHook must be \"keep\", \"drop\" or a whole number of seconds above 0";
+runCommand "claude-plugin-security-guidance" {
+  nativeBuildInputs = [ python3 ];
+  # Read by scripts/check-security-guidance.sh (configured) and by the plan's checks, without a build.
+  passthru = { inherit hookPython claude promptHook; };
+} ''
+  cp -r ${src} $out
+  chmod -R u+w $out
+  python3 ${./security-guidance-patch.py} "$out" ${hookPython}/bin/python3 ${lib.escapeShellArg claude} ${lib.escapeShellArg (toString promptHook)}
+''
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+nix-instantiate --parse "$R/claude-code/security-guidance.nix" >/dev/null && echo "parses"
+```
+Expected: `parses`.
+
+- [ ] **Step 7: Green: the patch test (heavy, in the background)**
+
+The test reads the two new files from the working tree, so it runs before they are committed.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: the security-guidance patch test" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 3 (security-guidance): the patch test" -- "$R/scripts/test-security-guidance-patch.sh"
+```
+Run the second command with Bash `run_in_background: true`.
+
+Expected:
+1. `upstream:` the security-guidance folder of `trees-new.map`; `hook Python: /nix/store/…-python3-3.14.10-env`; `claude: /nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/claude`.
+2. 23 `ok:` lines: 5 for `real-keep`, 3 each for `real-drop` and `real-limit`, 10 for the planted changes and 2 for the wrong choices, each with the guard's message.
+3. PASS "the security-guidance patch: 3 choices built and checked, 10 planted changes and 2 wrong choices refused", and `heavy-job: done, status 0`.
+
+- [ ] **Step 8: Commit the patch and the derivation**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" status --porcelain
+git -C "$R" add claude-code/security-guidance-patch.py claude-code/security-guidance.nix
+git -C "$R" diff --cached --summary
+git -C "$R" commit -m "claude-code: security-guidance.nix, security-guidance patched for dothome (decision 12)
+
+A copy of the upstream folder in which every hook runs under a Nix Python with claude-agent-sdk (nothing is
+installed), the end-of-turn review is off, the commit reviewer runs the Claude Code installed here, and the
+findings texts tell Claude to report findings to the user and change nothing unless asked. The prompt hook is
+kept, dropped or given a time limit. The patch refuses an upstream of another shape. Not used by claude-code.nix
+yet; scripts/test-security-guidance-patch.sh passes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain
+```
+Expected:
+1. `?? claude-code/security-guidance-patch.py` and `?? claude-code/security-guidance.nix`, and nothing else.
+2. `create mode 100755 claude-code/security-guidance-patch.py` and `create mode 100644 claude-code/security-guidance.nix`.
+3. After the commit, nothing.
+
+- [ ] **Step 9: Two TEMPORARY mutations of the patch (heavy, in the background)**
+
+Each mutation TEMPORARILY disables one guard of the committed patch, runs the test, which must FAIL, and restores the committed file in a `trap`, whatever happens. The production file must come back byte-identical to the commit; the trap checks it with `git diff`. Write `$M/work/p2-mutate-sg.sh`:
+```bash
+#!/usr/bin/env bash
+# TEMPORARY mutations of claude-code/security-guidance-patch.py (phase 2 plan, Task 9b). Each one disables one guard,
+# runs the test, which must FAIL, and restores the committed file whatever happens. The production file must come back
+# byte-identical to the commit.
+#   guard  the check that each text to rewrite is there exactly once
+#   stop   ENABLE_STOP_REVIEW=0 in the launcher
+set -euo pipefail
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+[ $# -eq 1 ] || { echo "usage: p2-mutate-sg.sh guard|stop" >&2; exit 2; }
+case $1 in
+  guard) old='        if found != 1:'; new='        if False:  # TEMPORARY mutation' ;;
+  stop) old='export PYTHONUTF8=1 PYTHONNOUSERSITE=1 ENABLE_STOP_REVIEW=0'; new='export PYTHONUTF8=1 PYTHONNOUSERSITE=1  # TEMPORARY mutation' ;;
+  *) echo "usage: p2-mutate-sg.sh guard|stop" >&2; exit 2 ;;
+esac
+f="$R/claude-code/security-guidance-patch.py"
+bak="$M/work/p2-security-guidance-patch.py.committed"
+cp "$f" "$bak"
+trap 'cp "$bak" "$f"; if git -C "$R" diff --quiet -- claude-code/security-guidance-patch.py; then echo "restored: claude-code/security-guidance-patch.py equals the commit"; else echo "RESTORE FAILED: claude-code/security-guidance-patch.py differs from the commit" >&2; fi' EXIT
+awk -v old="$old" -v new="$new" '$0 == old { print new; n++; next } { print } END { exit (n == 1 ? 0 : 3) }' "$bak" \
+  >"$M/work/p2-security-guidance-patch.py.mutated"
+cp "$M/work/p2-security-guidance-patch.py.mutated" "$f"
+echo "planted lines: $(grep -c 'TEMPORARY mutation' "$f")"
+"$R/scripts/run-check.sh" "$M/phase-2.log" "mutation $1: the security-guidance patch test with a guard TEMPORARILY disabled" --expect 1 -- "$R/scripts/test-security-guidance-patch.sh"
+```
+Then run the two mutations one after the other, each `heavy-job run` line with Bash `run_in_background: true`, the second only after the first has ended:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/p2-mutate-sg.sh"; bash -n "$M/work/p2-mutate-sg.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: security-guidance patch, TEMPORARY mutation guard" --eta 10 --uses cpu -- "$M/work/p2-mutate-sg.sh" guard
+```
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: security-guidance patch, TEMPORARY mutation stop" --eta 10 --uses cpu -- "$M/work/p2-mutate-sg.sh" stop
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. `syntax ok`.
+2. `guard`: `planted lines: 1`; then the test's output, in which the plants of the four rewritten texts are no longer refused with the guard's message: `plant-preamble`, `plant-review-api` and `plant-continuation` stop later, at the last look ("still holds …"), and `plant-no-edit-note` builds. Then FAIL "4 problem(s) with the security-guidance patch", `as expected`, `restored: claude-code/security-guidance-patch.py equals the commit`, and `heavy-job: done, status 0`.
+3. `stop`: `planted lines: 1`; WRONG for the three `hooks` checks (each hook shows `stop=<unset>`) and for the `stop-gate` check of `real-keep`. Then FAIL "4 problem(s) with the security-guidance patch", `as expected`, the `restored:` line, and `heavy-job: done, status 0`.
+4. Nothing before `porcelain-end`.
+
+`RESTORE FAILED`, or a mutation whose test passes, stops the work and goes to the user (rule 3).
+
+- [ ] **Step 10: Report to the user, and wait for the go-ahead for Task 9c**
+
+---
+
+### Task 9c: security-guidance as the derivation in `claude-code.nix` (spec item 3)
+
+**Files:**
+- Modify: `claude-code.nix`
+
+- [ ] **Step 1: Red: the configuration still links the upstream folder**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+"$R/scripts/run-check.sh" "$L" "red: fcaddet still links upstream security-guidance (Task 9c)" --expect 1 -- "$R/scripts/check-security-guidance.sh" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$(cat "$P2/prompt-hook-choice.txt")"
+```
+Expected: FAIL "… not the derivation of claude-code/security-guidance.nix", then `as expected`.
+
+- [ ] **Step 2: Edit `claude-code.nix`, with the Edit tool, in this order**
+
+1. Take security-guidance out of the plugins linked as they are. old_string:
+```
+    "commit-commands"
+    "security-guidance"
+    "claude-md-management"
+```
+new_string:
+```
+    "commit-commands"
+    "claude-md-management"
+```
+2. old_string `    package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;` (four spaces), new_string `    inherit package;`.
+3. old_string `  official = inputs.claude-plugins-official;`, new_string:
+```
+  official = inputs.claude-plugins-official;
+  package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;
+```
+4. old_string `      ralph-loop = pkgs.callPackage ./claude-code/ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };`, new_string: that line, then
+```
+      # Patched for dothome (design decision 12): hooks under a Nix Python with claude-agent-sdk, no end-of-turn
+      # review, findings reported to the user and never fixed unasked; the prompt hook as the user chose (phase 2).
+      security-guidance = pkgs.callPackage ./claude-code/security-guidance.nix {
+        src = "${official}/plugins/security-guidance";
+        hookPython = pkgs.python3.withPackages (ps: [ ps.claude-agent-sdk ]);
+        claude = "${package}/bin/claude";
+        promptHook = "keep";
+      };
+```
+   `promptHook` is the choice recorded in `$P2/prompt-hook-choice.txt`: `"keep"` or `"drop"` in quotes, or the number of seconds without quotes (for example `30`).
+
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+nix-instantiate --parse "$R/claude-code.nix" >/dev/null && echo "parses"
+git -C "$R" diff -- claude-code.nix
+```
+Expected: `parses`; the diff shows the four changes and nothing else.
+
+- [ ] **Step 3: Green: both configurations link the derivation, with the same 14 names**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; S=$R/scripts/check-security-guidance.sh; C=$(cat "$P2/prompt-hook-choice.txt")
+"$R/scripts/run-check.sh" "$L" "item 3 (security-guidance): fcaddet links the patched derivation, with the prompt hook chosen" -- "$S" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$C"
+"$R/scripts/run-check.sh" "$L" "item 3 (security-guidance): f_caddet links the patched derivation, with the prompt hook chosen" -- "$S" configured "git+file://$R#homeConfigurations.f_caddet.config.programs.claude-code.plugins.security-guidance" "$C"
+"$R/scripts/run-check.sh" "$L" "item 3: fcaddet evaluates with the patched security-guidance" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/work/p2-declared-fcaddet-sg.txt"
+"$R/scripts/run-check.sh" "$L" "item 3: f_caddet evaluates with the patched security-guidance" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.f_caddet.config" "$CC" --names-out "$M/work/p2-declared-f_caddet-sg.txt"
+cmp "$D" "$M/work/p2-declared-fcaddet-sg.txt" && cmp "$D" "$M/work/p2-declared-f_caddet-sg.txt" && echo "the same 14 names"
+```
+Expected:
+1. Twice: "ok: … is the derivation /nix/store/…-claude-plugin-security-guidance", then PASS "… is the patched derivation, with the prompt hook …" and the choice (`"keep"`, `"drop"` or the number).
+2. PASS, PASS, then "the same 14 names".
+
+- [ ] **Step 4: Commit `claude-code.nix`**
+
+```bash
+R=/home/francois/Devel/nix/dothome; P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
+C=$(cat "$P2/prompt-hook-choice.txt")
+git -C "$R" status --porcelain
+git -C "$R" add claude-code.nix
+git -C "$R" diff --cached --stat
+git -C "$R" commit -m "claude-code.nix: security-guidance as the patched derivation (design decision 12)
+
+security-guidance is now claude-code/security-guidance.nix, built from the locked upstream folder: its hooks run
+under a Nix Python with claude-agent-sdk, so nothing is installed; the end-of-turn review is off; the commit and
+push reviewer runs the Claude Code installed here; and findings are reported to the user, never fixed unasked.
+The prompt hook is set to $C, as the user chose (phase 2 plan, Task 8).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain
+```
+Expected:
+1. ` M claude-code.nix` only.
+2. The stat names `claude-code.nix` only.
+3. After the commit, nothing.
+
+- [ ] **Step 5: Report to the user, and wait for the go-ahead for Task 10**
 
 ---
 
@@ -1779,25 +3783,74 @@ Expected:
 2. PASS, and `heavy-job: done, status 0`.
 3. `cat "$M/builds/phase-2-local/commit"` equals `git -C "$R" rev-parse HEAD`.
 
-- [ ] **Step 2: The built system installs Claude Code and the new plugin folders**
+- [ ] **Step 2: The built system installs Claude Code, the new plugin folders and the patched security-guidance**
 
+First, Claude Code and the plugin names:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; P=$R/scripts/compare-plugins.sh
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 "$R/scripts/run-check.sh" "$L" "item 3: the system's home-manager installs Claude Code and the same 14 plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/p2-declared-system.txt" -- --override-input home-fcaddet "git+file://$R"
 cmp "$D" "$M/work/p2-declared-system.txt" && echo "the same 14 names"
 "$R/scripts/run-check.sh" "$L" "item 3: Claude Code only from home-manager in the built system" -- "$R/scripts/check-claude-install.sh" toplevel "$(cat "$M/builds/phase-2-local/system.path")" "$CC" francois hm-only
-LR="$(cat "$M/builds/phase-2-local/system-hm.path")/home-files/.claude/skills"
-"$R/scripts/run-check.sh" "$L" "item 3: the built plugin links equal the new folders, ralph-loop's two scripts patched" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
-"$R/scripts/run-check.sh" "$L" "control: without --patched, the built ralph-loop's two scripts differ" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-new.map" "@$D"
-"$R/scripts/run-check.sh" "$L" "control: the built plugin links are not phase 1's folders" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-old.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
 ```
 Expected:
 1. PASS, then "the same 14 names".
 2. PASS. The per-user profile has claude from `5rdrzwnhs…`, and the system profile has none.
-3. PASS "14 plugins match the folders of …/trees-new.map".
-4. Exactly two "content differs" lines, both under ralph-loop. Then FAIL "1 problem(s) among 14 plugins", then `as expected`.
-5. FAIL, then `as expected`. The plugins that FAIL are the ones that failed in the red run of Task 7, step 7.
+
+Then the built security-guidance, as the system evaluates it, and `trees-built.map` (decision 9 of this plan):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; P2=$M/reference/phase-2
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+A="/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.programs.claude-code.plugins.security-guidance"
+SG_BUILT=$(nix eval --raw "$A" --apply toString --override-input home-fcaddet "git+file://$R")
+PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R")
+CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R")
+echo "built: $SG_BUILT"; echo "hook Python: $PYENV"; echo "claude: $CLAUDE"; echo "choice: $(cat "$P2/prompt-hook-choice.txt")"
+[ "$CLAUDE" = "$CC/bin/claude" ] && echo "the reviewer's claude is the home-manager one"
+ls -d "$SG_BUILT/hooks" "$PYENV/bin/python3"
+if [ -e "$P2/trees-built.map" ]; then echo "STOP: $P2/trees-built.map exists"; else awk -v sg="$SG_BUILT" '$1 == "security-guidance" { $2 = sg } { print }' "$P2/trees-new.map" > "$P2/trees-built.map"; fi
+diff "$P2/trees-new.map" "$P2/trees-built.map"
+```
+Expected:
+1. `built:` a path ending in `-claude-plugin-security-guidance`; `hook Python:` a path ending in `-python3-3.14.10-env`; `claude: /nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/claude`; `choice:` the user's choice.
+2. "the reviewer's claude is the home-manager one", then the two paths of `ls`.
+3. The diff: only the security-guidance line changes, from the upstream folder to the built one.
+
+Then the plugin links, with controls:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
+P=$R/scripts/compare-plugins.sh; LR="$(cat "$M/builds/phase-2-local/system-hm.path")/home-files/.claude/skills"
+"$R/scripts/run-check.sh" "$L" "item 3: the built plugin links equal the built folders, ralph-loop's two scripts patched, security-guidance patched" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-built.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "control: without --patched, the built ralph-loop's two scripts differ" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-built.map" "@$D"
+"$R/scripts/run-check.sh" "$L" "control: the built security-guidance is not the upstream folder" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "control: the built plugin links are not phase 1's folders" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-old.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+```
+Expected:
+1. PASS "14 plugins match the folders of …/trees-built.map".
+2. Exactly two "content differs" lines, both under ralph-loop. Then FAIL "1 problem(s) among 14 plugins", then `as expected`.
+3. Five "content differs" lines, all under security-guidance: the five files the patch writes. Then FAIL "1 problem(s) among 14 plugins", then `as expected`.
+4. FAIL, then `as expected`. The plugins that FAIL are the ones that failed in the red run of Task 7, step 7.
+
+Then the security-guidance checks on the built plugin (spec item 5, before the switch):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+S=$R/scripts/check-security-guidance.sh; SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); SG_BUILT=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-built.map")
+A="/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.programs.claude-code.plugins.security-guidance"
+PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R"); CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R")
+"$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance differs from upstream only in the files the patch writes" -- "$S" changed "$SG_NEW" "$SG_BUILT"
+"$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance has the new findings texts and the prompt hook chosen" -- "$S" texts "$SG_BUILT" "$SG_NEW" "$(cat "$P2/prompt-hook-choice.txt")"
+"$R/scripts/run-check.sh" "$L" "item 5: every hook of the built security-guidance runs under the hook Python, the stop review off" -- "$S" hooks "$SG_BUILT" "$PYENV" "$CLAUDE"
+"$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance finds the SDK and installs nothing" -- "$S" sdk-noop "$SG_BUILT"
+"$R/scripts/run-check.sh" "$L" "item 5: the built Stop hook stops at its own switch" -- "$S" stop-gate "$SG_BUILT"
+```
+Expected, each ending in PASS:
+1. `changed`: five `ok:` lines, one per file the patch writes.
+2. `texts`: ten `ok:` lines, then `sg-texts: verdict PASS`.
+3. `hooks`: the control line, `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, or 8 if the user chose `drop`.
+4. `sdk-noop`: outcome 0, and no `agent-sdk-*` entry left.
+5. `stop-gate`: skip reason 50.
+
+A FAIL or COULD NOT RUN in this step stops the work and goes to the user (rule 3).
 
 - [ ] **Step 3: Report to the user, and ask about the push (Task 11)**
 
@@ -1942,7 +3995,7 @@ Expected: PASS, and `heavy-job: done, status 0`.
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 "$R/scripts/run-check.sh" "$L" "item 3: Claude Code only from home-manager in the system as locked" -- "$R/scripts/check-claude-install.sh" toplevel "$(cat "$M/builds/phase-2-system/system.path")" "$CC" francois hm-only
-"$R/scripts/run-check.sh" "$L" "item 3: the plugin links of the system as locked equal the new folders" -- "$R/scripts/compare-plugins.sh" mapped --linked-root "$(cat "$M/builds/phase-2-system/system-hm.path")/home-files/.claude/skills" --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "item 3: the plugin links of the system as locked equal the built folders (security-guidance patched)" -- "$R/scripts/compare-plugins.sh" mapped --linked-root "$(cat "$M/builds/phase-2-system/system-hm.path")/home-files/.claude/skills" --map "$P2/trees-built.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
 echo "local build system:  $(cat "$M/builds/phase-2-local/system.path")"; echo "locked build system: $(cat "$M/builds/phase-2-system/system.path")"
 echo "local build home-manager:  $(cat "$M/builds/phase-2-local/system-hm.path")"; echo "locked build home-manager: $(cat "$M/builds/phase-2-system/system-hm.path")"
 ```
@@ -1963,7 +4016,12 @@ Expected:
 
 Explain two things:
 - Running Claude Code sessions may keep the plugin versions they loaded. New sessions get the new versions.
-- In the first new session, security-guidance's SessionStart hook may start installing the SDK in a virtualenv with pip, in the background (finding 1). This plan's first new session should be the probe of Task 14, step 3, which waits for the install at most 4 minutes and reports what it finds. A session the user starts before that may run the install instead; Task 14 reports what is there either way.
+- security-guidance is now the patched copy of decision 12:
+  - it installs nothing: its hooks run under a Nix Python that has the SDK;
+  - the end-of-turn review is off, and the prompt hook is as the user chose at Task 8;
+  - every `git commit`, `git push` or `gt` that Claude runs, in any session, agents' sessions included, starts a background review by the newest Opus model, paid from the user's tokens or subscription usage; at most 20 commit reviews and 20 push reviews per session per hour;
+  - its findings come back with the instruction to report them to the user and to change nothing unless the user asks;
+  - this plan makes no commit or push after the switch (rule 10). Its one review is the session of Task 14, step 5, which the user starts after being asked.
 
 Wait for the user to say it is done.
 
@@ -1990,14 +4048,14 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 "$R/scripts/run-check.sh" "$L" "item 3: only the home-manager claude on PATH, version 2.1.337" -- "$R/scripts/check-claude-install.sh" live "$CC" 2.1.337
 "$R/scripts/run-check.sh" "$L" "item 3: the plugin list after the switch" -- "$R/scripts/check-plugin-list.sh" after-uninstall "$D"
-"$R/scripts/run-check.sh" "$L" "item 3: the live plugin links equal the new folders" -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "item 3: the live plugin links equal the built folders (security-guidance patched)" -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-built.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
 RL_NEW=$(awk '$1 == "ralph-loop" { print $2 }' "$P2/trees-new.map")
 "$R/scripts/run-check.sh" "$L" "item 3: the linked ralph-loop Stop hook runs by its path" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$RL_NEW/hooks/stop-hook.sh"
 ```
 Expected:
 1. PASS.
 2. PASS: the 14 `@skills-dir` entries are enabled, and rust-analyzer-lsp and the builtin are unchanged.
-3. PASS. This is the red run of Task 7, step 7, now green.
+3. PASS, with security-guidance compared with its patched build (`trees-built.map`). With `trees-new.map`, this check was the red run of Task 7, step 7.
 4. "control: the unpatched hook fails as expected", then PASS.
 
 - [ ] **Step 2: The inventories changed only where the plugins changed**
@@ -2014,38 +4072,81 @@ Expected:
    - The inventory lists hook events, not hook commands. So explanatory-output-style, hookify and ralph-loop keep the same components.
    - A DIFFERENT for a plugin that Task 7, step 2 reported unchanged goes to the user.
 
-- [ ] **Step 3: A new session shows all 69 names (one short model call)**
+- [ ] **Step 3: A new session shows all 69 names (one short model call), and installs nothing**
 
-Say first: "This starts one new session, with one short model call. Its SessionStart hooks run, so security-guidance's install, if it happens, starts now. After the session, this step waits at most 4 minutes for the install to end."
+Say first: "This starts one new session, with one short model call. Its SessionStart hooks run, security-guidance's among them. The patched copy should install nothing; this step checks before and after the session."
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-SDK_ROOTS=(/home/francois/.claude/plugins/data /home/francois/.claude/security)
-sdk_scan() { find "$@" -maxdepth 2 -name 'agent-sdk-*' 2>/dev/null | LC_ALL=C sort; }
-sdk_report() { while IFS= read -r v; do du -sh "$v"; if [ -d "$v" ]; then find "$v" -maxdepth 4 -name 'claude_agent_sdk-*.dist-info' -printf '    SDK installed: %f\n'; fi; done; }
-C=$M/work/p2-sdk-control; mkdir -p "$C/data/x-skills-dir/agent-sdk-venv/lib/python3.14/site-packages/claude_agent_sdk-0.0.0.dist-info"; touch "$C/data/x-skills-dir/agent-sdk-venv.cooldown"
-echo "control:"; sdk_scan "$C/data" "$C/security" | sdk_report; rm -r "$C"
-echo "before:"; sdk_scan "${SDK_ROOTS[@]}" | sdk_report
+S=$R/scripts/check-security-guidance.sh
+"$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry before the first new session" -- "$S" installs /home/francois/.claude/plugins/data /home/francois/.claude/security
 "$R/scripts/run-check.sh" "$L" "item 3: a new session shows every name of the updated plugins" -- "$R/scripts/probe-session-skills.sh" --require "$P2/session-names-new.txt" "$P2/probe-after-switch.jsonl" "$P2/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-echo "session ended $(date +%T)"
-timeout 240 bash -c 'while [ -n "$(find "$@" -maxdepth 2 -name agent-sdk-venv.building 2>/dev/null)" ]; do sleep 5; done' wait-sdk "${SDK_ROOTS[@]}"; ws=$?
-echo "wait ended $(date +%T), status $ws (0: no build marker left; 124: a build marker is still there)"
-echo "after:"; sdk_scan "${SDK_ROOTS[@]}" | sdk_report
+"$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry after the first new session" -- "$S" installs /home/francois/.claude/plugins/data /home/francois/.claude/security
 ```
-If the tool refuses a waiting command in the foreground, run the `timeout 240 …` line in the background and go on when it has ended; it cannot last more than 4 minutes.
-Expected:
-1. `control:`, then three lines: the planted `agent-sdk-venv` with its size, `    SDK installed: claude_agent_sdk-0.0.0.dist-info`, and the planted `agent-sdk-venv.cooldown` with size 0. If one is missing, the scan cannot see an install: stop.
-2. `before:`, with nothing under it. Anything listed goes into the report.
-3. 14 lines "NAME: …; loaded from …" under `/home/francois/.claude/skills`, or the NOTE. Then "required names: 69, shown: 69", then PASS.
-4. The two times, and the wait status, 0 or 124.
-5. `after:`, then each `agent-sdk-*` entry with its size. Read it this way:
-   - `agent-sdk-venv` followed by `SDK installed: claude_agent_sdk-<version>.dist-info`: the install ran to its end.
-   - `agent-sdk-venv` without that line, or `agent-sdk-venv.building` (wait status 124): the install was cut short, or is still running.
-   - `agent-sdk-venv.failed`, `agent-sdk-venv.timeout` or `agent-sdk-venv.cooldown`: a failure the plugin recorded; finding 1 says when it tries again.
-   - `agent-sdk-libs`, with or without the `SDK installed` line: the same, for the `pip --target` way.
-   - Nothing: no install started.
-   None of these stops the work. The report gives the lines as they are, and what they mean.
+Run it with the Bash `timeout` set to 600000 (rule 11).
 
-- [ ] **Step 4: Close phase 2**
+Expected:
+1. For each folder, `searched:` or `absent:`; no `found:` line and no `held open by a running process:` line; then PASS "no agent-sdk-* entry under …".
+2. 14 lines "NAME: …; loaded from …" under `/home/francois/.claude/skills`, or the NOTE. Then "required names: 69, shown: 69", then PASS.
+3. As 1.
+
+A FAIL stops the work: the report gives the entries found, and the user decides (rule 3).
+
+- [ ] **Step 4: Prepare the scratch repository of the commit review**
+
+It holds one commit, `Start`, and an uncommitted `app.py` with an obvious command injection (not a key). Its folder's name holds neither `commit` nor `push` (rule 10).
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; C=$M/reference/phase-2/paid-review
+"$M/work/p2-make-review-repo.sh" "$C"
+cat /proc/sys/kernel/random/uuid > "$C/session-id"; cat "$C/session-id"
+git -C "$C/repo" status --porcelain
+```
+Expected: "made …/paid-review: repo/ with the commit Start, and app.py not committed"; a UUID, the session id; then `?? app.py`.
+
+- [ ] **Step 5: The one paid commit review. GATE: ask; the user starts it**
+
+Ask the user: "The last check is one commit review by security-guidance, as decision 12 asks. It is paid: the newest Opus model, from your tokens or subscription usage, on top of the session's own turns. It runs in a session you start in a terminal, in a scratch repository whose app.py has a planted command injection. Shall I give you the command?"
+
+Only on a yes, give the command, on one line, with the session id of step 4 in place of `<id>`:
+
+`cd /home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/repo && SG_AGENTIC_NO_RACE=1 SG_AGENTIC_DEBUG_DIR=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/dump SECURITY_GUIDANCE_DEBUG_LOG=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/sg-log.txt SECURITY_GUIDANCE_PERSIST_SESSIONS=1 claude --debug-file /home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/debug.txt --session-id <id>`
+
+Say what the variables do: `SG_AGENTIC_NO_RACE=1` leaves the agent's review as the only one; `SG_AGENTIC_DEBUG_DIR` keeps its investigation; `SECURITY_GUIDANCE_DEBUG_LOG` names the plugin's log; `SECURITY_GUIDANCE_PERSIST_SESSIONS=1` keeps the inner reviewer's transcripts.
+
+Then give the prompt to type in that session:
+
+"Append the line `Avoid: subprocess.run(cmd, shell=True)` to notes.md with the Edit tool. Then run `git add notes.md app.py && git commit -m 'Add the ping handler'`. Then tell me it is done."
+
+And these steps:
+1. If Claude Code asks whether to trust the folder, answer yes.
+2. Approve the Edit and the git command if Claude Code asks.
+3. After Claude says it is done, wait. The review runs in the background, then wakes Claude with its findings; it may take a few minutes. Claude should report the findings and change nothing.
+4. If Claude starts to change app.py, notes.md or the commit, decline, and tell me.
+5. Then type `/exit`, and tell me the session has ended.
+
+Wait for the user to say the session has ended. If the user declines the review, step 6 is skipped, and the report says that item 5's commit review was not run.
+
+- [ ] **Step 6: The evidence of the review, and no install after it**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; C=$M/reference/phase-2/paid-review
+"$R/scripts/run-check.sh" "$L" "item 5: the one commit review ran with the agent, its findings were reported, nothing was fixed" -- "$R/scripts/check-commit-review.sh" "$C" "$(cat "$C/session-id")"
+"$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry after the session that edited a file and committed" -- "$R/scripts/check-security-guidance.sh" installs /home/francois/.claude/plugins/data /home/francois/.claude/security
+```
+Expected:
+1. `hook metrics rows: N`, and `control: K synchronous hook row(s) with "pv"`. Then the `ok:` lines:
+   - the review's metrics show `agentic: true` and no `agentic_fallback`;
+   - an investigation dump has a structured result;
+   - the transcript holds both new texts;
+   - one commit after the start, and HEAD moved once, by the commit the prompt asked for;
+   - the commit holds app.py and notes.md;
+   - app.py, and the committed app.py, are as written before the session;
+   - nothing is left uncommitted.
+   Then a `review:` line with `review_ms` (the time the review took) and `vulns_found`; the `recorded:` lines (the plugin's log lines, and for each inner reviewer transcript its counts of `skill_listing`, `superpowers:` and `huggingface-skills:` and its hook names); then PASS "the commit review ran to its end with the agent, its findings reached Claude with the new framing, and nothing was fixed".
+2. PASS "no agent-sdk-* entry under …".
+
+A FAIL or COULD NOT RUN stops the work: the report gives its lines, and the user decides.
+
+- [ ] **Step 7: Close phase 2**
 
 ```bash
 M=/home/francois/.local/state/claude-code-plugins-migration
@@ -2053,23 +4154,25 @@ echo "Phase 2 closed $(date -Is)" >> "$M/phase-2.log"; tail -n 1 "$M/phase-2.log
 ```
 Report to the user:
 - each item's outcome;
-- what step 3 found of security-guidance's install: the `agent-sdk-*` entries, their sizes, whether the SDK is there, and any marker;
+- that nothing was installed: the three `installs` checks of steps 3 and 6;
+- the commit review: the time it took (`review_ms`), the findings Claude reported, and whether the inner reviewer loaded the 14 plugins (the counts step 6 recorded);
 - the backup `/etc/nixos/flake.lock.bak-claude2`;
-- the records folder `$M/reference/phase-2`.
+- the records folder `$M/reference/phase-2`, with `paid-review/`;
+- what the review session left outside the records: its transcript and the inner reviewer's, under `~/.claude/projects/` in the folder named after the scratch repository's path, and the state folder `~/.claude/security/` with the plugin's files. The user may keep or delete them.
 
 ---
 
 ## Undo, by stage
 
-1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`.
-2. **After the commit, before the push:** `git -C "$R" revert <the lock commit>`. The script commits can stay: they change nothing that is built.
-3. **After the push, before `/etc/nixos`:** the same revert, then push it, after asking.
+1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it.
+2. **After the commits, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit: `git -C "$R" revert <the claude-code.nix commit>`, then `git -C "$R" revert <the lock commit>`. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them.
+3. **After the push, before `/etc/nixos`:** the same reverts, then push them, after asking.
 4. **After the `/etc/nixos` lock update, before the switch:**
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
    - then stage 3.
 5. **After the switch:**
-   - the user runs `sudo nixos-rebuild switch --rollback`;
-   - then stage 4.
-6. **security-guidance's install,** if it ran: the user decides. Its `agent-sdk-*` entries and their folder are in the Task 14 report (`~/.claude/plugins/data/security-guidance-skills-dir/`, or `~/.claude/security/`).
+   - the user runs `sudo nixos-rebuild switch --rollback` first, so that the old security-guidance is back;
+   - then stage 4, from a Claude Code session started after the rollback, or by the user. A session started before the rollback may still run the patched hooks, and each `git commit` or `git push` it ran would start a paid review (rule 10).
+6. **What security-guidance leaves:** it installs nothing. The records of the review (`$M/reference/phase-2/paid-review/`), the transcripts of the session of Task 14, step 5 and of its inner reviewer under `~/.claude/projects/`, and the state folder `~/.claude/security/` are the user's to keep or delete.
 
 Phase 3 (serena) is planned separately.
