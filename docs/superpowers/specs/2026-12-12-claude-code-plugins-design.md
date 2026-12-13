@@ -303,10 +303,13 @@ soon after the switch keeps that window short.
      new revision:
      - explanatory-output-style: the fixed instructions its SessionStart hook adds
        (`hooks-handlers/session-start.sh`);
-     - ralph-loop: its Stop hook, which blocks the stop and sends the prompt back to keep the loop going
-       (`hooks/stop-hook.sh`, lines 180-187 at `c976f697`);
-     - hookify: its own fixed texts only (`core/rule_engine.py`); the messages of the user's rule files are the user's
-       own;
+     - ralph-loop: its Stop hook blocks the stop and sends the user's own prompt back to keep the loop going
+       (`hooks/stop-hook.sh`, lines 181-188 at `c976f697`). The fixed texts that tell Claude how to behave in the loop
+       are in its command, `commands/ralph-loop.md` (lines 16-18, "CRITICAL RULE: …"), together with the output of
+       `scripts/setup-ralph-loop.sh`, which that command runs and adds to its prompt; the report reads them together;
+     - hookify: its own fixed texts only, in `core/rule_engine.py` (rule-name headings) and `hooks/*.py` (error
+       notices). The messages of the user's rule files are the user's own. The report may find no instruction of
+       hookify's own;
      - superpowers' SessionStart hook injects a skill, already covered, and security-guidance's texts are handled by
        decision 12.
      Examples, read on 2026-12-13 in superpowers `executing-plans` 7.1.0 (also in 6.4.1):
