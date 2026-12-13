@@ -195,8 +195,7 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
         the new text: "Report these findings to the user now, each with its file, line, what it claims and your
         reading of it. Do not change any code or any commit to address them unless the user asks you to. Then
         continue with the user's original request, or keep waiting for their reply." "Any commit" covers the amend
-        and rebase that the
-        live-key suggestions ask for. What is replaced in each text:
+        and rebase that the live-key suggestions ask for. What is replaced in each text:
         - each `rewakeMessage` in `hooks/hooks.json`: the whole value;
         - the findings preamble, in `hooks/llm.py` and `hooks/review_api.py`: from "Address each" to the end of the
           string, including "Valid reasons to proceed without changes …" and "Do not dismiss findings …". The new
