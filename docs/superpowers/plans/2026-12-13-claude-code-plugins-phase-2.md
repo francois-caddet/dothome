@@ -10,7 +10,7 @@
 
 (Line 3 of this file must stay the "REQUIRED SUB-SKILL" line: Task 7 reads the first 5 lines of each plan for its citations.)
 
-**Goal:** The three plugin inputs, `superpowers`, `claude-plugins-official` and `huggingface-skills`, move to their upstream heads, and Claude Code stays at `1d5632bc` (2.1.337). What changes is read and reported to the user before anything is built, with the time security-guidance's prompt hook takes. security-guidance becomes a patched derivation (design decision 12): no end-of-turn review, the SDK from Nix, and findings reported to the user, never fixed without the user's say. At the end, a new session shows every skill, command and agent of the 14 plugins under its name, and one commit review, started by the user, shows the patched plugin at work.
+**Goal:** The three plugin inputs, `superpowers`, `claude-plugins-official` and `huggingface-skills`, move to their upstream heads, and Claude Code stays at `1d5632bc` (2.1.337). What changes is read and reported to the user before anything is built, with the time security-guidance's prompt hook takes and the plugins' new or changed texts that contradict the user's `CLAUDE.md`. security-guidance becomes a patched derivation (design decision 12): no end-of-turn review, the SDK from Nix, and findings reported to the user, never fixed without the user's say. At the end, a new session shows every skill, command and agent of the 14 plugins under its name, and one commit review, started by the user, shows the patched plugin at work.
 
 **Architecture:**
 - In dothome, `flake.lock` changes, by one `nix flake update` of the three inputs, and `claude-code.nix` changes once: security-guidance becomes a derivation, `claude-code/security-guidance.nix`, a copy of the upstream folder patched by `claude-code/security-guidance-patch.py` (design decision 12).
@@ -27,7 +27,7 @@
 - `unshare -rn`, which keeps the hook checks off the network.
 - Claude Code CLI 2.1.337 (`claude plugin list|details`, `claude -p`, and `--debug-file` and `--session-id` for the commit review), and the heavy-job lock wrapper.
 
-Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `39b0285`, section "Step 2: the latest plugin versions", with facts 15 and 16 and decision 12.
+Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `e27213b`, section "Step 2: the latest plugin versions", with facts 15 and 16, decision 12, and step 2 item 2's report of the texts that contradict the user's `CLAUDE.md`.
 Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md` at `f297a4b`, which holds the edits of "Phase 1 revision 2".
 Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins-phase-2.md`.
 
@@ -40,6 +40,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 | Preflight, and the check scripts the items need | 0 to 5 |
 | 1. Update the three inputs; release tags | 6 |
 | 2. Read and report before building, security-guidance included | 7 |
+| 2. The texts that contradict the user's `CLAUDE.md` | 2 (`plugin-tree.sh texts` and `read-report`), 7 (steps 8 to 10), 8 |
 | 2. The prompt hook's time, on copies of the largest repositories | 7a |
 | 2. The report, and the user's choice for the prompt hook | 8 (GATE) |
 | 3. security-guidance as a derivation | 9a, 9b, 9c |
@@ -159,7 +160,8 @@ These are additions, and none changes a decision:
 - the timing copies are clones refreshed with `git status`, and one copy is also timed before that refresh, so the report shows both (the spec allows either way);
 - all three prompt hook choices are built and checked in Task 9b, not only the one chosen;
 - the inner reviewer's transcripts are kept (`SECURITY_GUIDANCE_PERSIST_SESSIONS=1`), to record whether it loads the 14 plugins;
-- after the switch, this plan makes no commit or push of its own (rule 10).
+- after the switch, this plan makes no commit or push of its own (rule 10);
+- the contradiction report reads a skill's supporting files with its `SKILL.md`, runs a word search after the reading as a second method, and has a script check that every listed text has a verdict and that the spec's three examples are in it (Task 7, steps 8 to 10).
 
 A reading, for the reviewers: the spec's "a first new session that edits a file, so that the SessionStart and the PostToolUse install paths both run" is met by two sessions. The first new session is the probe of Task 14, step 3, which runs the SessionStart path. The session of Task 14, step 5 edits a file, which runs the PostToolUse path. The `installs` check runs before the probe, after it, and after the session of step 5.
 
@@ -180,13 +182,18 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 10. **The commit review runs in an interactive session that the user starts.** The review runs in the background, and a print run (`claude -p`) stops unfinished background hooks when it ends (the plugin's own comment).
 11. **The plugin's `tests/` folder is kept in the copy.** The patch changes only `hooks/`, and `check-security-guidance.sh changed` proves that no other file differs.
 12. **The timing copies** are clones that share the source's objects, checked out at its HEAD, with its modified and deleted tracked files applied; ignored and untracked files are left out. Each copy is refreshed with `git status` before it is timed, and copy 1 is also timed before that refresh.
+13. **The contradiction report rests on reading, not on a word search.**
+   - `plugin-tree.sh texts` lists the texts mechanically: every `.md` file under `skills/`, `agents/` and `commands/` that is new or differs at the new revision, a skill's supporting files included, since a skill sends Claude or its subagents to them. The hook texts the spec names are listed by name, in `texts-hooks.txt`.
+   - The session running this plan reads each file whole, against the process sections of `CLAUDE.md`, and writes each file's verdict down as soon as it is read.
+   - A word search finds passages, but cannot tell an instruction from a description, nor see a rule broken in other words. It runs after the reading, as a second method, and each line it finds gets an entry or a reason.
+   - `plugin-tree.sh read-report` then checks that every listed file has one section and a verdict, and that the spec's three examples from `executing-plans` are in the report. Those examples are a positive control of the format, of the check and of the reading of known passages; they cannot show that nothing else was missed.
 
 ## File structure (dothome)
 
 | File | Role |
 |---|---|
 | `scripts/upstream.sh` | Create. The inputs' upstream heads and tags (git ls-remote); their plugin folders at the locked revisions (fetchTree, NAR hash checked), written as a map. |
-| `scripts/plugin-tree.sh` | Create. A plugin folder's components; what changed between two maps; the names a session should show; whether cited `PLUGIN:NAME`s exist. |
+| `scripts/plugin-tree.sh` | Create. A plugin folder's components; what changed between two maps; the names a session should show; whether cited `PLUGIN:NAME`s exist; the texts (skills, agent prompts, commands) new or changed between two maps; whether the contradiction report covers a list of texts. |
 | `scripts/check-plugin-sources.sh` | Create. Layout (self-contained, named as configured, marketplace entry); minimum Claude Code version; the first line of a file. |
 | `scripts/lib/common.sh` | Modify: add `read_map`. |
 | `scripts/compare-plugins.sh` | Modify: add `mapped`. |
@@ -214,6 +221,7 @@ Records, in `$M/reference/phase-2/`. No script overwrites one: each refuses an o
 - `session-names-old.txt`, `session-names-new.txt` and `plan-headers.txt`;
 - `probe-before-update.jsonl` and `probe-after-switch.jsonl`;
 - `details-skills-dir/`;
+- `texts-changed.txt`, `texts-hooks.txt` and `contradiction-report.md`;
 - `repo-census.txt`, `prompt-hook-copies.txt` and `prompt-hook-timing/`;
 - `prompt-hook-choice.txt`;
 - `paid-review/`: the commit review's scratch repository and its evidence.
@@ -692,6 +700,17 @@ Expected: `syntax ok`, then PASS.
 #   plugin-tree.sh cited MAP FILE...
 #     Every "PLUGIN:NAME" written in the FILEs, for a PLUGIN of MAP, must be a skill (or its alias), a command, or an
 #     agent (or its alias) of that plugin's folder. FAIL lists the others; the output counts what was checked.
+#   plugin-tree.sh texts OLD_MAP NEW_MAP OUT_FILE
+#     The texts a plugin gives Claude to follow that are new or changed from OLD_MAP to NEW_MAP (both maps must name
+#     the same plugins): every .md file under skills/ (a skill's SKILL.md and its supporting files), agents/ and
+#     commands/ of each NEW_MAP folder that is absent from the OLD_MAP folder or differs from it. One line each,
+#     "new|changed PLUGIN RELPATH LINES", by plugin, then path; LINES is the file's line count at NEW_MAP. A removed
+#     text is not listed. OUT_FILE must not exist. The list is what the contradiction report must read (Task 7).
+#   plugin-tree.sh read-report [--quote PLUGIN RELPATH TEXT]... REPORT LIST...
+#     Whether the contradiction report covers the LISTs, whose lines start "KIND PLUGIN RELPATH" (as texts writes
+#     them). REPORT must hold exactly one heading line "### PLUGIN RELPATH" for each listed file and none for another,
+#     and in each section (up to the next "### " or "## " line) a line starting "Verdict: ". Each --quote TEXT must be
+#     on one line of that file's section. FAIL lists each problem: TWICE, MISSING, EXTRA, NO VERDICT, QUOTE NOT FOUND.
 source "$(dirname "$0")/lib/common.sh"
 need_jq
 
@@ -849,7 +868,108 @@ cmd_cited() {
   fail "$missing of $distinct cited name(s) missing"
 }
 
-[ $# -ge 1 ] || could_not_run "usage: plugin-tree.sh names|changes|session-names|cited ... (see the head of this script)"
+# texts_of FOLDER OUT_FILE writes the path, relative to FOLDER, of every .md file under its skills/, agents/ and
+# commands/, sorted.
+texts_of() {
+  local d=$1 out=$2 sub
+  : >"$out"
+  for sub in skills agents commands; do
+    if [ -d "$d/$sub" ]; then
+      find -L "$d/$sub" -type f -name '*.md' -printf "$sub/%P\n" >>"$out"
+    fi
+  done
+  LC_ALL=C sort -o "$out" "$out"
+}
+
+cmd_texts() {
+  [ $# -eq 3 ] || could_not_run "usage: plugin-tree.sh texts OLD_MAP NEW_MAP OUT_FILE"
+  local -A old_map=() new_map=()
+  local n f s one out=$3 total changed=0
+  [ ! -e "$out" ] || could_not_run "$out exists already"
+  make_workdir
+  read_map "$1" old_map
+  read_map "$2" new_map
+  printf '%s\n' "${!old_map[@]}" | LC_ALL=C sort >"$WORK/old-names"
+  printf '%s\n' "${!new_map[@]}" | LC_ALL=C sort >"$WORK/new-names"
+  cmp -s "$WORK/old-names" "$WORK/new-names" || could_not_run "$1 and $2 do not name the same plugins"
+  total=$(wc -l <"$WORK/old-names")
+  : >"$WORK/texts"
+  while IFS= read -r n; do
+    texts_of "${new_map[$n]}" "$WORK/new"
+    one=0
+    while IFS= read -r f; do
+      case $f in *[[:space:]]*) could_not_run "$n: a text's path holds a space or a tab: $f" ;; esac
+      if [ ! -e "${old_map[$n]}/$f" ]; then
+        echo "new $n $f $(wc -l <"${new_map[$n]}/$f")" >>"$WORK/texts"
+        one=1
+      else
+        s=0
+        cmp -s "${old_map[$n]}/$f" "${new_map[$n]}/$f" || s=$?
+        case $s in
+          0) ;;
+          1)
+            echo "changed $n $f $(wc -l <"${new_map[$n]}/$f")" >>"$WORK/texts"
+            one=1
+            ;;
+          *) could_not_run "cmp could not compare $n's $f (status $s)" ;;
+        esac
+      fi
+    done <"$WORK/new"
+    changed=$((changed + one))
+  done <"$WORK/old-names"
+  cp "$WORK/texts" "$out"
+  pass "$(wc -l <"$out") text(s) new or changed in $changed of $total plugins, written to $out"
+}
+
+cmd_read_report() {
+  local -a quotes=()
+  local rep l i total
+  while [ $# -gt 0 ] && [ "$1" = --quote ]; do
+    [ $# -ge 4 ] || could_not_run "usage: --quote PLUGIN RELPATH TEXT"
+    quotes+=("$2" "$3" "$4")
+    shift 4
+  done
+  [ $# -ge 2 ] || could_not_run "usage: plugin-tree.sh read-report [--quote PLUGIN RELPATH TEXT]... REPORT LIST..."
+  rep=$1
+  shift
+  [ -r "$rep" ] || could_not_run "cannot read $rep"
+  make_workdir
+  : >"$WORK/want"
+  for l in "$@"; do
+    [ -r "$l" ] || could_not_run "cannot read $l"
+    awk 'NF < 3 { exit 1 } { print "### " $2 " " $3 }' "$l" >>"$WORK/want" || could_not_run "$l: a line has fewer than 3 fields"
+  done
+  LC_ALL=C sort "$WORK/want" >"$WORK/want-sorted"
+  [ -s "$WORK/want-sorted" ] || could_not_run "the lists name no file"
+  LC_ALL=C uniq -d "$WORK/want-sorted" >"$WORK/want-twice"
+  [ ! -s "$WORK/want-twice" ] || could_not_run "the lists name a file twice: $(head -n 1 "$WORK/want-twice")"
+  total=$(wc -l <"$WORK/want-sorted")
+  awk '/^### /' "$rep" | LC_ALL=C sort >"$WORK/have"
+  LC_ALL=C uniq -d "$WORK/have" | sed 's/^### /TWICE: /' >"$WORK/problems"
+  LC_ALL=C sort -u "$WORK/have" >"$WORK/have-once"
+  LC_ALL=C comm -23 "$WORK/want-sorted" "$WORK/have-once" | sed 's/^### /MISSING: /' >>"$WORK/problems"
+  LC_ALL=C comm -13 "$WORK/want-sorted" "$WORK/have-once" | sed 's/^### /EXTRA: /' >>"$WORK/problems"
+  awk 'function close_section() { if (cur != "" && !v) print "NO VERDICT: " substr(cur, 5) }
+       /^### / { close_section(); cur = $0; v = 0; next }
+       /^## / { close_section(); cur = ""; next }
+       cur != "" && /^Verdict: / { v = 1 }
+       END { close_section() }' "$rep" >>"$WORK/problems"
+  for ((i = 0; i < ${#quotes[@]}; i += 3)); do
+    H="### ${quotes[i]} ${quotes[i + 1]}" Q="${quotes[i + 2]}" awk '
+      $0 == ENVIRON["H"] { s = 1; next }
+      s && (/^### / || /^## /) { s = 0 }
+      s && index($0, ENVIRON["Q"]) { found = 1 }
+      END { exit !found }' "$rep" \
+      || echo "QUOTE NOT FOUND: ${quotes[i]} ${quotes[i + 1]}: ${quotes[i + 2]}" >>"$WORK/problems"
+  done
+  if [ ! -s "$WORK/problems" ]; then
+    pass "$total listed file(s), each with one section and a verdict in $rep; $((${#quotes[@]} / 3)) quote(s) found"
+  fi
+  cat "$WORK/problems"
+  fail "$(wc -l <"$WORK/problems") problem(s) in $rep"
+}
+
+[ $# -ge 1 ] || could_not_run "usage: plugin-tree.sh names|changes|session-names|cited|texts|read-report ... (see the head of this script)"
 sub=$1
 shift
 case $sub in
@@ -857,6 +977,8 @@ case $sub in
   changes) cmd_changes "$@" ;;
   session-names) cmd_session_names "$@" ;;
   cited) cmd_cited "$@" ;;
+  texts) cmd_texts "$@" ;;
+  read-report) cmd_read_report "$@" ;;
   *) could_not_run "unknown subcommand $sub" ;;
 esac
 ```
@@ -953,18 +1075,67 @@ Expected:
    - "ok: superpowers:writing-plans".
 3. COULD NOT RUN "cannot read /nonexistent-p2-file", then `as expected`.
 
-- [ ] **Step 8: Clean up the plants, and commit**
+- [ ] **Step 8: `texts` and `read-report`: no change, planted texts, a planted report and its defects**
+
+`texts` reuses the superpowers copy of step 5, with three more plants: a line added to its agent and to one of its skills, and a script added to the planted skill.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; T=$R/scripts/plugin-tree.sh
+"$R/scripts/run-check.sh" "$L" "texts: a map compared with itself" -- "$T" texts "$P2/trees-old.map" "$P2/trees-old.map" "$M/work/p2-texts-none.txt"
+wc -l < "$M/work/p2-texts-none.txt"
+printf '%s\n' 'Planted for a control.' >> "$M/work/p2-sp-plant/agents/code-reviewer.md"
+printf '%s\n' 'Planted for a control.' >> "$M/work/p2-sp-plant/skills/writing-plans/SKILL.md"
+printf '%s\n' 'print("planted")' > "$M/work/p2-sp-plant/skills/x-planted/planted.py"
+"$R/scripts/run-check.sh" "$L" "control: a new skill text and two changed texts are listed, a removed skill and a script are not" -- "$T" texts "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts.txt"
+cat "$M/work/p2-texts.txt"
+"$R/scripts/run-check.sh" "$L" "control: texts never overwrites its output" --expect 2 -- "$T" texts "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts.txt"
+```
+Expected:
+1. PASS "0 text(s) new or changed in 0 of 14 plugins, written to …/p2-texts-none.txt", then `0`.
+2. PASS "3 text(s) new or changed in 1 of 14 plugins, written to …/p2-texts.txt", then these three lines, in this order:
+   - `changed superpowers agents/code-reviewer.md 49`
+   - `changed superpowers skills/writing-plans/SKILL.md 146`
+   - `new superpowers skills/x-planted/SKILL.md 5`
+
+   The two changed files have 48 and 145 lines at phase 1's revision, plus the planted one. `skills/brainstorming`, removed in step 5, is not listed (a removed text tells Claude nothing), nor is `planted.py`.
+3. COULD NOT RUN "… exists already", then `as expected`.
+
+Then `read-report`, on a small planted report and two planted lists:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; T=$R/scripts/plugin-tree.sh
+printf '%s\n' 'changed superpowers skills/a/SKILL.md 3' 'new superpowers agents/b.md 2' > "$M/work/p2-list.txt"
+printf '%s\n' 'hook ralph-loop hooks/stop-hook.sh' > "$M/work/p2-list-hooks.txt"
+printf '%s\n' '# Planted report' '' '### superpowers skills/a/SKILL.md' 'Read: lines 1-3.' '1. Plugin text, lines 2-3: "Four things stop you, and only these"' 'Verdict: 1 contradiction, 0 possible.' '' '### superpowers agents/b.md' 'Read: lines 1-2.' 'Verdict: none found.' '' '### ralph-loop hooks/stop-hook.sh' 'Read: lines 181-188.' 'Verdict: none found.' '' '## Summary' 'Verdict: 1 contradiction in 3 files.' > "$M/work/p2-report.md"
+printf '%s\n' '### superpowers skills/a/SKILL.md' 'Verdict: none found.' '### superpowers skills/a/SKILL.md' 'Verdict: none found.' '### superpowers agents/b.md' 'Read: lines 1-2.' '### superpowers skills/z/SKILL.md' 'Verdict: none found.' > "$M/work/p2-report-bad.md"
+"$R/scripts/run-check.sh" "$L" "read-report: a planted report that covers its lists, with its quote" -- "$T" read-report --quote superpowers skills/a/SKILL.md 'Four things stop you, and only these' "$M/work/p2-report.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
+"$R/scripts/run-check.sh" "$L" "control: a quote outside its file's section is not found" --expect 1 -- "$T" read-report --quote superpowers agents/b.md 'Four things stop you' "$M/work/p2-report.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
+"$R/scripts/run-check.sh" "$L" "control: a doubled, a missing and an extra section, and one without a verdict" --expect 1 -- "$T" read-report "$M/work/p2-report-bad.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
+"$R/scripts/run-check.sh" "$L" "control: a report that cannot be read" --expect 2 -- "$T" read-report /nonexistent-p2-report.md "$M/work/p2-list.txt"
+```
+Expected:
+1. PASS "3 listed file(s), each with one section and a verdict in …/p2-report.md; 1 quote(s) found". The `Verdict:` line under `## Summary` belongs to no file's section.
+2. "QUOTE NOT FOUND: superpowers agents/b.md: Four things stop you", then FAIL "1 problem(s) in …/p2-report.md", then `as expected`. The quote is in the report, but in another file's section.
+3. Four lines, then FAIL "4 problem(s) in …/p2-report-bad.md", then `as expected`:
+   - "TWICE: superpowers skills/a/SKILL.md";
+   - "MISSING: ralph-loop hooks/stop-hook.sh";
+   - "EXTRA: superpowers skills/z/SKILL.md";
+   - "NO VERDICT: superpowers agents/b.md".
+4. COULD NOT RUN "cannot read /nonexistent-p2-report.md", then `as expected`.
+
+- [ ] **Step 9: Clean up the plants, and commit**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
 rm -r "$M/work/p2-tree-plant" "$M/work/p2-sp-plant"; rm "$M/work/p2-plant.map" "$M/work/p2-short.map" "$M/work/p2-cited-plant.md"
+rm "$M/work/p2-texts-none.txt" "$M/work/p2-texts.txt" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt" "$M/work/p2-report.md" "$M/work/p2-report-bad.md"
 git -C "$R" add scripts/lib/common.sh scripts/plugin-tree.sh
 git -C "$R" diff --cached --summary; git -C "$R" diff --cached --numstat -- scripts/lib/common.sh
 git -C "$R" commit -m "scripts: plugin-tree.sh, and read_map in common.sh
 
 plugin-tree.sh reads a plugin folder's skills, commands, agents, hooks and MCP servers from its files, reports what
 changed between two maps of plugin folders, writes the names a session should show, and checks that cited
-PLUGIN:NAMEs exist. read_map reads the map files upstream.sh writes. Phase 2 of the Claude Code plugins plan.
+PLUGIN:NAMEs exist. It also lists the skill, agent and command texts that are new or changed between two maps,
+and checks that a contradiction report has a section and a verdict for each. read_map reads the map files
+upstream.sh writes. Phase 2 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
@@ -973,7 +1144,7 @@ Expected:
 1. `create mode 100755 scripts/plugin-tree.sh`, and no `mode change` line.
 2. For `common.sh`, only added lines: `16	0	scripts/lib/common.sh`.
 
-- [ ] **Step 9: Report to the user, and wait for the go-ahead for Task 3**
+- [ ] **Step 10: Report to the user, and wait for the go-ahead for Task 3**
 
 ### Task 3: `scripts/check-plugin-sources.sh`: layout, minimum Claude Code version, first lines
 
@@ -1821,9 +1992,87 @@ Expected:
    - claude-md-management and code-simplifier PASS: their files are the same at both revisions.
    - Another split goes into the report as it is; it is not a stop.
 
-- [ ] **Step 8: Report to the user, and wait for the go-ahead for Task 7a**
+- [ ] **Step 8: The texts to read for the contradiction report**
 
-The report gives steps 1 to 7 in short sentences, with finding 1 in words and the lines of step 6 as its evidence. Task 8 gives it again, with the prompt hook's time, and asks for the choice.
+Step 2 item 2 of the spec also asks for every new or changed skill, agent prompt or command of the 14 plugins whose text contradicts a process rule of the user's global `CLAUDE.md`, and for the texts some hooks inject. This step lists them; step 9 reads them.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+"$R/scripts/run-check.sh" "$L" "item 2: the skill, agent and command texts new or changed since phase 1" -- "$R/scripts/plugin-tree.sh" texts "$P2/trees-old.map" "$P2/trees-new.map" "$P2/texts-changed.txt"
+awk '{ n[$2]++; l[$2] += $4 } END { for (k in n) print k ": " n[k] " texts, " l[k] " lines" }' "$P2/texts-changed.txt" | LC_ALL=C sort
+grep -c -x -F 'changed superpowers skills/executing-plans/SKILL.md 346' "$P2/texts-changed.txt"
+HK=$(awk '$1 == "hookify" { print $2 }' "$P2/trees-new.map")
+if [ -e "$P2/texts-hooks.txt" ]; then echo "STOP: $P2/texts-hooks.txt exists"; else { echo "hook explanatory-output-style hooks-handlers/session-start.sh"; echo "hook hookify core/rule_engine.py"; find "$HK/hooks" -maxdepth 1 -type f -name '*.py' -printf 'hook hookify hooks/%f\n' | LC_ALL=C sort; echo "hook ralph-loop commands/ralph-loop.md"; echo "hook ralph-loop hooks/stop-hook.sh"; echo "hook ralph-loop scripts/setup-ralph-loop.sh"; } > "$P2/texts-hooks.txt"; fi
+while read -r k pl f; do d=$(awk -v n="$pl" '$1 == n { print $2 }' "$P2/trees-new.map"); if [ -f "$d/$f" ]; then echo "ok: $pl $f"; else echo "MISSING: $pl $f"; fi; done < "$P2/texts-hooks.txt"
+```
+Expected (counted on 2026-12-13 from copies of the two revisions; if the list differs, it is the reference, rule 8):
+1. PASS "156 text(s) new or changed in 8 of 14 plugins, written to …/texts-changed.txt".
+2. Eight lines:
+   - "claude-code-setup: 2 texts, 581 lines";
+   - "code-review: 1 texts, 110 lines";
+   - "hookify: 1 texts, 185 lines", its agent `agents/conversation-analyzer.md`;
+   - "huggingface-skills: 73 texts, 15213 lines";
+   - "plugin-dev: 8 texts, 3027 lines";
+   - "pr-review-toolkit: 4 texts, 331 lines", its four agents;
+   - "skill-creator: 1 texts, 485 lines";
+   - "superpowers: 66 texts, 8743 lines".
+
+   About 28,700 lines in all. claude-md-management, code-simplifier, commit-commands, explanatory-output-style, ralph-loop and security-guidance have no new or changed text.
+3. `1`: `executing-plans`, where the spec's examples are, is in the list.
+4. Ten "ok:" lines, and no MISSING line (a MISSING line goes to the user: the spec names these files at `c976f697`):
+   - explanatory-output-style: `hooks-handlers/session-start.sh`;
+   - hookify: `core/rule_engine.py`, then `hooks/__init__.py` (empty), `hooks/posttooluse.py`, `hooks/pretooluse.py`, `hooks/stop.py` and `hooks/userpromptsubmit.py`;
+   - ralph-loop: `commands/ralph-loop.md`, `hooks/stop-hook.sh` and `scripts/setup-ralph-loop.sh`.
+
+- [ ] **Step 9: Read the texts, and write the contradiction report**
+
+The verdict rests on reading. A word search finds passages, but it cannot tell an instruction from a description, nor see a rule broken in other words; here it only checks the reading afterwards (point 5). The session running this plan does the reading itself, one file at a time, in the order of the lists. It starts no subagent for it: readers working in parallel would first need the user's choice between agent teams and subagents (`CLAUDE.md`, "Parallelization").
+
+1. **The rules.** Read `/home/francois/.claude/CLAUDE.md` with its line numbers: the sections "## Parallelization" (with its subsection), "### The USER owns the process" and "### Never decide complex multi-parameter choices alone", whole. They hold the process rules the texts are compared with. Line numbers hold for that day's file only, so the report's head gives its `sha256sum` and the three sections' line ranges.
+2. **The texts.** Every line of `$P2/texts-changed.txt`, in its order, then every line of `$P2/texts-hooks.txt`. Each file is read in its plugin's folder of `$P2/trees-new.map`, whole, with line numbers (the Read tool, in parts for a long file). A skill's supporting files are read like its `SKILL.md`: the skill sends Claude or its subagents to them.
+   - explanatory-output-style: the `additionalContext` that `hooks-handlers/session-start.sh` prints.
+   - ralph-loop: the Stop hook's JSON (`hooks/stop-hook.sh`, lines 181-188 at `c976f697`) sends the user's own prompt back as its `reason`, with a fixed `systemMessage`. The fixed loop instructions are in `commands/ralph-loop.md` (lines 16-18, "CRITICAL RULE: …") and in the text `scripts/setup-ralph-loop.sh` prints, which that command adds to its prompt. Read the three together.
+   - hookify: its own fixed texts only, the rule-name headings of `core/rule_engine.py` and the notices of `hooks/*.py`. The messages of the user's rule files are the user's own. The report may find no instruction of hookify's own.
+   - Not read here: superpowers' SessionStart hook injects `using-superpowers`, which the list holds if it changed; security-guidance's texts are settled by decision 12 (step 6, and Task 9a).
+3. **What counts.** A contradiction is a passage that, followed as written, has Claude do what one of those rules forbids, or leave out what one requires. For example: go on past a point where a rule stops for the user; settle alone a choice a rule leaves to the user; run tasks or commits one after the other without each step's review; fix review findings before the user has seen them; write an implementation plan itself; start workers in parallel without asking which kind. A passage that only says how to use a tool, an API or a file format is not one. When the reader is unsure, the passage goes in as "possible", with the doubt in one sentence: the user decides. A plugin's own clause that the user's instructions come first (as in `using-superpowers`) does not cancel a contradiction; the entry mentions it.
+4. **The report, `$P2/contradiction-report.md`.** Plain text that a screen reader speaks well: headings, numbered entries, no tables. Start it only if it does not exist; after an interruption, go on after its last section. Its head gives the date, the `CLAUDE.md` checksum and section line ranges, and the three revisions. Then append each file's section as soon as that file is read, so nothing is lost if the session is compacted or stopped. A section:
+   ```
+   ### superpowers skills/executing-plans/SKILL.md
+   Read: lines 1-346.
+   1. Plugin text, lines 43-47: "Four things stop you, and only these: …"
+      Rule, CLAUDE.md lines …: "Between steps I stop only for a question or a debatable choice …"
+      Conflict: in one sentence, what Claude would do by following the plugin's text, and what the rule asks instead.
+   Pointer lines: …
+   Verdict: 3 contradictions, 0 possible.
+   ```
+   The heading is `### `, the plugin, one space and the path, exactly as in the list: step 10 checks it. Each quote stays on one line, unwrapped. The verdict line is `Verdict: none found.` when there is none.
+5. **The word search, after each plugin's files are read.** Set `PLUG` to the plugin:
+```bash
+P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2; PLUG=superpowers
+F=$(awk -v n="$PLUG" '$1 == n { print $2 }' "$P2/trees-new.map")
+awk -v n="$PLUG" '$2 == n { print $3 }' "$P2/texts-changed.txt" "$P2/texts-hooks.txt" | while IFS= read -r f; do grep -n -i -E -e 'pause|check in|check-in|without (asking|stopping|waiting|confirm)|(do not|don.t|never) (stop|ask|wait|pause|check)|keep going|only these|autonomous|human partner|your partner|go-ahead|continuous|decide (it|them)|ruling|at the end|stop and ask|ask (the|your) (user|human)' -- "$F/$f" | sed "s|^|$f:|"; done
+```
+   For each line it prints that no entry of that file quotes, add to the file's section, before its verdict, `Pointer lines N, …:` and the reason they are not a contradiction (lines may share a reason), or add an entry and update the verdict. A file with no line printed is still read whole. On 2026-12-13 this search printed about 220 lines from the listed texts, most of them in superpowers.
+6. **The summary.** End the report with a section `## Summary`: the files read, counted per plugin; the contradictions, numbered, each with its plugin, file, lines and the rule it contradicts; then the "possible" ones; then the files with none found, counted per plugin.
+
+Expected: the section of `superpowers skills/executing-plans/SKILL.md` holds at least the three contradictions the spec names, quoted from lines 8-10, 36 and 43 at `522986da`:
+- "no reviewer per task. One fresh-context review of the whole branch at the end", against "No chained series of commits": one step, its checks, its review, then the next;
+- "Conflicts, ambiguities, plan defects — decide them" and "Four things stop you, and only these", against "Between steps I stop only for a question or a debatable choice" (which stops for a choice with more than one reasonable answer, a finding that changes an approved decision, and a failed check where the plan says to stop), and against "A procedure that seems unreasonable is a question for the user".
+
+This is the plan's longest reading: about 28,700 lines in 156 files by the 2026-12-13 count.
+
+- [ ] **Step 10: Check the report: a section and a verdict for every listed text, and the spec's examples**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+"$R/scripts/run-check.sh" "$L" "item 2: the contradiction report covers every listed text and holds the spec's three examples" -- "$R/scripts/plugin-tree.sh" read-report --quote superpowers skills/executing-plans/SKILL.md 'no reviewer per task' --quote superpowers skills/executing-plans/SKILL.md 'Conflicts, ambiguities, plan defects' --quote superpowers skills/executing-plans/SKILL.md 'Four things stop you, and only these' "$P2/contradiction-report.md" "$P2/texts-changed.txt" "$P2/texts-hooks.txt"
+```
+Expected: PASS "166 listed file(s), each with one section and a verdict in …/contradiction-report.md; 3 quote(s) found": 156 texts and 10 hook files, by the 2026-12-13 count.
+
+The three quotes are the spec's own examples. They are a positive control of the report's format, of this check, and of the reading of those passages. They cannot show that the reading missed nothing else, since this plan names those passages; the word search of step 9 is the second method for the rest. A FAIL stops the work (rule 3); the report to the user gives each problem line.
+
+- [ ] **Step 11: Report to the user, and wait for the go-ahead for Task 7a**
+
+The report gives steps 1 to 10 in short sentences, with finding 1 in words and the lines of step 6 as its evidence, and the summary of the contradiction report (step 9). Task 8 gives it again, with the prompt hook's time, and asks for the choice.
 
 ---
 
@@ -2154,9 +2403,10 @@ A FAIL (the hook could not take its baseline) or a COULD NOT RUN stops the work 
      - **keep:** each prompt waits for the hook, about the time measured.
      - **drop:** the prompt does not wait. The hook takes no baseline, so a Write is warned about every pattern its new content holds, also those the file held before the turn (`security_reminder_hook.py` lines 4029-4043). With the end-of-turn review off, nothing else reads the baseline.
      - **a time limit of N seconds:** Claude Code stops the hook after N seconds. In a turn where it was stopped, the Write filter has no baseline of that turn.
-7. What the switch is expected to change: the two red runs of Task 7, step 7.
+7. The contradiction report (Task 7, steps 8 to 10), from its summary: each contradiction, with the plugin's text and the rule, both quoted with their line numbers; then the "possible" ones; then the files read with none found, counted per plugin. The user's `CLAUDE.md` takes precedence over a plugin's text; for each contradiction, the user decides whether a rule or the plugin's text needs changing, or neither.
+8. What the switch is expected to change: the two red runs of Task 7, step 7.
 
-If the report found something that may change the spec (a new text in block 4, or a fact of the spec's facts 15 and 16 that no longer holds), ask the user about it first. A change to the spec stops the work until the spec is amended and approved, and this plan revised.
+If the report found something that may change the spec (a new text in block 4, a fact of the spec's facts 15 and 16 that no longer holds, or a contradiction the user wants settled by changing a plugin's text), ask the user about it first. A change to the spec stops the work until the spec is amended and approved, and this plan revised. A change to the user's `CLAUDE.md` is the user's own, outside this plan.
 
 Then ask: "For security-guidance's prompt hook, which do you choose: keep it, drop it from the linked copy, or keep it with a time limit (how many seconds)?"
 - If the user says to stop instead: step 3.
