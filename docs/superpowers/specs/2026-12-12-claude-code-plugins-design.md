@@ -4,8 +4,8 @@ Date: 2026-12-12, revised 2026-12-13 after the first written-form review. Status
 by section, plus four decisions taken after the review (decisions 8 to 11); written form approved by the user
 (`eac837d`). Amended 2026-12-13 for security-guidance (facts 15 and 16, decision 12, step 2 items 2, 3 and 5): the
 amendment passed four review rounds and was approved by the user on 2026-12-13 (`b26a941`). Step 2 item 2 then got
-one more report item, asked for by the user on 2026-12-13: new or changed skills, agent prompts and commands that
-contradict the user's `CLAUDE.md`.
+one more report item, asked for by the user on 2026-12-13: new or changed skills, agent prompts, commands and
+hook-injected texts that contradict the user's `CLAUDE.md`.
 
 ## Problem
 
@@ -299,6 +299,16 @@ soon after the switch keeps that window short.
      contradicts a process rule of the user's global `CLAUDE.md`, quoting both texts with their line numbers as read
      on the day of the report. Agent prompts and commands were added by the user on 2026-12-13, after a reviewer noted
      that plugins such as plugin-dev, hookify and pr-review-toolkit give Claude process instructions through them.
+     The texts the plugins' hooks inject into the conversation count too (added by the user, 2026-12-13), read at the
+     new revision:
+     - explanatory-output-style: the fixed instructions its SessionStart hook adds
+       (`hooks-handlers/session-start.sh`);
+     - ralph-loop: its Stop hook, which blocks the stop and sends the prompt back to keep the loop going
+       (`hooks/stop-hook.sh`, lines 180-187 at `c976f697`);
+     - hookify: its own fixed texts only (`core/rule_engine.py`); the messages of the user's rule files are the user's
+       own;
+     - superpowers' SessionStart hook injects a skill, already covered, and security-guidance's texts are handled by
+       decision 12.
      Examples, read on 2026-12-13 in superpowers `executing-plans` 7.1.0 (also in 6.4.1):
      - "Four things stop you, and only these" and "Conflicts, ambiguities, plan defects — decide them" (lines 43 and
        36), against `CLAUDE.md`'s "Between steps I stop only for a question or a debatable choice", which stops for
