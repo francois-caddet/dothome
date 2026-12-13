@@ -742,12 +742,16 @@ cmd_tree() {
     [ -r "$up" ] || could_not_run "cannot read the upstream file $up"
     [ "$(head -n 1 "$up")" = '#!/bin/bash' ] || could_not_run "line 1 of the upstream file $up is not exactly #!/bin/bash"
     if [ ! -f "$linked/$p" ]; then echo "patched file missing in linked: $p"; diffs=$((diffs + 1)); continue; fi
+    [ -r "$linked/$p" ] || could_not_run "cannot read the linked file $linked/$p"
     compared=$((compared + 1))
     if [ "$(head -n 1 "$linked/$p")" != '#!/usr/bin/env bash' ]; then
       echo "line 1 of $p is not exactly #!/usr/bin/env bash"
       diffs=$((diffs + 1))
     fi
-    if ! same_bytes <(tail -n +2 "$linked/$p") <(tail -n +2 "$up"); then
+    # Each tail writes to a file with its own status check, so a tail that fails is COULD NOT RUN, never "differs".
+    tail -n +2 "$linked/$p" >"$WORK/tail-linked" || could_not_run "tail could not read $linked/$p"
+    tail -n +2 "$up" >"$WORK/tail-up" || could_not_run "tail could not read $up"
+    if ! same_bytes "$WORK/tail-linked" "$WORK/tail-up"; then
       echo "after line 1, $p differs from $up"
       diffs=$((diffs + 1))
     fi
@@ -856,6 +860,7 @@ mkdir "$M/work/empty-root"
 rmdir "$M/work/empty-root"
 cp -r "$C/ralph-loop/d53f6ca4cdb0" "$M/work/ralph-unreadable-plant"; chmod 000 "$M/work/ralph-unreadable-plant/hooks/stop-hook.sh"
 "$R/scripts/run-check.sh" "$L" "control: a file cmp cannot read is COULD NOT RUN, never a difference" --expect 2 -- "$P" tree "$M/work/ralph-unreadable-plant" "$C/ralph-loop/d53f6ca4cdb0"
+"$R/scripts/run-check.sh" "$L" "control: an unreadable patched file is COULD NOT RUN, never a difference" --expect 2 -- "$P" tree "$M/work/ralph-unreadable-plant" "$OFF/plugins/ralph-loop" --patched hooks/stop-hook.sh "$OFF/plugins/ralph-loop/hooks/stop-hook.sh"
 rm -rf "$M/work/ralph-unreadable-plant"
 ```
 Expected:
@@ -868,6 +873,7 @@ Expected:
 7. COULD NOT RUN.
 8. FAIL: 13 "in the cache, not configured" lines, and `superpowers: FAIL, no linked folder`.
 9. `COULD NOT RUN: cmp could not compare …/ralph-unreadable-plant/hooks/stop-hook.sh with …/hooks/stop-hook.sh (status 2)`, then `as expected`. A bare `cmp -s` would read the same plant as the FAIL `content differs: hooks/stop-hook.sh`.
+10. `COULD NOT RUN: cannot read the linked file …/ralph-unreadable-plant/hooks/stop-hook.sh`, then `as expected`. The output also holds `content differs: scripts/setup-ralph-loop.sh`: that script is not under `--patched` in this control, and control 3 shows the cache copy differs from upstream. Without the readability check, the same plant would read as the FAIL `line 1 of hooks/stop-hook.sh is not exactly #!/usr/bin/env bash`.
 
 - [ ] **Step 4: Commit**
 
@@ -2098,7 +2104,7 @@ mkdir "$S" "$M/work/etc-nixos-empty"
 echo '{}' > "$S/flake.lock"
 wc -l < "$S/configuration.nix"; wc -l < "$S/flake.nix"
 sed '/^export PATH=\/run\/current-system\/sw\/bin$/d' "$E" > "$M/work/etc-nixos-edit.no-path.sh"
-grep -c '^export PATH=' "$E" "$M/work/etc-nixos-edit.no-path.sh"
+grep -c '^export PATH=' "$E"; grep -c '^export PATH=' "$M/work/etc-nixos-edit.no-path.sh"
 "$R/scripts/run-check.sh" "$L" "control: without its PATH line the edit script stops on the missing tool under pkexec's PATH" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$M/work/etc-nixos-edit.no-path.sh" "$S"
 "$R/scripts/run-check.sh" "$L" "control: a grep error is not read as a content mismatch" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$M/work/etc-nixos-empty"
 "$R/scripts/run-check.sh" "$L" "control: the edit script works on stand-ins under pkexec's PATH" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
@@ -2110,7 +2116,7 @@ rm -r "$S" "$M/work/etc-nixos-empty" "$M/work/etc-nixos-edit.no-path.sh"
 Expected:
 1. `syntax ok`.
 2. `3`, then `4`: the stand-ins hold the one line of `configuration.nix` and the two of `flake.nix`.
-3. `…/etc-nixos-edit.sh:1`, then `…/etc-nixos-edit.no-path.sh:0`.
+3. `1`, then `0`: the PATH line is in the script and not in the planted copy. Two separate greps, so the order is fixed whichever grep runs.
 4. `STOP: grep is not in PATH=/usr/sbin:/usr/bin:/sbin:/bin:/root/bin`, then `as expected`.
 5. grep's own `No such file or directory`, then `STOP: grep -xF failed on configuration.nix (status 2)`, then `as expected`.
 6. `backups written…`, then `DONE: 3 lines removed; flake.nix still francois:users <mode>` (the stand-in's mode), then PASS.
