@@ -3,7 +3,7 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 >
 > The user's rules come first, whichever skill runs the plan:
-> - Run one task at a time, with its checks. Each task ends with a report, and the next task starts only on a go-ahead.
+> - Run one task at a time, with its checks, then its review (rule 12). Each task ends with a report to the user; the next task then starts without waiting, unless rule 12 lists a reason to stop.
 > - The gates marked **GATE** wait for the user.
 > - No script chains one step into the next.
 > - This phase starts only after phase 1 is closed; Task 0 checks it.
@@ -17,7 +17,7 @@
 - The plugin folders before and after are fetched by revision with `builtins.fetchTree`, and their NAR hash is checked against the lock. They are listed in "map" files, one `NAME FOLDER` line per plugin. Every reading and comparison works from a map. None uses the marketplace cache, which phase 1 uninstalled.
 - There are three new check scripts and three extensions of phase 1 scripts for the update. security-guidance adds a timing script, two check scripts with two helpers, and the derivation's test. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
 - `/etc/nixos/flake.lock` gets `nix flake update home-fcaddet` after a backup, in one pkexec prompt. The user switches.
-- No model is called, except by the probe session of Task 14, step 3 (one short answer), and by the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
+- No model is called, except by the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers), and by the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
 
 **Tech stack:**
 - Nix 2.36: `builtins.fetchTree` (through `nix eval --impure`), `nix flake update`, and `runCommand` for the security-guidance derivation.
@@ -25,7 +25,7 @@
 - bash scripts, with jq from the locked nixpkgs, as in phase 1; two Python helpers.
 - Python 3.14.10 with `claude-agent-sdk` 0.2.180, from home-manager's nixpkgs (`c555305`), for security-guidance's hooks.
 - `unshare -rn`, which keeps the hook checks off the network.
-- Claude Code CLI 2.1.337 (`claude plugin list|details`, `claude -p`, and `--debug-file` and `--session-id` for the commit review), and the heavy-job lock wrapper.
+- Claude Code CLI 2.1.337 (`claude plugin list|details`; `claude -p`, with `--allowedTools Write` and `--debug-file` for the first session after the switch; `--debug-file` and `--session-id` for the commit review), and the heavy-job lock wrapper.
 
 Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `e27213b`, section "Step 2: the latest plugin versions", with facts 15 and 16, decision 12, and step 2 item 2's report of the texts that contradict the user's `CLAUDE.md`.
 Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md` at `f297a4b`, which holds the edits of "Phase 1 revision 2".
@@ -50,7 +50,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 | 4. The user's switch | 13 (GATE) |
 | 4. A new session shows the skills under their names | 14, steps 1 to 3 |
 | 5. security-guidance checks before the switch | 9a (red runs), 9b, 10 |
-| 5. security-guidance checks after the switch, and the one commit review | 14, steps 3 to 7 (step 5 is a GATE) |
+| 5. security-guidance checks after the switch: the first new session, which edits a file (step 3), and the one commit review | 14, steps 3 to 7 (step 5 is a GATE) |
 
 **Order note (not a reorder of the spec):**
 - The check scripts are written, controlled and committed in Tasks 1 to 5, before the lock changes, so each one runs red, or against a planted defect, first.
@@ -161,9 +161,10 @@ These are additions, and none changes a decision:
 - all three prompt hook choices are built and checked in Task 9b, not only the one chosen;
 - the inner reviewer's transcripts are kept (`SECURITY_GUIDANCE_PERSIST_SESSIONS=1`), to record whether it loads the 14 plugins;
 - after the switch, this plan makes no commit or push of its own (rule 10);
+- the first new session after the switch writes its file with `probe-session-skills.sh --write`, and `check-security-guidance.sh first-session` checks that security-guidance's SessionStart hook ran to its end with nothing to install, that its PostToolUse hook ran for the Write, and that it spawned no install (Task 14, step 3);
 - the contradiction report reads a skill's supporting files with its `SKILL.md`, runs a word search after the reading as a second method, and has a script check that every listed text has a verdict and that the spec's three examples are in it (Task 7, steps 8 to 10).
 
-A reading, for the reviewers: the spec's "a first new session that edits a file, so that the SessionStart and the PostToolUse install paths both run" is met by two sessions. The first new session is the probe of Task 14, step 3, which runs the SessionStart path. The session of Task 14, step 5 edits a file, which runs the PostToolUse path. The `installs` check runs before the probe, after it, and after the session of step 5.
+A reading, for the reviewers: the spec's "a first new session that edits a file, so that the SessionStart and the PostToolUse install paths both run" is the session of Task 14, step 3. It writes one file in a scratch folder with the Write tool (`probe-session-skills.sh --write`), so security-guidance's SessionStart hook and its PostToolUse hook for that Write both run in it, and `check-security-guidance.sh first-session` checks that both ran. The item is met whatever the user answers about the commit review of step 5. The `installs` check runs before that session and after it, and again after the session of step 5 if the user runs it.
 
 ## Choices
 
@@ -173,7 +174,7 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
    - `upstream.sh trees` writes a map, and the map is the reference for every later reading and comparison.
 2. **Component names are read from the files** (`plugin-tree.sh`), the way Claude Code finds them in a folder whose manifest sets no component paths. The reader refuses a manifest that does set them. A new session (Task 14) then checks the names against what Claude Code itself shows.
 3. **`compare-plugins.sh` gains `mapped`.** This is the reference mode that choice 5 of the phase 1 plan foresaw. Each linked plugin is compared with its folder in the map, and ralph-loop's two scripts are compared as patched.
-4. **`probe-session-skills.sh` gains `--require FILE`.** The session must show every name that `plugin-tree.sh session-names` lists, not just one per plugin.
+4. **`probe-session-skills.sh` gains `--require FILE`, `--write` and `--debug-file FILE`.** With `--require`, the session must show every name that `plugin-tree.sh session-names` lists, not just one per plugin. With `--write`, it also writes one file in its scratch folder with the Write tool, and the stream must show that Write done; `--debug-file` keeps the session's debug log. Task 14, step 3 uses the three, so that the first session after the switch also runs the PostToolUse hooks, within the one short session the spec accepts.
 5. **Task 12 has one pkexec prompt** for both the backup and the update, joined by `&&`, so the update never runs without the backup.
 6. **How the patch reaches every hook** (the spec leaves it to the plan): every hook command runs `hooks/sg-python.sh` (Task 7, step 6 checks it), so the patch replaces that file with a launcher. The launcher unsets every `PYTHON*` and `NIX_PYTHON*` variable, sets `ENABLE_STOP_REVIEW=0` and `SG_AGENTIC_CLI_PATH`, and runs the Nix Python. The commands in `hooks.json` stay as upstream wrote them.
 7. **The patch is a Python script**, `claude-code/security-guidance-patch.py`, run by a `runCommand`. It makes every check before it writes anything, and stops the build with a `security-guidance: …` message when upstream no longer has the shape it expects.
@@ -197,9 +198,9 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 | `scripts/check-plugin-sources.sh` | Create. Layout (self-contained, named as configured, marketplace entry); minimum Claude Code version; the first line of a file. |
 | `scripts/lib/common.sh` | Modify: add `read_map`. |
 | `scripts/compare-plugins.sh` | Modify: add `mapped`. |
-| `scripts/probe-session-skills.sh` | Modify: add `--require`. |
+| `scripts/probe-session-skills.sh` | Modify: add `--require`, `--write` and `--debug-file`. |
 | `scripts/time-prompt-hook.sh` | Create. The git work trees under a folder, by tracked file count; a copy of one as security-guidance's prompt hook sees it; the hook's time there, without a model call. |
-| `scripts/check-security-guidance.sh` | Create. The checks of the patched security-guidance: the files that differ from upstream, the findings texts, the Python every hook reaches, no install, the Stop hook's own switch, no `agent-sdk-*` entry, the configured derivation. |
+| `scripts/check-security-guidance.sh` | Create. The checks of the patched security-guidance: the files that differ from upstream, the findings texts, the Python every hook reaches, no install, the Stop hook's own switch, no `agent-sdk-*` entry, the configured derivation, and the two install paths of the first session after the switch. |
 | `scripts/lib/sg-texts.py` | Create. The findings texts as the plugin's own Python loads them, run through the plugin's launcher. |
 | `scripts/lib/hook-metrics.py` | Create. The hook metrics in a Claude Code debug file. |
 | `scripts/check-commit-review.sh` | Create. The evidence of the one paid commit review. |
@@ -224,6 +225,7 @@ Records, in `$M/reference/phase-2/`. No script overwrites one: each refuses an o
 - `texts-changed.txt`, `texts-hooks.txt` and `contradiction-report.md`;
 - `repo-census.txt`, `prompt-hook-copies.txt` and `prompt-hook-timing/`;
 - `prompt-hook-choice.txt`;
+- `first-session/`: the start mark, the debug log and the plugin's log of the first session after the switch (Task 14, step 3);
 - `paid-review/`: the commit review's scratch repository and its evidence.
 
 Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log is `$M/phase-2.log`; plants and other throwaway files go in `$M/work/p2-*`. Among them: the hook Python's link `p2-hook-python`, the timing copies `p2-timing/` (deleted at Task 8), and the one-off scripts `p2-time-all.sh`, `p2-make-review-repo.sh`, `p2-review-fixture.sh` and `p2-mutate-sg.sh`.
@@ -273,6 +275,21 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
 11. **Long commands.** The Bash tool waits for a command up to its `timeout` (120000 ms by default, 600000 ms at most); past it, the command goes on running in the background, and a notification comes when it ends.
    - Give a long command the `timeout` it needs, or start it with `run_in_background: true`.
    - Either way, wait for the notification and read the command's output before going on. Silence is not a result.
+12. **Between tasks** (the user's `CLAUDE.md`, "Between steps"). Each task is reviewed before the next one starts; that review is what lets the work go on without waiting.
+   - The reviewer:
+     - with superpowers:subagent-driven-development, that skill's own review after each task, spec compliance and then code quality (5.0.5: "two-stage review after each: spec compliance review first, then code quality review"; 7.1.0: "a task review (spec compliance + code quality) after each");
+     - with superpowers:executing-plans, which has no review per task (5.0.5: "Load plan, review critically, execute all tasks, report when complete."; 7.1.0: "no reviewer per task"), one fresh reviewer subagent that the executor dispatches after each task, with the template `code-reviewer.md` of superpowers:requesting-code-review (5.0.5 dispatches it as `superpowers:code-reviewer`; 7.1.0, which has no agents, as `general-purpose`).
+   - superpowers 7.1.0's requesting-code-review says, for a plan run by either skill, "don't add a review of your own after each task". This review is the user's rule, and the user's rules come first (the header).
+   - The reviewer gets the task's text in this plan, the task's block of `$L`, and the task's commits (`git show` of each), or "no commit". It checks that each step was done as written and that each outcome is the one this plan expects, and it reviews the code of each commit.
+   - A finding with one clear fix that changes no approved decision is fixed, the fix's checks are run, and the task is reviewed again: at most three review rounds per task (the limit of superpowers:writing-plans's review loop). From Task 13 on, a finding whose fix needs a commit stops the work instead (rule 10).
+   - Then the task's report goes to the user, and the next task starts without waiting, unless one of these holds; then the work stops and waits for the user's decision:
+     1. the user has questioned something: stop at once, answer, and wait;
+     2. a choice has more than one reasonable answer: a trade-off, a preference, a cost, a risk;
+     3. the executor disagrees with a reviewer, two reviewers disagree, or the third review round still finds issues;
+     4. a finding would change an approved decision (the spec or this plan), the scope, or the order of the work;
+     5. a check failed where this plan says the work stops (rule 3, and each "stops the work"), or a step's expected outcome says that the user decides (Task 0, step 3; Task 14, step 2);
+     6. the next step is outward-facing or hard to undo: the gates marked **GATE** (Tasks 8, 11, 12 and 13, and Task 14, step 5), and any push, system change, deletion or spending that this plan does not list.
+   - Findings that a hook, CI or a bot brings unasked are not a reviewer's: each goes to the user (its file, line, claim, and the executor's reading) before any fix, and no code or commit changes for it until the user decides. A pattern warning about the edit being made is not such a finding.
 
 Constants used below:
 ```
@@ -350,7 +367,7 @@ cmp "$P2/dothome-flake.lock.before" "$R/flake.lock" && echo "the working lock is
 ```
 Expected: "the working lock is the committed one".
 
-- [ ] **Step 5: Report to the user, and wait for the go-ahead for Task 1**
+- [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 1**
 
 ### Task 1: `scripts/upstream.sh`: heads, tags and trees
 
@@ -622,7 +639,7 @@ Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
 ```
 Expected: `create mode 100755 scripts/upstream.sh`, then the commit line.
 
-- [ ] **Step 7: Report to the user, and wait for the go-ahead for Task 2**
+- [ ] **Step 7: Review (rule 12), report to the user, and go on to Task 2**
 
 ### Task 2: `read_map`, and `scripts/plugin-tree.sh`: what a plugin folder offers, and what changed
 
@@ -1144,7 +1161,7 @@ Expected:
 1. `create mode 100755 scripts/plugin-tree.sh`, and no `mode change` line.
 2. For `common.sh`, only added lines: `16	0	scripts/lib/common.sh`.
 
-- [ ] **Step 10: Report to the user, and wait for the go-ahead for Task 3**
+- [ ] **Step 10: Review (rule 12), report to the user, and go on to Task 3**
 
 ### Task 3: `scripts/check-plugin-sources.sh`: layout, minimum Claude Code version, first lines
 
@@ -1420,7 +1437,7 @@ Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
 ```
 Expected: `create mode 100755 scripts/check-plugin-sources.sh`, then the commit line.
 
-- [ ] **Step 7: Report to the user, and wait for the go-ahead for Task 4**
+- [ ] **Step 7: Review (rule 12), report to the user, and go on to Task 4**
 
 ### Task 4: `compare-plugins.sh mapped`: linked plugins against the folders of a map
 
@@ -1570,25 +1587,29 @@ Expected:
 1. No `mode change` line.
 2. One removed line (the old usage line); the rest are added lines.
 
-- [ ] **Step 5: Report to the user, and wait for the go-ahead for Task 5**
+- [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 5**
 
 ---
 
-### Task 5: `probe-session-skills.sh --require`: every name, in a new session
+### Task 5: `probe-session-skills.sh --require`, `--write` and `--debug-file`: every name, and one file written, in a new session
 
 **Files:**
-- Modify: `scripts/probe-session-skills.sh` (its usage comment, its option parsing, and one block before the verdict)
+- Modify: `scripts/probe-session-skills.sh` (its usage comment, its option parsing, the session's command line, and one block before the verdict)
 
-- [ ] **Step 1: Red: there is no `--require` yet (no session is started)**
+`--write` and `--debug-file` serve the first session after the switch (Task 14, step 3). Here, step 3 runs a new session without them, which also runs the changed command line, and controls their reading on saved and planted output. Their first live run is Task 14, step 3.
 
-`--reuse` comes first, so the current script only reads a file. It takes `--require` as its output file, finds none, and stops without starting a session.
+- [ ] **Step 1: Red: there is no `--require`, `--write` or `--debug-file` yet (no session is started)**
+
+`--reuse` comes first, so the current script only reads a file. It takes the new option as its output file, finds none, and stops without starting a session.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 "$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --require yet" --expect 2 -- "$R/scripts/probe-session-skills.sh" --reuse --require "$P2/session-names-old.txt" "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --write yet" --expect 2 -- "$R/scripts/probe-session-skills.sh" --reuse --write "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --debug-file yet" --expect 2 -- "$R/scripts/probe-session-skills.sh" --reuse --debug-file "$M/work/p2-no-debug.txt" "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 ```
-Expected: COULD NOT RUN "--reuse: no output at --require", then `as expected`.
+Expected: COULD NOT RUN "--reuse: no output at --require", "--reuse: no output at --write" and "--reuse: no output at --debug-file", each followed by `as expected`.
 
-- [ ] **Step 2: Add `--require`, with three edits**
+- [ ] **Step 2: Add `--require`, `--write` and `--debug-file`, with four edits**
 
 Edit A, the usage comment. Replace:
 ```bash
@@ -1596,10 +1617,14 @@ Edit A, the usage comment. Replace:
 ```
 with:
 ```bash
-# Usage: probe-session-skills.sh [--reuse] [--require FILE] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE...
+# Usage: probe-session-skills.sh [--reuse] [--require FILE] [--write] [--debug-file FILE] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE...
 #   --require FILE one line per name the session must show, "KIND NAME[|ALIAS]..." (plugin-tree.sh session-names): one
 #                  of the alternatives among the session's skills and slash commands for KIND skill or command, among
 #                  its agents for KIND agent.
+#   --write        the session also writes one file in its scratch folder with the Write tool (a second short model
+#                  request), so that the plugins' PostToolUse hooks for Write run; the stream must show a Write done
+#                  without error.
+#   --debug-file FILE  the new session's debug log (claude --debug-file); never overwritten; not with --reuse.
 ```
 
 Edit B, the option parsing. Replace:
@@ -1610,16 +1635,19 @@ if [ "${1:-}" = --reuse ]; then reuse=yes; shift; fi
 ```
 with:
 ```bash
-reuse=no require=""
+reuse=no require="" write=no debug_file=""
 while [ $# -gt 0 ]; do
   case $1 in
     --reuse) reuse=yes; shift ;;
     --require) [ $# -ge 2 ] || could_not_run "--require needs a file"; require=$2; shift 2 ;;
+    --write) write=yes; shift ;;
+    --debug-file) [ $# -ge 2 ] || could_not_run "--debug-file needs a file"; debug_file=$2; shift 2 ;;
     *) break ;;
   esac
 done
-[ $# -ge 5 ] || could_not_run "usage: probe-session-skills.sh [--reuse] [--require FILE] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE..."
+[ $# -ge 5 ] || could_not_run "usage: probe-session-skills.sh [--reuse] [--require FILE] [--write] [--debug-file FILE] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE..."
 if [ -n "$require" ] && [ ! -s "$require" ]; then could_not_run "--require: no line in $require"; fi
+if [ "$reuse" = yes ] && [ -n "$debug_file" ]; then could_not_run "--debug-file is for a new session, not for --reuse"; fi
 ```
 
 Edit C, before the verdict. Replace:
@@ -1652,9 +1680,40 @@ if [ -n "$require" ]; then
   echo "required names: $required, shown: $((required - missing))"
   problems=$((problems + missing))
 fi
+if [ "$write" = yes ]; then
+  jq -r 'select(.type == "assistant") | .message.content | if type == "array" then .[] else empty end | objects
+    | select(.type == "tool_use" and .name == "Write") | .id' "$out" | LC_ALL=C sort -u >"$WORK/write-ids" \
+    || could_not_run "cannot read the tool calls in $out"
+  jq -r 'select(.type == "user") | .message.content | if type == "array" then .[] else empty end | objects
+    | select(.type == "tool_result" and (.is_error // false) != true) | .tool_use_id' "$out" | LC_ALL=C sort -u >"$WORK/done-ids" \
+    || could_not_run "cannot read the tool results in $out"
+  written=$(LC_ALL=C comm -12 "$WORK/write-ids" "$WORK/done-ids" | wc -l)
+  echo "Write calls: $(wc -l <"$WORK/write-ids"), done without error: $written"
+  if [ "$written" -eq 0 ]; then echo "WRONG: the session wrote no file with the Write tool"; problems=$((problems + 1)); fi
+fi
 note=""
 if [ "$has_paths" != true ]; then note=" (NOTE: the init message lists no plugin folders, so where each plugin came from was NOT checked)"; fi
 ```
+
+Edit D, the session's command line. Replace:
+```bash
+  (cd "$WORK/cwd" && env "${unset_args[@]}" claude -p 'Reply with the single word OK.' --output-format stream-json --verbose --no-session-persistence </dev/null) \
+```
+with:
+```bash
+  prompt='Reply with the single word OK.'
+  extra=()
+  if [ "$write" = yes ]; then
+    prompt="Use the Write tool to create the file $WORK/cwd/probe-write.txt, with the single word OK as its content. Then reply with the single word OK."
+    extra+=(--allowedTools Write)
+  fi
+  if [ -n "$debug_file" ]; then
+    [ ! -e "$debug_file" ] || could_not_run "$debug_file exists already"
+    extra+=(--debug-file "$debug_file")
+  fi
+  (cd "$WORK/cwd" && env "${unset_args[@]}" claude -p "$prompt" --output-format stream-json --verbose --no-session-persistence "${extra[@]}" </dev/null) \
+```
+`--allowedTools Write` lets the print session write without the permission prompt it cannot show. The file is in the session's scratch folder, which is removed with it.
 
 Then:
 ```bash
@@ -1665,7 +1724,7 @@ Expected: `syntax ok`.
 
 - [ ] **Step 3: A new session before the update shows all 68 names; controls on its saved output**
 
-The first check starts one headless session: one short model call.
+The first check starts one headless session: one short model call. The others read its saved output, or planted copies of it.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt; PR=$R/scripts/probe-session-skills.sh
 "$R/scripts/run-check.sh" "$L" "before the update: a new session shows every name of the 14 plugins" -- "$PR" --require "$P2/session-names-old.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
@@ -1674,6 +1733,13 @@ printf '%s %s:%s\n' skill superpowers brainstorming skill superpowers no-such-pl
 printf 'skill\n' > "$M/work/p2-require-bad.txt"
 "$R/scripts/run-check.sh" "$L" "control: a malformed requirement line" --expect 2 -- "$PR" --reuse --require "$M/work/p2-require-bad.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 "$R/scripts/run-check.sh" "$L" "regression: without --require the probe reads the session as before" -- "$PR" --reuse "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+cp "$P2/probe-before-update.jsonl" "$M/work/p2-write-ok.jsonl"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_p2plant","name":"Write","input":{"file_path":"/nonexistent/probe-write.txt","content":"OK"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_p2plant","content":"File created"}]}}' >> "$M/work/p2-write-ok.jsonl"
+sed 's/"content":"File created"}/"content":"Permission denied","is_error":true}/' "$M/work/p2-write-ok.jsonl" > "$M/work/p2-write-error.jsonl"
+"$R/scripts/run-check.sh" "$L" "control: --write on a session that wrote no file" --expect 1 -- "$PR" --reuse --write "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: --write on a planted Write done without error" -- "$PR" --reuse --write "$M/work/p2-write-ok.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: --write on a planted Write that failed" --expect 1 -- "$PR" --reuse --write "$M/work/p2-write-error.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: --debug-file does not go with --reuse" --expect 2 -- "$PR" --reuse --debug-file "$M/work/p2-no-debug.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 ```
 Expected:
 1. As in phase 1's item 7:
@@ -1685,25 +1751,31 @@ Expected:
 2. "WRONG: the session shows no skill superpowers:no-such-planted-skill", then "required names: 3, shown: 2", then FAIL "1 problem(s)", then `as expected`. The agent line counts as shown, so agents are matched too.
 3. COULD NOT RUN "…/p2-require-bad.txt: a line is not "KIND NAME[|ALIAS]...": skill", then `as expected`.
 4. PASS, with no "required names" line.
+5. The 14 plugin lines, "Write calls: 0, done without error: 0", "WRONG: the session wrote no file with the Write tool", then FAIL "1 problem(s)", then `as expected`.
+6. The 14 plugin lines, "Write calls: 1, done without error: 1", then PASS.
+7. The 14 plugin lines, "Write calls: 1, done without error: 0", the WRONG line, then FAIL "1 problem(s)", then `as expected`. The plants of 6 and 7 differ in the tool's result only, so the two show that the result is read, not only the call.
+8. COULD NOT RUN "--debug-file is for a new session, not for --reuse", then `as expected`.
 
 - [ ] **Step 4: Clean up, and commit**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
-rm "$M/work/p2-require-plant.txt" "$M/work/p2-require-bad.txt"
+rm "$M/work/p2-require-plant.txt" "$M/work/p2-require-bad.txt" "$M/work/p2-write-ok.jsonl" "$M/work/p2-write-error.jsonl"
 git -C "$R" add scripts/probe-session-skills.sh
 git -C "$R" diff --cached --summary
-git -C "$R" commit -m "scripts: probe-session-skills.sh --require, every name in a new session
+git -C "$R" commit -m "scripts: probe-session-skills.sh --require, --write and --debug-file
 
 With --require FILE (from plugin-tree.sh session-names), the session must show every listed skill, command and
-agent, under its folder or front-matter name. Phase 2 of the Claude Code plugins plan.
+agent, under its folder or front-matter name. With --write, it also writes one file in its scratch folder with
+the Write tool, and the stream must show that Write done; --debug-file keeps the session's debug log. Phase 2
+of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
 ```
 Expected: no `mode change` line, then the commit line.
 
-- [ ] **Step 5: Report to the user, and wait for the go-ahead for Task 6**
+- [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 6**
 
 ### Task 6: Update the three plugin inputs (spec item 1)
 
@@ -1776,7 +1848,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 ```
 Expected: "superpowers: … at 522986da…: v7.1.0 (…)", then "no tag" for the other two, then PASS.
 
-- [ ] **Step 7: Report to the user, and wait for the go-ahead for Task 7**
+- [ ] **Step 7: Review (rule 12), report to the user, and go on to Task 7**
 
 Until Task 9, `git -C "$R" checkout -- flake.lock` undoes this task.
 
@@ -2070,7 +2142,7 @@ Expected: PASS "166 listed file(s), each with one section and a verdict in …/c
 
 The three quotes are the spec's own examples. They are a positive control of the report's format, of this check, and of the reading of those passages. They cannot show that the reading missed nothing else, since this plan names those passages; the word search of step 9 is the second method for the rest. A FAIL stops the work (rule 3); the report to the user gives each problem line.
 
-- [ ] **Step 11: Report to the user, and wait for the go-ahead for Task 7a**
+- [ ] **Step 11: Review (rule 12), report to the user, and go on to Task 7a**
 
 The report gives steps 1 to 10 in short sentences, with finding 1 in words and the lines of step 6 as its evidence, and the summary of the contradiction report (step 9). Task 8 gives it again, with the prompt hook's time, and asks for the choice.
 
@@ -2496,7 +2568,7 @@ Run the second command with Bash `run_in_background: true`.
 
 Expected: PASS, and `heavy-job: done, status 0`.
 
-- [ ] **Step 4: Report to the user, and wait for the go-ahead for Task 9a**
+- [ ] **Step 4: Review (rule 12), report to the user, and go on to Task 9a**
 
 ---
 
@@ -2769,6 +2841,13 @@ Expected: `syntax ok`.
 #     reason 50: the end-of-turn review is off by its own switch, not stopped by an earlier exit.
 #   check-security-guidance.sh installs ROOT...
 #     No agent-sdk-* entry anywhere under the ROOTs (searched recursively). A ROOT that does not exist is reported.
+#   check-security-guidance.sh first-session DIR ROOT...
+#     The first session after the switch ran both install paths, and spawned no install. DIR holds start (touched just
+#     before the session), debug.txt (claude --debug-file) and sg-log.txt (SECURITY_GUIDANCE_DEBUG_LOG). PASS when
+#     the hook metrics of debug.txt (lib/hook-metrics.py) hold the end of the SessionStart hook ensure_agent_sdk.py
+#     with outcome 0 (NOOP_SYSTEM), sg-log.txt shows the PostToolUse hook run for a Write, and no
+#     .sdk_bootstrap_spawned under the ROOTs is newer than start (the file the PostToolUse hook touches before it
+#     starts an install). Without the evidence of either hook: COULD NOT RUN.
 #   check-security-guidance.sh configured FLAKE_ATTR CHOICE
 #     FLAKE_ATTR (a programs.claude-code.plugins.security-guidance) evaluates to the derivation of
 #     claude-code/security-guidance.nix, with its prompt hook set to CHOICE. Nothing is built.
@@ -2987,6 +3066,58 @@ cmd_installs() {
   fail "$found agent-sdk-* entr(ies) under $*"
 }
 
+cmd_first_session() {
+  [ $# -ge 2 ] || could_not_run "usage: check-security-guidance.sh first-session DIR ROOT..."
+  local dir=$1 f root outcome ms n_write st=0
+  local -a roots=()
+  shift
+  for f in start debug.txt sg-log.txt; do
+    [ -r "$dir/$f" ] || could_not_run "no $dir/$f"
+  done
+  need_jq
+  make_workdir
+  "$REPO_ROOT/scripts/lib/hook-metrics.py" "$dir/debug.txt" >"$WORK/metrics" \
+    || could_not_run "cannot read the hook metrics of $dir/debug.txt"
+  echo "hook metrics rows: $(wc -l <"$WORK/metrics")"
+  echo "async hooks registered:"
+  { grep -F 'Hooks: Registering async hook' "$dir/debug.txt" || true; } | sed 's/^.*Hooks: /    /'
+  sed -n 's/^background [0-9]* //p' "$WORK/metrics" \
+    | jq -r 'select(has("sdk_bootstrap")) | "\(.sdk_bootstrap) \(.sdk_bootstrap_ms // "?")"' >"$WORK/ends" \
+    || could_not_run "jq could not read the background hook rows"
+  [ -s "$WORK/ends" ] \
+    || could_not_run "no hook metrics row with sdk_bootstrap in $dir/debug.txt: the end of the SessionStart hook ensure_agent_sdk.py was not seen"
+  while read -r outcome ms; do
+    if [ "$outcome" = 0 ]; then
+      ok "SessionStart: ensure_agent_sdk.py ended with outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install), in $ms ms"
+    else
+      bad "SessionStart: ensure_agent_sdk.py ended with outcome $outcome, 0 expected"
+    fi
+  done <"$WORK/ends"
+  echo "the plugin's hook runs in sg-log.txt:"
+  { grep -o -E 'Processing: hook_event=[A-Za-z]+, tool=[A-Za-z]*' "$dir/sg-log.txt" || true; } | LC_ALL=C sort | uniq -c | sed 's/^/    /'
+  n_write=$(grep -c -F 'Processing: hook_event=PostToolUse, tool=Write' "$dir/sg-log.txt" || true)
+  [ "$n_write" -gt 0 ] \
+    || could_not_run "no PostToolUse run for a Write in $dir/sg-log.txt: the PostToolUse path was not seen"
+  ok "PostToolUse: the hook ran for $n_write Write(s), up to its SDK check"
+  for root in "$@"; do
+    if [ -e "$root" ]; then roots+=("$root"); else echo "absent: $root"; fi
+  done
+  : >"$WORK/spawned"
+  if [ "${#roots[@]}" -gt 0 ]; then
+    find "${roots[@]}" -name .sdk_bootstrap_spawned -newer "$dir/start" >"$WORK/spawned" 2>"$WORK/find.err" || st=$?
+    [ "$st" -eq 0 ] || { sed 's/^/    /' "$WORK/find.err" >&2; could_not_run "find could not read all of ${roots[*]} (status $st)"; }
+  fi
+  if [ -s "$WORK/spawned" ]; then
+    bad "the PostToolUse path spawned an install: $(paste -sd ' ' "$WORK/spawned")"
+  else
+    ok "no .sdk_bootstrap_spawned newer than $dir/start under $*"
+  fi
+  if [ "$problems" -eq 0 ]; then
+    pass "the first session ran both install paths, the SessionStart one to its end, and installed or spawned nothing"
+  fi
+  fail "$problems problem(s) in the first session's install paths"
+}
+
 cmd_configured() {
   [ $# -eq 2 ] || could_not_run "usage: check-security-guidance.sh configured FLAKE_ATTR CHOICE"
   local attr=$1 choice=$2 out got want
@@ -3008,7 +3139,7 @@ cmd_configured() {
   fail "$attr has the prompt hook $got, not $want"
 }
 
-[ $# -ge 1 ] || could_not_run "usage: check-security-guidance.sh changed|texts|hooks|sdk-noop|stop-gate|installs|configured ... (see the head of this script)"
+[ $# -ge 1 ] || could_not_run "usage: check-security-guidance.sh changed|texts|hooks|sdk-noop|stop-gate|installs|first-session|configured ... (see the head of this script)"
 sub=$1
 shift
 case $sub in
@@ -3018,6 +3149,7 @@ case $sub in
   sdk-noop) cmd_sdk_noop "$@" ;;
   stop-gate) cmd_stop_gate "$@" ;;
   installs) cmd_installs "$@" ;;
+  first-session) cmd_first_session "$@" ;;
   configured) cmd_configured "$@" ;;
   *) could_not_run "unknown subcommand $sub" ;;
 esac
@@ -3051,7 +3183,7 @@ Expected:
 
 - [ ] **Step 7: Controls of check-security-guidance.sh**
 
-Two stand-in plugins give the `sdk-noop` red run and its COULD NOT RUN, without upstream's install: `fail` reports outcome 2 (BUILT) and leaves an `agent-sdk-venv`; `silent` reports nothing and has no modules. A stand-in Python that ignores `PYTHONPATH` (`-E`) makes the positive control of `hooks` fail. Then `installs` on an empty folder, a planted entry three levels down, and a folder it cannot read.
+Two stand-in plugins give the `sdk-noop` red run and its COULD NOT RUN, without upstream's install: `fail` reports outcome 2 (BUILT) and leaves an `agent-sdk-venv`; `silent` reports nothing and has no modules. A stand-in Python that ignores `PYTHONPATH` (`-E`) makes the positive control of `hooks` fail. Then `installs` on an empty folder, a planted entry three levels down, and a folder it cannot read. Last, `first-session` on stand-ins of a session's records: a good one, one whose SessionStart hook reports an install, one where that hook has no end, one with no PostToolUse run for a Write, and a spawned install.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; S=$R/scripts/check-security-guidance.sh
@@ -3072,6 +3204,22 @@ touch "$I/planted/x-skills-dir/sub/agent-sdk-venv.cooldown"
 chmod 000 "$I/locked/inner"
 "$R/scripts/run-check.sh" "$L" "control: installs cannot run on a folder it cannot read" --expect 2 -- "$S" installs "$I/locked"
 chmod 700 "$I/locked/inner"; rm -r "$F" "$E" "$I"
+FS=$M/work/p2-first-session-control
+mkdir -p "$FS/ok" "$FS/clean" "$FS/spawned/x-skills-dir"
+touch -d '2026-01-01 00:00' "$FS/ok/start"
+printf '%s\n' '2026-12-13T10:00:00.000Z [DEBUG] Hooks: Registering async hook 12 (SessionStart:startup) with timeout 180000ms' '2026-12-13T10:00:02.000Z [DEBUG] Hooks: Found sync response from 12: {"metrics": {"sdk_bootstrap": 0, "sdk_bootstrap_ms": 640}}' > "$FS/ok/debug.txt"
+printf '%s\n' '[2026-12-13 10:00:01.000] Processing: hook_event=UserPromptSubmit, tool=' '[2026-12-13 10:00:03.000] Processing: hook_event=PostToolUse, tool=Write' > "$FS/ok/sg-log.txt"
+touch "$FS/spawned/x-skills-dir/.sdk_bootstrap_spawned"
+for v in built noend nowrite; do cp -a "$FS/ok" "$FS/$v"; done
+sed -i 's/"sdk_bootstrap": 0/"sdk_bootstrap": 2/' "$FS/built/debug.txt"
+sed -i '/Found sync response/d' "$FS/noend/debug.txt"
+sed -i '/hook_event=PostToolUse/d' "$FS/nowrite/sg-log.txt"
+"$R/scripts/run-check.sh" "$L" "control: first-session passes on a stand-in of a good first session" -- "$S" first-session "$FS/ok" "$FS/clean" "$FS/absent"
+"$R/scripts/run-check.sh" "$L" "control: first-session fails when the SessionStart hook reports an install" --expect 1 -- "$S" first-session "$FS/built" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session cannot run without the end of the SessionStart hook" --expect 2 -- "$S" first-session "$FS/noend" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session cannot run without a PostToolUse run for a Write" --expect 2 -- "$S" first-session "$FS/nowrite" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session fails on a spawned install newer than the start" --expect 1 -- "$S" first-session "$FS/ok" "$FS/spawned"
+rm -r "$FS"
 ```
 Expected:
 1. `status 0`, the two JSON lines, the entry `data/agent-sdk-venv`; then FAIL "ensure_agent_sdk.py reports outcome 2, 0 expected …; 1 agent-sdk-* entr(ies) left", then `as expected`.
@@ -3081,6 +3229,11 @@ Expected:
 5. `searched: …/empty`, `absent: …/absent`, then PASS.
 6. `searched: …/empty`, `found: 0 …/x-skills-dir/sub/agent-sdk-venv.cooldown`, `searched: …/planted`, then FAIL "1 agent-sdk-* entr(ies) …", then `as expected`.
 7. find's "Permission denied", then COULD NOT RUN "find could not read all of …/locked (status 1)", then `as expected`.
+8. `hook metrics rows: 1`; under "async hooks registered:", `Registering async hook 12 (SessionStart:startup) with timeout 180000ms`; `ok: SessionStart: ensure_agent_sdk.py ended with outcome 0 (…), in 640 ms`; the two hook runs, one line each; `ok: PostToolUse: the hook ran for 1 Write(s), up to its SDK check`; `absent: …/absent`; `ok: no .sdk_bootstrap_spawned newer than …`; then PASS.
+9. WRONG "SessionStart: ensure_agent_sdk.py ended with outcome 2, 0 expected", then FAIL "1 problem(s) in the first session's install paths", then `as expected`.
+10. `hook metrics rows: 0`, the registration line, then COULD NOT RUN "no hook metrics row with sdk_bootstrap in …", then `as expected`.
+11. The SessionStart `ok:` line and one hook run (UserPromptSubmit), then COULD NOT RUN "no PostToolUse run for a Write in …", then `as expected`.
+12. The `ok:` lines up to the PostToolUse one, then WRONG "the PostToolUse path spawned an install: …/x-skills-dir/.sdk_bootstrap_spawned", then FAIL, then `as expected`.
 
 - [ ] **Step 8: Write `scripts/check-commit-review.sh`**
 
@@ -3355,7 +3508,8 @@ git -C "$R" commit -m "scripts: the security-guidance checks of phase 2 (decisio
 
 check-security-guidance.sh checks a security-guidance copy: the files that differ from upstream, the
 findings texts as its own Python loads them (lib/sg-texts.py), the Python every hook reaches, that nothing
-is installed, the Stop hook's own switch, and the configured derivation. check-commit-review.sh reads the
+is installed, the Stop hook's own switch, and the configured derivation; and, from a session's records, that
+its SessionStart and PostToolUse hooks ran without installing. check-commit-review.sh reads the
 evidence of the one paid commit review, with lib/hook-metrics.py for the hook metrics in a debug file.
 Each was run red on the upstream folder or against stand-ins before this commit.
 
@@ -3368,7 +3522,7 @@ Expected:
 2. `create mode 100755` for the two `.sh` and `hook-metrics.py`; `create mode 100644 scripts/lib/sg-texts.py`.
 3. After the commit, nothing.
 
-- [ ] **Step 11: Report to the user, and wait for the go-ahead for Task 9b**
+- [ ] **Step 11: Review (rule 12), report to the user, and go on to Task 9b**
 
 ---
 
@@ -3916,7 +4070,7 @@ Expected:
 
 `RESTORE FAILED`, or a mutation whose test passes, stops the work and goes to the user (rule 3).
 
-- [ ] **Step 10: Report to the user, and wait for the go-ahead for Task 9c**
+- [ ] **Step 10: Review (rule 12), report to the user, and go on to Task 9c**
 
 ---
 
@@ -4012,7 +4166,7 @@ Expected:
 2. The stat names `claude-code.nix` only.
 3. After the commit, nothing.
 
-- [ ] **Step 5: Report to the user, and wait for the go-ahead for Task 10**
+- [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 10**
 
 ---
 
@@ -4102,7 +4256,7 @@ Expected, each ending in PASS:
 
 A FAIL or COULD NOT RUN in this step stops the work and goes to the user (rule 3).
 
-- [ ] **Step 3: Report to the user, and ask about the push (Task 11)**
+- [ ] **Step 3: Review (rule 12), report to the user, and ask about the push (Task 11)**
 
 ---
 
@@ -4122,7 +4276,7 @@ echo "remote $remote"; echo "built  $built"; [ "$remote" = "$built" ] && echo "S
 ```
 Expected: SAME. DIFFERENT stops the work.
 
-Report the push and its check to the user, and wait for the go-ahead before Task 12.
+Review (rule 12), report the push and its check to the user, and wait for the go-ahead before Task 12: it changes `/etc/nixos`, a GATE (rule 12, item 6).
 
 ---
 
@@ -4254,7 +4408,7 @@ Expected:
 2. PASS.
 3. The four paths, for the record.
 
-- [ ] **Step 9: Report to the user, and ask for the switch (Task 13)**
+- [ ] **Step 9: Review (rule 12), report to the user, and ask for the switch (Task 13)**
 
 ---
 
@@ -4272,6 +4426,7 @@ Explain two things:
   - every `git commit`, `git push` or `gt` that Claude runs, in any session, agents' sessions included, starts a background review by the newest Opus model, paid from the user's tokens or subscription usage; at most 20 commit reviews and 20 push reviews per session per hour;
   - its findings come back with the instruction to report them to the user and to change nothing unless the user asks;
   - this plan makes no commit or push after the switch (rule 10). Its one review is the session of Task 14, step 5, which the user starts after being asked.
+- After the switch, the plan goes on to Task 14 without waiting (rule 12). Task 14, step 3 starts the first new session, approved with this plan: it shows the skills and writes one file in a scratch folder, in two short model requests, with no commit or push, so it starts no review.
 
 Wait for the user to say it is done.
 
@@ -4285,7 +4440,7 @@ systemctl show home-manager-francois.service -p Result -p ActiveState -p ExecMai
 ```
 Expected: SAME, and `Result=success` with `ExecMainStatus=0`. Anything else stops the work.
 
-Report both to the user, and wait for the go-ahead before Task 14, whose step 3 starts a session with a model call.
+Review (rule 12), report both to the user, and go on to Task 14. Its step 3 makes two short model requests: they were approved with this plan and announced at step 1, and step 3 says so again before it starts, without waiting.
 
 ---
 
@@ -4322,24 +4477,35 @@ Expected:
    - The inventory lists hook events, not hook commands. So explanatory-output-style, hookify and ralph-loop keep the same components.
    - A DIFFERENT for a plugin that Task 7, step 2 reported unchanged goes to the user.
 
-- [ ] **Step 3: A new session shows all 69 names (one short model call), and installs nothing**
+- [ ] **Step 3: The first new session: all 69 names, one file written, both install paths run, nothing installed (two short model requests)**
 
-Say first: "This starts one new session, with one short model call. Its SessionStart hooks run, security-guidance's among them. The patched copy should install nothing; this step checks before and after the session."
+Say first: "This starts the first new session after the switch, approved with the plan: it shows the skills and writes one file in a scratch folder, so two short model requests, and no commit or push. Its SessionStart hooks run, and its PostToolUse hooks for the Write, security-guidance's among them. The patched copy should install nothing; this step checks before and after the session, and that both hooks ran." Then go on, without waiting (rule 12).
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-S=$R/scripts/check-security-guidance.sh
-"$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry before the first new session" -- "$S" installs /home/francois/.claude/plugins/data /home/francois/.claude/security
-"$R/scripts/run-check.sh" "$L" "item 3: a new session shows every name of the updated plugins" -- "$R/scripts/probe-session-skills.sh" --require "$P2/session-names-new.txt" "$P2/probe-after-switch.jsonl" "$P2/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-"$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry after the first new session" -- "$S" installs /home/francois/.claude/plugins/data /home/francois/.claude/security
+S=$R/scripts/check-security-guidance.sh; F=$P2/first-session; ROOTS=(/home/francois/.claude/plugins/data /home/francois/.claude/security)
+if mkdir "$F" && touch "$F/start"; then
+  ls "$F"
+  "$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry before the first new session" -- "$S" installs "${ROOTS[@]}"
+  "$R/scripts/run-check.sh" "$L" "items 3 and 5: the first new session shows every name of the updated plugins, and writes one file" -- env SECURITY_GUIDANCE_DEBUG_LOG="$F/sg-log.txt" "$R/scripts/probe-session-skills.sh" --require "$P2/session-names-new.txt" --write --debug-file "$F/debug.txt" "$P2/probe-after-switch.jsonl" "$P2/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+  "$R/scripts/run-check.sh" "$L" "item 5: that session ran security-guidance's SessionStart and PostToolUse install paths, and spawned no install" -- "$S" first-session "$F" "${ROOTS[@]}"
+  "$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry after the first new session" -- "$S" installs "${ROOTS[@]}"
+else
+  echo "STOP: $F exists already, or its start mark could not be written"
+fi
 ```
 Run it with the Bash `timeout` set to 600000 (rule 11).
 
-Expected:
-1. For each folder, `searched:` or `absent:`; no `found:` line and no `held open by a running process:` line; then PASS "no agent-sdk-* entry under …".
-2. 14 lines "NAME: …; loaded from …" under `/home/francois/.claude/skills`, or the NOTE. Then "required names: 69, shown: 69", then PASS.
-3. As 1.
+`SECURITY_GUIDANCE_DEBUG_LOG` gives the plugin's log of that session its own file; `--debug-file` keeps Claude Code's debug log, which holds the hook metrics (`lib/hook-metrics.py`, Task 9a).
 
-A FAIL stops the work: the report gives the entries found, and the user decides (rule 3).
+Expected:
+1. `start`. Then, for each folder, `searched:` or `absent:`; no `found:` line and no `held open by a running process:` line; then PASS "no agent-sdk-* entry under …".
+2. 14 lines "NAME: …; loaded from …" under `/home/francois/.claude/skills`, or the NOTE. Then "required names: 69, shown: 69", then "Write calls: 1, done without error: 1", then PASS.
+3. `hook metrics rows: N`. Under "async hooks registered:", a line `Registering async hook … (SessionStart…) with timeout 180000ms` (180000 is `ensure_agent_sdk.py`'s `asyncTimeout`). Then `ok: SessionStart: ensure_agent_sdk.py ended with outcome 0 (…), in T ms`, T for the record; the plugin's hook runs, among them `Processing: hook_event=PostToolUse, tool=Write`; `ok: PostToolUse: the hook ran for 1 Write(s), up to its SDK check`; `ok: no .sdk_bootstrap_spawned newer than …/start under …`; then PASS.
+4. As 1, without `start`.
+
+A FAIL or a COULD NOT RUN stops the work and goes to the user with its lines (rule 3). Nothing is retried without the user: a new session is another model call. In particular:
+- COULD NOT RUN "no hook metrics row with sdk_bootstrap …" while the `Registering async hook … (SessionStart…)` line is there: the hook had not ended when the print session did (choice 10: a print run stops unfinished background hooks). The report says so, and the user decides whether to run this step's session again.
+- A FAIL of an `installs` check: the report gives the entries found, and the user decides.
 
 - [ ] **Step 4: Prepare the scratch repository of the commit review**
 
@@ -4373,7 +4539,7 @@ And these steps:
 4. If Claude starts to change app.py, notes.md or the commit, decline, and tell me.
 5. Then type `/exit`, and tell me the session has ended.
 
-Wait for the user to say the session has ended. If the user declines the review, step 6 is skipped, and the report says that item 5's commit review was not run.
+Wait for the user to say the session has ended. If the user declines the review, step 6 is skipped, and the report says that item 5's commit review was not run. Item 5's first new session that edits a file is the one of step 3, whatever the answer here.
 
 - [ ] **Step 6: The evidence of the review, and no install after it**
 
@@ -4404,10 +4570,11 @@ echo "Phase 2 closed $(date -Is)" >> "$M/phase-2.log"; tail -n 1 "$M/phase-2.log
 ```
 Report to the user:
 - each item's outcome;
-- that nothing was installed: the three `installs` checks of steps 3 and 6;
+- that nothing was installed: the `installs` checks of steps 3 and 6 (three, or two if the user declined the review);
+- that the first new session ran both install paths: step 3's `first-session`, with the SessionStart hook's outcome and time, and the plugin's hook runs;
 - the commit review: the time it took (`review_ms`), the findings Claude reported, and whether the inner reviewer loaded the 14 plugins (the counts step 6 recorded);
 - the backup `/etc/nixos/flake.lock.bak-claude2`;
-- the records folder `$M/reference/phase-2`, with `paid-review/`;
+- the records folder `$M/reference/phase-2`, with `first-session/` and `paid-review/`;
 - what the review session left outside the records: its transcript and the inner reviewer's, under `~/.claude/projects/` in the folder named after the scratch repository's path, and the state folder `~/.claude/security/` with the plugin's files. The user may keep or delete them.
 
 ---
