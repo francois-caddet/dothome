@@ -3,7 +3,7 @@
 Date: 2026-12-12, revised 2026-12-13 after the first written-form review. Status: design approved by the user section
 by section, plus four decisions taken after the review (decisions 8 to 11); written form approved by the user
 (`eac837d`). Amended 2026-12-13 for security-guidance (facts 15 and 16, decision 12, step 2 items 2, 3 and 5): the
-amendment awaits review and the user's approval.
+amendment passed four review rounds and was approved by the user on 2026-12-13 (`b26a941`).
 
 ## Problem
 
