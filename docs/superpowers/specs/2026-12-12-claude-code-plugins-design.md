@@ -94,9 +94,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - Every hook starts through `hooks/sg-python.sh`, which runs the first working interpreter among `python3.13` down
       to `python3.10`, then `python3`.
     - `ensure_agent_sdk.py` installs the SDK. It does nothing when `claude_agent_sdk` imports in that interpreter
-      (`_sdk_on_syspath`, checked before any install). Otherwise it creates a virtualenv in the plugin's data folder,
-      `~/.claude/plugins/data/<plugin id with "@" as "-">/`, and installs the latest SDK there with pip. Two hooks
-      start it:
+      (`_sdk_on_syspath`, checked before any install). Otherwise it creates a virtualenv and installs the latest SDK
+      there with pip. The virtualenv goes in the plugin's data folder when Claude Code gives one
+      (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`), otherwise in
+      `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the `@skills-dir` copy a
+      data folder is not verified. Two hooks start it:
       - the SessionStart hook, in the background of the session;
       - every PostToolUse hook, through `_maybe_bootstrap_agent_sdk_async` (`security_reminder_hook.py` lines
         3832-3871, called at line 3924). When the SDK does not import, this starts it detached, in a session of its
@@ -189,11 +191,21 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       - **Meaning:** Claude reports the findings to the user at once, each with its file, line and claim. It changes no
         code to address them unless the user asks, and otherwise goes on with what it was doing. Its work does not
         stop.
-      - **Rewritten:** the plugin's fixed framing texts (fact 15). Their instruction to address the findings becomes:
-        "Report these findings to the user now, each with its file, line and what it claims. Do not change any code to
-        address them unless the user asks you to. Then continue with the user's original request, or keep waiting
-        for their reply." This includes the texts reached only by the end-of-turn review and by `format_findings`, so
-        that the built plugin holds none of the old instructions.
+      - **Rewritten:** the plugin's fixed framing texts (fact 15). Their instruction to address the findings becomes
+        the new text: "Report these findings to the user now, each with its file, line and what it claims. Do not
+        change any code or any commit to address them unless the user asks you to. Then continue with the user's
+        original request, or keep waiting for their reply." "Any commit" covers the amend and rebase that the
+        live-key suggestions ask for. What is replaced in each text:
+        - each `rewakeMessage` in `hooks/hooks.json`: the whole value;
+        - the findings preamble, in `hooks/llm.py` and `hooks/review_api.py`: from "Address each" to the end of the
+          string, including "Valid reasons to proceed without changes …" and "Do not dismiss findings …". The new
+          text takes its place and ends with the colon that leads into the list;
+        - `CONTINUATION_SUFFIX`: the whole text after its leading blank line;
+        - `NO_EDIT_RECORD_NOTE`: its last sentence, "If it is your change, handle the finding as usual.", becomes "If
+          it is your change, report it the same way and do not fix it unless the user asks you to."
+
+        This includes the texts reached only by the end-of-turn review and by `format_findings`, so that the built
+        plugin holds none of the old instructions.
       - **Left as they are:** the per-finding suggestions (the model's "Suggested fix" and the live-key fix texts).
         Under the new framing they are suggestions to report, not instructions to follow.
       - **Out of the rule:** the pattern warnings. They concern the edit Claude is making at that moment and wake no
@@ -292,6 +304,10 @@ soon after the switch keeps that window short.
        not a new one;
      - the time the UserPromptSubmit hook takes, measured on copies of the user's largest repositories, without a
        model call (decision 12). The user then chooses keep, drop or a time limit, and that choice goes into item 3.
+       - A copy holds the tracked files and the working tree's modified files, so that the snapshot's hashing cost
+         is real (`capture_git_baseline` runs `git add -u` on a throwaway index, `hooks/diffstate.py` lines
+         691-711). It leaves out ignored files such as build outputs, and free disk space is checked before copying.
+       - The report says whether the file cache was warm or cold for each time.
 3. security-guidance becomes a derivation, like ralph-loop:
    - It is a copy of `plugins/security-guidance` whose hooks all run with `ENABLE_STOP_REVIEW=0`.
    - They run under a Python from the nixpkgs of decision 12 that has `claude-agent-sdk`. This holds whatever
@@ -310,7 +326,8 @@ soon after the switch keeps that window short.
 5. security-guidance checks (decision 12):
    - **Before the switch, on the built plugin:**
      - Every hook command reaches the Nix Python with `ENABLE_STOP_REVIEW=0`, and `claude_agent_sdk` imports in that
-       Python, also with a foreign `PYTHONPATH` set.
+       Python. It also imports with a foreign `PYTHONPATH` that holds a planted `claude_agent_sdk` raising on import.
+       As a positive control, the same `PYTHONPATH` given to an unprotected Python must make the import fail.
      - `ensure_agent_sdk.py`, run with a scratch data folder, reports outcome 0 (`NOOP_SYSTEM`) and creates nothing.
      - The end-of-turn review is shown off by its own gate: skip reason 50, or the log line "Stop hook:
        ENABLE_STOP_REVIEW=0". This is not shown by an earlier exit such as missing credentials. It is run with a
@@ -318,13 +335,20 @@ soon after the switch keeps that window short.
        gate were broken.
      - The built plugin holds none of the old framing texts, and the new text is where each one was. A planted
        change to one of the upstream texts makes the derivation fail.
-   - **After the switch:** a first new session that edits a file and runs a shell command, so that the SessionStart
-     and PostToolUse install paths both run. It creates no `agent-sdk-*` entry, searched recursively under
-     `~/.claude/plugins/data/` and `~/.claude/security/`.
+   - **After the switch:** a first new session that edits a file, so that the SessionStart and the PostToolUse
+     install paths both run (the plugin's PostToolUse hooks for shell commands fire only on git commit, git push
+     and `gt`). It creates no `agent-sdk-*` entry, searched recursively under `~/.claude/plugins/data/` and
+     `~/.claude/security/`.
    - **Once:** a commit review runs to its end with the Nix SDK, in a scratch repository. It costs one review.
-     - The commit adds a source file with a planted, obvious vulnerability, so that there is a finding to report.
-     - The evidence shows the agent review ran, not its single-request fallback: no "agentic_review: SDK unavailable"
-       log line, and the inner run's transcript kept with `SECURITY_GUIDANCE_PERSIST_SESSIONS=1`.
+     - The commit adds a source file with a planted, obvious vulnerability that is not a key, so that the model
+       review has a finding to report. A live key would be reported by the local key search without any model
+       review.
+     - It runs with `SG_AGENTIC_NO_RACE=1`, so that the single-request review cannot start in the race.
+     - The evidence shows the agent review produced the result, not a fallback: the hook's metrics show
+       `race_winner: 1` and no `agentic_fallback` key (`security_reminder_hook.py` lines 1804 and 2575-2590), and
+       the structured result of the investigation is dumped with `SG_AGENTIC_DEBUG_DIR` (`llm.py` lines 2772-2779).
+       A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also run
+       the inner Claude Code.
      - The finding reaches Claude with the new framing.
      - Whether the inner reviewer loads the 14 linked plugins is recorded.
      - If it fails, the work stops and the user decides.
