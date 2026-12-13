@@ -4,7 +4,7 @@ Date: 2026-12-12, revised 2026-12-13 after the first written-form review. Status
 by section, plus four decisions taken after the review (decisions 8 to 11); written form approved by the user
 (`eac837d`). Amended 2026-12-13 for security-guidance (facts 15 and 16, decision 12, step 2 items 2, 3 and 5): the
 amendment passed four review rounds and was approved by the user on 2026-12-13 (`b26a941`). Step 2 item 2 then got
-one more report item, asked for by the user on 2026-12-13: skills whose new text contradicts the user's `CLAUDE.md`.
+one more report item, asked for by the user on 2026-12-13: new or changed skills that contradict the user's `CLAUDE.md`.
 
 ## Problem
 
