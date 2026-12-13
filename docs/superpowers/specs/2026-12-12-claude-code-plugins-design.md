@@ -3,7 +3,8 @@
 Date: 2026-12-12, revised 2026-12-13 after the first written-form review. Status: design approved by the user section
 by section, plus four decisions taken after the review (decisions 8 to 11); written form approved by the user
 (`eac837d`). Amended 2026-12-13 for security-guidance (facts 15 and 16, decision 12, step 2 items 2, 3 and 5): the
-amendment passed four review rounds and was approved by the user on 2026-12-13 (`b26a941`).
+amendment passed four review rounds and was approved by the user on 2026-12-13 (`b26a941`). Step 2 item 2 then got
+one more report item, asked for by the user on 2026-12-13: skills whose new text contradicts the user's `CLAUDE.md`.
 
 ## Problem
 
@@ -293,6 +294,10 @@ soon after the switch keeps that window short.
 2. Before building, read and report to the user:
    - each plugin's skill names before and after, in particular any superpowers skill that `CLAUDE.md` cites and that
      was renamed or removed between 5.0.5 and the new version;
+   - every updated skill whose new text contradicts a process rule of the user's global `CLAUDE.md`, quoting both
+     texts. Example, read on 2026-12-13: superpowers `executing-plans` since 6.4.1 says "Do not pause to check in with
+     your human partner between tasks". The user's `CLAUDE.md` takes precedence over a skill; the report lets the user
+     decide whether a rule or a skill needs changing. Added by the user, 2026-12-13;
    - whether the 11 Anthropic plugins and ralph-loop are still at `plugins/<name>` and still self-contained, and
      whether ralph-loop's two scripts still start with `#!/bin/bash` (otherwise the patch derivation fails, by design);
    - whether any manifest asks for a Claude Code newer than 2.1.337;
