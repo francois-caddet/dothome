@@ -1,77 +1,110 @@
 # Claude Code and its plugins, pinned in home-manager
 
-Date: 2026-12-12. Status: design approved by the user section by section; written form awaiting review.
+Date: 2026-12-12, revised 2026-12-13 after the first written-form review. Status: design approved by the user section
+by section, plus four decisions taken after the review (decisions 8 to 11); written form awaiting review.
 
 ## Problem
 
-No Claude Code plugin has updated since 2026-03-19. Claude Code comes from the sadjow/claude-code-nix flake, whose
+No Claude Code plugin has updated since March 2026. Claude Code comes from the sadjow/claude-code-nix flake, whose
 wrapper sets `DISABLE_AUTOUPDATER=1`; Claude Code 2.1.337 then says: "the auto-updater is off, so plugins update only
 with FORCE_AUTOUPDATE_PLUGINS=1 and "autoUpdate": true". The goal is to declare Claude Code and its plugins in
 home-manager, each pinned to a revision recorded in `flake.lock`, so that an update is a deliberate `nix flake update`.
 
 ## Verified facts
 
-Each was read on 2026-12-12 at the revision named.
+Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 
 1. Claude Code 2.1.337 is installed as a system package (`/etc/nixos/configuration.nix` line 191) through the overlay of
    `github:sadjow/claude-code-nix` (`/etc/nixos/flake.nix` line 19, overlay line 77), locked at
-   `1d5632bc351b8adf13b8f04ca828da77ca5a9011`. Its `package.nix` wraps the binary with `DISABLE_AUTOUPDATER 1` and
-   `DISABLE_INSTALLATION_CHECKS 1`.
+   `1d5632bc351b8adf13b8f04ca828da77ca5a9011`. Its `package.nix` (lines 63-64) wraps the binary with
+   `DISABLE_AUTOUPDATER 1` and `DISABLE_INSTALLATION_CHECKS 1`.
 2. That flake builds its `packages.<system>.default` with `config.allowUnfree = true` inside the flake (`flake.nix`
    lines 25-35). Its overlay instead calls `package.nix` in the consumer's nixpkgs (lines 18-20), where the unfree
-   licence is refused unless allowed. The system allows unfree packages; dothome's two standalone configurations do not.
-3. The plugins in use are the marketplace copies from March: superpowers 5.0.5 (`eccd45305a06aacccbd1d96f384b30e626a25ca0`),
-   the Anthropic marketplace at `d53f6ca4cdb000c671dfdc1c181b021e97c25505` (2026-03-18), huggingface-skills 1.0.1
-   (`4cdabeec700d084152c21e0e6a7e697671ab319e`). Upstream on 2026-12-12: superpowers tag v7.1.0, Anthropic marketplace
-   HEAD `c976f697a0dd`, huggingface/skills HEAD `b6c2970abe68`.
-4. `settings.json` enables 16 marketplace entries, all `@claude-plugins-official`: superpowers, code-review,
+   licence is refused unless allowed. The system allows unfree packages (`configuration.nix` line 147); dothome's two
+   standalone configurations do not.
+3. The system and dothome use nixpkgs `c555305170f8bdcc9d420912c04cdf3d6d61d08c`. The claude-code flake's own nixpkgs
+   is `478c8314389ef60a6286b825d8ab363ab62f73bd` (in `/etc/nixos/flake.lock` the input does not follow).
+4. The plugin copies in use were written to `~/.claude/plugins/cache/claude-plugins-official/` on 2026-03-21, two days
+   after the date `installed_plugins.json` records, and they are not at the commits it records. Compared byte for byte,
+   ignoring Claude Code's runtime files `.in_use` and `__pycache__`, each with a control against a different revision:
+   - superpowers 5.0.5 equals `8ea39819eed74fe2a0338e71789f06b30e953041` (2026-03-19); the recorded `eccd4530` differs
+     by two files;
+   - huggingface-skills 1.0.1 equals `73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3` (2026-03-20); the recorded `4cdabeec`
+     differs in `skills/hf-cli/SKILL.md`;
+   - the 12 Anthropic plugins linked in this design equal `plugins/<name>` at
+     `d53f6ca4cdb000c671dfdc1c181b021e97c25505` (2026-03-18), except ralph-loop (fact 5).
+
+   Upstream on 2026-12-13: superpowers `main` and tag v7.1.0 are both `522986da`, the Anthropic repository's HEAD is
+   `c976f697a0dd`, huggingface/skills HEAD is `b6c2970abe68`.
+5. ralph-loop's `hooks/stop-hook.sh` and `scripts/setup-ralph-loop.sh` start upstream with `#!/bin/bash` and a blank
+   line. In the cache copy and in the marketplace clone (uncommitted change), these two lines were deleted by hand;
+   `/bin` on NixOS holds only `sh`. Its `hooks/hooks.json` runs the stop hook by its path.
+6. `settings.json` enables 16 marketplace entries, all `@claude-plugins-official`: superpowers, code-review,
    code-simplifier, ralph-loop, commit-commands, security-guidance, claude-md-management, serena, pr-review-toolkit,
    skill-creator, claude-code-setup, explanatory-output-style, plugin-dev, hookify, huggingface-skills,
    rust-analyzer-lsp. It also enables `cc-plugin-you-should-know@builtin`, which this design leaves alone.
-5. home-manager `8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e` (the revision both `/etc/nixos` and dothome lock),
+7. rust-analyzer-lsp is also installed at project scope in `~/Devel/bcbl`, `~/Devel/llms/tts/burn-tts` and
+   `~/Devel/llms/tts/burn-tts-latcritic`. The two burn-tts projects enable it in a git-tracked `.claude/settings.json`;
+   bcbl's is untracked. Its plugin directory holds only `LICENSE` and `README.md`; its setting (command
+   `rust-analyzer` for `.rs` files) lives in its marketplace entry (`strict: false`), so it has no content to update.
+8. home-manager `8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e` (the revision both `/etc/nixos` and dothome lock),
    `modules/programs/claude-code/`:
-   - `plugins` (attribute set, name to path or package) links each plugin as one directory symlink at
-     `<configDir>/skills/<name>` when the package version is at least 2.1.157 (`default.nix` lines 24, 260-269).
+   - `plugins` (attribute set, name to path or package; a subdirectory of a store path is accepted, `options.nix`
+     lines 218-220) links each plugin at `<configDir>/skills/<name>` when the package version is at least 2.1.157
+     (`default.nix` lines 24, 260-269). The link points to a wrapper directory whose top-level entries are symlinks
+     into the source (`lib.nix` lines 59-67).
    - `package` is nullable; it is added to `home.packages` (`default.nix` line 351).
    - `configDir` is `~/.claude` while `home.stateVersion` is below 26.11 (dothome has 26.05; `options.nix` lines 76-111).
    - `settings.json` is managed only when `settings`, `marketplaces` or a disabled MCP server is declared
      (`default.nix` line 97).
    - `mcpServers` and `lspServers` go into one generated plugin, directory `claude-code-home-manager`, manifest name
      `hm` (`default.nix` lines 146-198).
-6. Claude Code 2.1.337 loads a directory of `~/.claude/skills/` that holds `.claude-plugin/plugin.json` as the plugin
-   `<manifest name>@skills-dir` ("plugins auto-loaded from .claude/skills/", read in the binary's text).
-7. Each of the 14 plugins to link has a manifest whose `name` equals its directory name (read in the March copies).
-8. rust-analyzer-lsp's directory holds only `LICENSE` and `README.md`. Its language-server setting is in its
-   marketplace entry (`strict: false`): command `rust-analyzer`, extension `.rs` mapped to `rust`.
-9. serena's plugin runs `uvx --from git+https://github.com/oraios/serena serena start-mcp-server`; `uvx` is not
-   installed, so serena never starts. nixpkgs (`478c8314`) has no serena package. The oraios/serena repository has a
-   `flake.nix` building serena from its `uv.lock` with uv2nix (`packages.default`).
-10. dothome reaches the system from GitHub (`/etc/nixos/flake.nix` line 12, `github:francois-caddet/dothome`), and
+9. Claude Code 2.1.337 loads a directory of `~/.claude/skills/` that holds `.claude-plugin/plugin.json` as the plugin
+   `<manifest name>@skills-dir` (binary text: "plugins auto-loaded from .claude/skills/"). Its text also describes a
+   precedence between two plugins of the same name; how it applies to a `@skills-dir` and a marketplace plugin of the
+   same name is not verified. Its CLI has `claude plugin disable|enable <plugin> --scope user` and
+   `claude plugin details <name>` (component inventory).
+10. Each of the 14 plugins to link has a manifest whose `name` equals its directory name.
+11. serena's plugin runs `uvx --from git+https://github.com/oraios/serena serena start-mcp-server`; `uvx` is not
+    installed, so serena never starts. nixpkgs `c555305` has no serena package (neither top level nor
+    `python3Packages`). The oraios/serena repository has a `flake.nix` building serena from its `uv.lock` with uv2nix
+    (`packages.default`).
+12. dothome reaches the system from GitHub (`/etc/nixos/flake.nix` line 12, `github:francois-caddet/dothome`), and
     home-manager runs as a NixOS module with `useGlobalPkgs = true` (lines 101-116). `/etc/nixos` is not a git
-    repository; its habit is dated `.bak-claude` copies.
-11. home-manager's settings merge keeps no lasting backup: its snapshot is deleted when the merge ends
+    repository and the directory belongs to root; its habit is numbered backups (`.bak-claude`, `.bak-claude2`, …,
+    `.bak-claude9`).
+13. home-manager's settings merge keeps no lasting backup: its snapshot is deleted when the merge ends
     (`modules/lib/generators.nix`, `mkImpureConfigMerger`).
-12. nixpkgs `478c8314` has Claude Code 2.1.332; the sadjow flake has 2.1.337.
+14. nixpkgs `c555305` has Claude Code 2.1.332; the sadjow flake has 2.1.337.
 
 ## Decisions
 
-1. **Scope: the shared `fcaddet` module**, so the plugins reach all three setups (this NixOS machine, the standalone
-   `fcaddet` and `f_caddet`). Chosen by the user.
+1. **Scope: the shared `fcaddet` module.** Chosen by the user.
 2. **Claude Code is installed by home-manager, not by the system.** dothome gets the sadjow flake as an input,
    following dothome's nixpkgs, and sets `programs.claude-code.package` from its `packages` output. No overlay: the
    package output carries its own unfree permission (fact 2), so the standalone setups evaluate, and nothing else in
-   `pkgs` changes. `/etc/nixos` loses the system package, the overlay and the input. Proposed after checking, approved by
-   the user.
+   `pkgs` changes. Following nixpkgs means the wrapper's helper programs (procps, ripgrep, bubblewrap, socat) come from
+   `c555305` instead of `478c8314` (fact 3). `/etc/nixos` loses the system package, the overlay and the input. Proposed
+   after checking, approved by the user.
 3. **Plugin sources are flake inputs with `flake = false`**: `superpowers`, `claude-plugins-official`,
-   `huggingface-skills`. The 12 Anthropic plugins share one input and move together. Chosen by the user.
-4. **Step 1 keeps today's revisions; step 2 updates.** The move and the version change are separate, so a difference
-   seen after one of them has one cause. Chosen by the user.
+   `huggingface-skills`. The Anthropic plugins share one input and move together. Chosen by the user.
+4. **Step 1 keeps the versions in use today (fact 4); step 2 updates.** The move and the version change are separate,
+   so a difference seen after one of them has one cause. Chosen by the user.
 5. **serena is packaged from its own flake, in a step of its own (step 3).** Chosen by the user.
-6. **The 16 old marketplace entries are uninstalled with `claude plugin uninstall` after the switch.** Chosen by the
-   user. Consequence: home-manager declares no `settings`, so `settings.json` stays an ordinary file.
+6. **The old marketplace entries are uninstalled with `claude plugin uninstall` after the switch**, all of them
+   except rust-analyzer-lsp (decision 10): 15 entries. Chosen by the user. home-manager declares no `settings`, so
+   `settings.json` stays an ordinary file.
 7. **The user's own files are untouched**: the skills controlled-comparison, expert-debate, heavy-jobs,
    orca-screen-reader and save-memory, the hook scripts in `~/.claude/hooks`, `CLAUDE.md`, and `skills/synced` (written
    by Claude Code). Bringing them into git is a separate project, designed later. Chosen by the user.
+8. **ralph-loop is patched in Nix**: line 1 of its two scripts becomes `#!/usr/bin/env bash`. Chosen by the user.
+9. **Before the uninstall, the 15 entries are disabled and the new copies tested alone**, so that a check of the new
+   copies cannot be answered by the old ones; `claude plugin enable` reverts. Chosen by the user.
+10. **rust-analyzer-lsp stays on the marketplace**, user-wide and in its three projects: not linked, not uninstalled;
+    home-manager declares no `lspServers`. It has nothing to update (fact 7), and moving it would mean editing tracked
+    files in other repositories or risking two servers in one project. Chosen by the user.
+11. **The standalone setups `fcaddet` and `f_caddet` are only built here**, to prove the shared module evaluates for
+    them. Switching them on their machines is outside this design. Chosen by the user.
 
 ## Design
 
@@ -80,9 +113,9 @@ Each was read on 2026-12-12 at the revision named.
 - `flake.nix` gains the inputs:
   - `claude-code`: `github:sadjow/claude-code-nix`, `inputs.nixpkgs.follows = "nixpkgs"`, locked at `1d5632bc` (the
     revision the system uses today);
-  - `superpowers`: `github:obra/superpowers`, `flake = false`, locked at `eccd4530`;
+  - `superpowers`: `github:obra/superpowers`, `flake = false`, locked at `8ea39819`;
   - `claude-plugins-official`: `github:anthropics/claude-plugins-official`, `flake = false`, locked at `d53f6ca4`;
-  - `huggingface-skills`: `github:huggingface/skills`, `flake = false`, locked at `4cdabeec`.
+  - `huggingface-skills`: `github:huggingface/skills`, `flake = false`, locked at `73246ad6`.
 - A new `claude-code.nix`, given the flake inputs by `flake.nix` and imported by `homeModules.fcaddet`, sets:
   - `programs.claude-code.enable = true`;
   - `programs.claude-code.package` to the claude-code input's `packages.<system>.default`, the system taken from
@@ -90,12 +123,13 @@ Each was read on 2026-12-12 at the revision named.
   - `programs.claude-code.plugins`, 14 entries, each attribute name equal to the plugin's manifest name:
     - `superpowers` and `huggingface-skills`: the root of their input;
     - from `claude-plugins-official`, the subdirectory `plugins/<name>` for code-review, code-simplifier,
-      ralph-loop, commit-commands, security-guidance, claude-md-management, pr-review-toolkit, skill-creator,
-      claude-code-setup, explanatory-output-style, plugin-dev and hookify;
-  - `programs.claude-code.lspServers.rust-analyzer`: command `rust-analyzer` (from the PATH, so the project's
-    toolchain), `extensionToLanguage` `.rs` to `rust`, as in fact 8.
-- Not declared: `settings`, `marketplaces`, `context`, `skills`, `agents`, `commands`, `hooks`, `mcpServers` (until
-  step 3).
+      commit-commands, security-guidance, claude-md-management, pr-review-toolkit, skill-creator, claude-code-setup,
+      explanatory-output-style, plugin-dev and hookify;
+    - `ralph-loop`: a derivation copying `plugins/ralph-loop` and rewriting line 1 of `hooks/stop-hook.sh` and
+      `scripts/setup-ralph-loop.sh` from `#!/bin/bash` to `#!/usr/bin/env bash`. The derivation fails if either line 1
+      is not exactly `#!/bin/bash`, so an upstream change cannot leave a script silently unpatched.
+- Not declared: `settings`, `marketplaces`, `context`, `skills`, `agents`, `commands`, `hooks`, `lspServers`,
+  `mcpServers` (until step 3).
 
 ### Order of step 1
 
@@ -103,32 +137,45 @@ Each was read on 2026-12-12 at the revision named.
 2. Checks, all builds without a switch:
    - the standalone home configurations `fcaddet` and `f_caddet` build;
    - the NixOS system builds with `--override-input home-fcaddet` pointing at the local checkout;
-   - each of the 14 linked plugin directories is byte-identical to its March copy under
-     `~/.claude/plugins/cache/claude-plugins-official/`, with a positive control: the same comparison against a
-     different revision of one plugin must report differences.
+   - each of the 14 linked plugin directories, compared through its links with its cache copy and ignoring `.in_use`
+     and `__pycache__`, is byte-identical, except ralph-loop's two scripts; each of those two equals its upstream
+     file at `d53f6ca4` with line 1 replaced, and nothing else differs. Positive control: the same comparison against
+     a different revision, or a different plugin, must report differences.
 3. Push dothome to GitHub, after asking the user.
-4. In `/etc/nixos`, after dated backups: remove `claude-code` from `environment.systemPackages` (root-owned file:
-   `pkexec`), remove the overlay line and the `claude-code` input from `flake.nix`, run `nix flake update home-fcaddet`
-   (root-owned lock: `pkexec`), build the system and check that Claude Code now comes only from home-manager.
+4. In `/etc/nixos`, after numbered backups (`pkexec`, the directory belongs to root): remove `claude-code` from
+   `environment.systemPackages`, remove the overlay line and the `claude-code` input from `flake.nix`, run
+   `nix flake update home-fcaddet` (root-owned lock: `pkexec`), build the system and check that Claude Code now comes
+   only from home-manager.
 5. The user runs `nixos-rebuild switch`. Running sessions keep working: their store paths and the old plugin
    downloads remain.
-6. Checks after the switch:
-   - `which -a claude` names only the home-manager copy, version 2.1.337;
-   - `claude plugin list` shows the 14 plugins as `@skills-dir`;
-   - in a new session, the skills keep their plugin prefix (for example `superpowers:brainstorming`). This is the one
-     behaviour not yet proven (fact 6 shows the plugin name, not the skill names).
-7. At a moment the user chooses, after being told: check the size of `~/.claude/plugins/` and `settings.json`, take a
-   dated archive of the folder and a copy of the file, run `claude plugin uninstall` for the 16 entries, then
-   `claude plugin list` again. Sessions started between 5 and 7 load each plugin twice; doing 7 soon keeps that short.
+6. Checks after the switch: `which -a claude` names only the home-manager copy, version 2.1.337; `claude plugin list`
+   shows the 14 plugins as `@skills-dir`.
+7. Disable and test (decision 9): copy `settings.json` aside, run `claude plugin disable <name> --scope user` for the 15
+   entries, then check:
+   - `claude plugin list` shows the 14 `@skills-dir` plugins enabled and the 15 marketplace entries disabled;
+     rust-analyzer-lsp is still enabled;
+   - `claude plugin details <name>@skills-dir` lists each plugin's components, compared with the same command's output
+     for the marketplace copy taken before the switch;
+   - in a new session, the skills appear under their plugin prefix (for example `superpowers:brainstorming`);
+   - running ralph-loop's linked `hooks/stop-hook.sh` by its path does not fail with a bad interpreter.
+
+   If a check fails: `claude plugin enable` for the 15 entries restores the previous state.
+8. At a moment the user chooses, after being told: check the size of `~/.claude/plugins/` and `settings.json`, take an
+   archive of the folder and a copy of the file, run `claude plugin uninstall <name> --scope user` for the 15
+   entries, then `claude plugin list` again. rust-analyzer-lsp is not touched.
+
+Between items 5 and 7, sessions see both copies of each plugin; which one wins is not verified (fact 9). Doing item 7
+soon after the switch keeps that window short.
 
 ### Step 2: the latest plugin versions
 
-1. `nix flake update superpowers claude-plugins-official huggingface-skills`. Claude Code stays at its revision.
+1. `nix flake update superpowers claude-plugins-official huggingface-skills`. Claude Code stays at its revision. The
+   report names the release tag each new revision corresponds to, if any (superpowers: v7.1.0 today).
 2. Before building, read and report to the user:
    - each plugin's skill names before and after, in particular any superpowers skill that `CLAUDE.md` cites and that
-     was renamed or removed between 5.0.5 and 7.1.0;
-   - whether the 12 Anthropic plugins are still at `plugins/<name>` and still self-contained;
-   - whether rust-analyzer-lsp's catalogue entry changed;
+     was renamed or removed between 5.0.5 and the new version;
+   - whether the 11 Anthropic plugins and ralph-loop are still at `plugins/<name>` and still self-contained, and
+     whether ralph-loop's two scripts still start with `#!/bin/bash` (otherwise the patch derivation fails, by design);
    - whether any manifest asks for a Claude Code newer than 2.1.337.
 3. Then the same build checks, push (after asking), `nix flake update home-fcaddet`, the user's switch, and a new
    session confirming the skills under their names.
@@ -139,7 +186,8 @@ Each was read on 2026-12-12 at the revision named.
    both ways.
 2. Declare `programs.claude-code.mcpServers.serena` with the Nix-built `serena` as command and the arguments read from
    `external_plugins/serena/.mcp.json` at the pinned `claude-plugins-official` revision (today: `start-mcp-server`).
-3. Check that the server starts and that its tools appear in a new session (named `mcp__plugin_hm_serena__…`, fact 5).
+   This creates the generated plugin `claude-code-home-manager` (fact 8): 15 `@skills-dir` entries from then on.
+3. Check that the server starts and that its tools appear in a new session (named `mcp__plugin_hm_serena__…`).
 4. To check: whether serena downloads language servers itself at run time, a download the flake would not pin.
 5. Its tools are offered in every session.
 
@@ -150,15 +198,19 @@ step, and the output goes to the user. Nothing is retried until it turns green.
 
 ## Undo
 
-- Before the uninstall (step 1, item 7): `nixos-rebuild switch --rollback` restores the system Claude Code and removes
+- Before the disable (step 1, item 7): `nixos-rebuild switch --rollback` restores the system Claude Code and removes
   the home-manager package and links in one go; the old marketplace plugins are still installed and enabled. dothome:
-  `git revert`. `/etc/nixos`: the dated backups.
+  `git revert`. `/etc/nixos`: the numbered backups.
+- The disable is undone by `claude plugin enable` for the same 15 entries, or by putting back the copy of
+  `settings.json`.
 - The uninstall is the one step a rollback cannot undo. The archive of `~/.claude/plugins/` and the copy of
-  `settings.json` taken just before it restore the previous state; this is why the step 6 checks must pass before the
+  `settings.json` taken just before it restore the previous state; this is why the item 7 checks must pass before the
   uninstall is offered.
 
 ## Out of scope
 
 - The user's own skills, hooks and `CLAUDE.md` (decision 7).
+- rust-analyzer-lsp, which stays on the marketplace (decision 10).
+- Switching the standalone setups on their machines (decision 11).
 - Updating Claude Code itself (`nix flake update claude-code` can be done at any time, separately).
 - The marketplace registration (`extraKnownMarketplaces`, `known_marketplaces.json`) stays as it is.
