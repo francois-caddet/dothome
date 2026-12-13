@@ -44,7 +44,7 @@ Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac8
 
 1. **Locking at exact revisions while the URLs stay unpinned.**
    - Mechanism: `flake.nix` names the four inputs without a revision. One `nix flake lock` adds them, with `--override-input <name> github:<owner>/<repo>/<rev>` for each.
-   - Why this works, from nix 2.36.0's source (read at the 2.36.0 tag; the installed nix is 2.36.0, `/nix/store/2k0k60h2bzva1ic8smphmppq7d5fi5s3-nix-2.36.0`):
+   - Why this works, from nix 2.36.0's source, read at the 2.36.0 tag (`src/libflake/flake.cc` and `src/nix/flake.cc`). The installed nix was 2.36.0 when this plan was written (`/nix/store/2k0k60h2bzva1ic8smphmppq7d5fi5s3-nix-2.36.0`); Task 6 step 1 confirms it again before the lock is touched.
      - In `src/libflake/flake.cc`, an input overridden on the command line gets the **flake.nix** reference written as its lock node's `original`: `auto ref = (input2.ref && inputIsOverride) ? *input2.ref : *input.ref;` then `make_ref<LockedNode>(lockedRef, ref, ...)`. The override URL is used only when flake.nix gives no reference. The source comment calls such overrides "sticky unless you use --no-write-lock-file".
      - An existing lock entry is reused only when its original matches flake.nix and there is no command-line override. So a later plain `nix flake lock` keeps the entry, and `nix flake update <name>` re-resolves it from the unpinned URL.
      - `nix flake lock --help` says `--override-input` "implies --no-write-lock-file". That holds while the arguments are parsed. `CmdFlakeLock::run()` (and `CmdFlakeUpdate::run()`) in `src/nix/flake.cc` then set `lockFlags.writeLockFile = true`, so `nix flake lock` does write the lock.
@@ -1150,15 +1150,22 @@ EOF
 - Modify: `flake.nix` (the `inputs` block)
 - Modify: `flake.lock`
 
-- [ ] **Step 1: Save today's lock and run the red check**
+- [ ] **Step 1: Confirm the nix version, save today's lock, and run the red check**
 
+Point 1 rests on nix 2.36.0's source, so the installed nix must be that version before the lock is touched.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "Task 6: the installed nix is 2.36.0, the version whose source point 1 cites" -- bash -c 'v=$(nix --version) || exit 2; echo "$v"; [ "$v" = "nix (Nix) $1" ] && { echo "PASS: nix $1"; exit 0; }; echo "FAIL: expected nix (Nix) $1"; exit 1' _ 2.36.0
+"$R/scripts/run-check.sh" "$L" "control: the version check sees another version" --expect 1 -- bash -c 'v=$(nix --version) || exit 2; echo "$v"; [ "$v" = "nix (Nix) $1" ] && { echo "PASS: nix $1"; exit 0; }; echo "FAIL: expected nix (Nix) $1"; exit 1' _ 0.0.0
 git -C "$R" show HEAD:flake.lock > "$M/reference/dothome-flake.lock.before-inputs"
 cmp "$M/reference/dothome-flake.lock.before-inputs" "$R/flake.lock" && echo "saved copy equals the working lock"
 "$R/scripts/run-check.sh" "$L" "red: the four inputs are not locked yet" --expect 1 -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 --rev claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3
 ```
-Expected: FAIL, four lines "… is not in …flake.lock", then `as expected`.
+Expected:
+1. `nix (Nix) 2.36.0`, then PASS. Another version stops the work and goes to the user: point 1 was read in the 2.36.0 source.
+2. The control: FAIL, then `as expected`.
+3. "saved copy equals the working lock".
+4. The red check: FAIL, four lines "… is not in …flake.lock", then `as expected`.
 
 - [ ] **Step 2: Add the inputs to `flake.nix`**
 
