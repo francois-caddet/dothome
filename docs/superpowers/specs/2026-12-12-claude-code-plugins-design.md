@@ -188,13 +188,14 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       `settings.json` are unchanged (decisions 6 and 7).
     - Proposed after checking, for the user's approval.
     - **Findings go to the user before any fix.** Chosen by the user, 2026-12-13, with this meaning and scope:
-      - **Meaning:** Claude reports the findings to the user at once, each with its file, line and claim. It changes no
-        code to address them unless the user asks, and otherwise goes on with what it was doing. Its work does not
-        stop.
+      - **Meaning:** Claude reports the findings to the user at once, each with its file, line, claim and Claude's
+        reading of it. It changes no code and no commit to address them unless the user asks, and otherwise goes on
+        with what it was doing. Its work does not stop.
       - **Rewritten:** the plugin's fixed framing texts (fact 15). Their instruction to address the findings becomes
-        the new text: "Report these findings to the user now, each with its file, line and what it claims. Do not
-        change any code or any commit to address them unless the user asks you to. Then continue with the user's
-        original request, or keep waiting for their reply." "Any commit" covers the amend and rebase that the
+        the new text: "Report these findings to the user now, each with its file, line, what it claims and your
+        reading of it. Do not change any code or any commit to address them unless the user asks you to. Then
+        continue with the user's original request, or keep waiting for their reply." "Any commit" covers the amend
+        and rebase that the
         live-key suggestions ask for. What is replaced in each text:
         - each `rewakeMessage` in `hooks/hooks.json`: the whole value;
         - the findings preamble, in `hooks/llm.py` and `hooks/review_api.py`: from "Address each" to the end of the
@@ -307,6 +308,9 @@ soon after the switch keeps that window short.
        - A copy holds the tracked files and the working tree's modified files, so that the snapshot's hashing cost
          is real (`capture_git_baseline` runs `git add -u` on a throwaway index, `hooks/diffstate.py` lines
          691-711). It leaves out ignored files such as build outputs, and free disk space is checked before copying.
+       - A plain file copy changes every file's inode and ctime, so `git add -u` would hash every tracked file again
+         at each prompt and overstate the time. The copy is therefore either a clone plus the modified files, or
+         refreshed once with `git status` before timing; the report says which.
        - The report says whether the file cache was warm or cold for each time.
 3. security-guidance becomes a derivation, like ralph-loop:
    - It is a copy of `plugins/security-guidance` whose hooks all run with `ENABLE_STOP_REVIEW=0`.
@@ -316,7 +320,9 @@ soon after the switch keeps that window short.
    - The commit reviewer runs the Claude Code that home-manager installs, named explicitly (for example through
      `SG_AGENTIC_CLI_PATH`), not found by the plugin's fixed paths or `PATH` (fact 15).
    - The fixed framing texts are rewritten as decision 12 says. The derivation fails if a text it rewrites is not
-     found exactly as expected. In `hooks/hooks.json`, every `rewakeMessage` must equal the new text after the patch.
+     found exactly as expected, matched in its source form: the `review_api.py` preamble and `CONTINUATION_SUFFIX`
+     are each split over adjacent string literals. In `hooks/hooks.json`, every `rewakeMessage` must equal the new
+     text after the patch.
    - The UserPromptSubmit hook is kept, dropped or given a time limit, as the user chose at item 2.
    - The derivation fails if the upstream files no longer have the shape the patch expects, so an upstream change
      cannot leave a hook running another Python, the end-of-turn review back on, or an old instruction in place.
@@ -326,15 +332,17 @@ soon after the switch keeps that window short.
 5. security-guidance checks (decision 12):
    - **Before the switch, on the built plugin:**
      - Every hook command reaches the Nix Python with `ENABLE_STOP_REVIEW=0`, and `claude_agent_sdk` imports in that
-       Python. It also imports with a foreign `PYTHONPATH` that holds a planted `claude_agent_sdk` raising on import.
-       As a positive control, the same `PYTHONPATH` given to an unprotected Python must make the import fail.
+       Python. It also imports with a foreign `PYTHONPATH` that holds a planted `claude_agent_sdk` raising a
+       distinctive error on import. As a positive control, the same Nix Python run without the protection, with the
+       same `PYTHONPATH`, must fail with that planted error, not with a plain "module not found".
      - `ensure_agent_sdk.py`, run with a scratch data folder, reports outcome 0 (`NOOP_SYSTEM`) and creates nothing.
      - The end-of-turn review is shown off by its own gate: skip reason 50, or the log line "Stop hook:
        ENABLE_STOP_REVIEW=0". This is not shown by an earlier exit such as missing credentials. It is run with a
        dummy key and `ANTHROPIC_BASE_URL` pointing at a closed local port, so no model can be reached even if the
        gate were broken.
-     - The built plugin holds none of the old framing texts, and the new text is where each one was. A planted
-       change to one of the upstream texts makes the derivation fail.
+     - The built plugin holds none of the old framing texts, and the new text is where each one was. This is checked
+       on the strings as Python loads them (the modules imported and their texts compared), and on `hooks.json` with
+       a JSON reader. A planted change to one of the upstream texts makes the derivation fail.
    - **After the switch:** a first new session that edits a file, so that the SessionStart and the PostToolUse
      install paths both run (the plugin's PostToolUse hooks for shell commands fire only on git commit, git push
      and `gt`). It creates no `agent-sdk-*` entry, searched recursively under `~/.claude/plugins/data/` and
@@ -343,12 +351,21 @@ soon after the switch keeps that window short.
      - The commit adds a source file with a planted, obvious vulnerability that is not a key, so that the model
        review has a finding to report. A live key would be reported by the local key search without any model
        review.
-     - It runs with `SG_AGENTIC_NO_RACE=1`, so that the single-request review cannot start in the race.
-     - The evidence shows the agent review produced the result, not a fallback: the hook's metrics show
-       `race_winner: 1` and no `agentic_fallback` key (`security_reminder_hook.py` lines 1804 and 2575-2590), and
-       the structured result of the investigation is dumped with `SG_AGENTIC_DEBUG_DIR` (`llm.py` lines 2772-2779).
-       A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also run
-       the inner Claude Code.
+     - It runs with `SG_AGENTIC_NO_RACE=1`, so that the single-request review cannot start in a race. With the race
+       off, the plugin sets no time limit of its own: only Claude Code's limit on the hook applies. The scratch
+       repository is kept tiny, and the time the review took is recorded.
+     - The evidence shows the agent review produced the result, not a fallback (chosen by the user, 2026-12-13):
+       - the hook's metrics show `agentic: true` and no `agentic_fallback` key (`security_reminder_hook.py` lines
+         2575-2595; `llm.py` sets `agentic` at line 2520, and none of its fallback returns carry it);
+       - the investigation dump written with `SG_AGENTIC_DEBUG_DIR` (`llm.py` lines 2772-2779) has a
+         "---structured---" part that is not `<none>`. The dump file alone proves nothing: it is also written when
+         the investigation returns nothing and the review falls back.
+       - The metrics exist only in the hook's output (`emit_metrics`, then `write_hook_output` in `hooks/_base.py`),
+         not in the plugin's `log.txt`. They are read from Claude Code's debug output (its `--debug-file` option and
+         its "Hooks: Found sync response" lines, read in the program, not run). As a positive control, the metrics of
+         another hook, such as an Edit's, must appear in the same file.
+       - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
+         run the inner Claude Code.
      - The finding reaches Claude with the new framing.
      - Whether the inner reviewer loads the 14 linked plugins is recorded.
      - If it fails, the work stops and the user decides.
