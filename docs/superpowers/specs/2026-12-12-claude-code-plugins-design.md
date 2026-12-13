@@ -79,6 +79,32 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 13. home-manager's settings merge keeps no lasting backup: its snapshot is deleted when the merge ends
     (`modules/lib/generators.nix`, `mkImpureConfigMerger`).
 14. nixpkgs `c555305` has Claude Code 2.1.332; the sadjow flake has 2.1.337.
+15. security-guidance at `claude-plugins-official` `c976f697` (the head on 2026-12-13; read 2026-12-13, from its
+    `README.md` and `hooks/`):
+    - It has four checks:
+      - pattern warnings when Claude edits or writes a file;
+      - a model review of the diff each time Claude finishes a turn (the Stop hook);
+      - an agent review after each `git commit` and `git push` that Claude runs;
+      - a local search of committed lines for live keys.
+    - The two model reviews run on the newest Opus by default and cost the user's tokens or subscription usage on top
+      of the session (README line 166). Commits and pushes get at most 20 reviews each, per session, per hour.
+    - `ENABLE_STOP_REVIEW=0` turns off only the end-of-turn review (README switch table).
+    - Every hook starts through `hooks/sg-python.sh`, which runs the first working interpreter among `python3.13` down
+      to `python3.10`, then `python3`.
+    - The SessionStart hook runs `ensure_agent_sdk.py`. It does nothing when `claude_agent_sdk` imports in that
+      interpreter (`_sdk_on_syspath`, checked before any install). Otherwise it creates a virtualenv in the plugin's
+      data folder and installs the latest SDK there with pip, in the background of the session.
+    - `ENABLE_STOP_REVIEW=0` alone does not stop that install: only turning off all model reviews does
+      (`llm_reviews_switched_off` in `hooks/_base.py`).
+    - The plugin writes a debug log to `~/.claude/security/log.txt`. Its hooks report usage numbers in their output,
+      which Claude Code may add to its telemetry.
+16. nixpkgs `c555305` has `python3Packages.claude-agent-sdk` 0.2.180, for Python 3.12 to 3.14:
+    - It is built from Anthropic's source tag and is in cache.nixos.org. Upstream's latest is 0.2.192; nixpkgs master
+      on 2026-12-13 also has 0.2.180.
+    - Built from source, it has no bundled `claude` (its `_bundled` folder holds only a `.gitignore`). The SDK then
+      runs the `claude` found on `PATH` (`_find_cli` in `subprocess_cli.py`).
+    - Every name the plugin imports from the SDK exists in 0.2.180. This was read, not run.
+    - The claude-code flake provides no SDK, at `1d5632bc` or at its head `7039c3c`.
 
 ## Decisions
 
@@ -107,6 +133,14 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     files in other repositories or risking two servers in one project. Chosen by the user.
 11. **The standalone setups `fcaddet` and `f_caddet` are only built here**, to prove the shared module evaluates for
     them. Switching them on their machines is outside this design. Chosen by the user.
+12. **security-guidance, from step 2: the end-of-turn review off, the commit and push review on, the SDK from Nix.**
+    - The user wants the commit and push review whatever its token cost, and not the end-of-turn review (fact 15).
+      The pattern warnings and the key search stay on. Chosen by the user.
+    - The SDK is `python3Packages.claude-agent-sdk` from dothome's nixpkgs (fact 16). Nothing is installed with pip
+      or into a virtualenv.
+    - The setting and the interpreter apply to this plugin's hooks only. The user's `python3`, `PATH` and
+      `settings.json` are unchanged (decisions 6 and 7).
+    - Proposed after checking, for the user's approval.
 
 ## Design
 
@@ -186,9 +220,27 @@ soon after the switch keeps that window short.
      was renamed or removed between 5.0.5 and the new version;
    - whether the 11 Anthropic plugins and ralph-loop are still at `plugins/<name>` and still self-contained, and
      whether ralph-loop's two scripts still start with `#!/bin/bash` (otherwise the patch derivation fails, by design);
-   - whether any manifest asks for a Claude Code newer than 2.1.337.
-3. Then the same build checks, push (after asking), `nix flake update home-fcaddet`, the user's switch, and a new
+   - whether any manifest asks for a Claude Code newer than 2.1.337;
+   - for security-guidance (decision 12): whether its hooks still all start through `hooks/sg-python.sh`, the SDK
+     version nixpkgs gives against upstream's latest, and the facts of fact 15 as read at the new revision.
+3. security-guidance becomes a derivation, like ralph-loop:
+   - It is a copy of `plugins/security-guidance` whose hooks all run with `ENABLE_STOP_REVIEW=0`.
+   - They run under a Python from dothome's nixpkgs that has `claude-agent-sdk`, whatever interpreters are on `PATH`.
+   - The derivation fails if the upstream files no longer have the shape the patch expects, so an upstream change
+     cannot leave a hook running another Python, or the end-of-turn review back on.
+   - The commit reviewer runs the Claude Code that home-manager installs.
+   - How the patch reaches every hook is settled in the plan.
+4. Then the same build checks, push (after asking), `nix flake update home-fcaddet`, the user's switch, and a new
    session confirming the skills under their names.
+5. security-guidance checks (decision 12):
+   - **Before the switch, on the built plugin:** every hook command reaches the Nix Python with
+     `ENABLE_STOP_REVIEW=0`, and `claude_agent_sdk` imports in that Python. `ensure_agent_sdk.py`, run with a scratch
+     data folder, finds the SDK and installs nothing. The end-of-turn review does not run; this is shown without a
+     model call.
+   - **After the switch:** the first new session creates no `agent-sdk-*` entry, either in
+     `~/.claude/plugins/data/` or in `~/.claude/security/`.
+   - **Once:** a commit review runs to its end with the Nix SDK, in a scratch repository. It costs one review. If it
+     cannot be made to work with SDK 0.2.180, the work stops and the user decides.
 
 ### Step 3: serena
 
