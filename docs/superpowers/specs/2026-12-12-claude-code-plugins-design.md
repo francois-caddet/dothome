@@ -98,6 +98,15 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       (`llm_reviews_switched_off` in `hooks/_base.py`).
     - The plugin writes a debug log to `~/.claude/security/log.txt`. Its hooks report usage numbers in their output,
       which Claude Code may add to its telemetry.
+    - The commit and push review runs in the background. It wakes Claude with its findings, and its texts tell Claude
+      to act on them:
+      - the `rewakeMessage` of its hooks, 6 times in `hooks/hooks.json`: "address or acknowledge the findings below,
+        then continue";
+      - the findings preamble, "Address each, or briefly note why it doesn't apply", followed by a "Suggested fix" per
+        finding: in `_format_vulns_guidance` in `hooks/llm.py` (line 1795), which `security_reminder_hook.py` also uses
+        on the commit path, and in `format_findings` in `hooks/review_api.py` (lines 387-393).
+
+      The search that found these was not exhaustive. Claude Code treats hook output as feedback from the user.
 16. nixpkgs `c555305` has `python3Packages.claude-agent-sdk` 0.2.180, for Python 3.12 to 3.14:
     - It is built from Anthropic's source tag and is in cache.nixos.org. Upstream's latest is 0.2.192; nixpkgs master
       on 2026-12-13 also has 0.2.180.
@@ -141,6 +150,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - The setting and the interpreter apply to this plugin's hooks only. The user's `python3`, `PATH` and
       `settings.json` are unchanged (decisions 6 and 7).
     - Proposed after checking, for the user's approval.
+    - **Findings go to the user before any fix.** Every text the plugin sends Claude with review findings that tells it
+      to act on them (fact 15) is rewritten to say: report these findings to the user and wait for the user's decision
+      before changing any code. The rule itself is in the user's global `CLAUDE.md` ("Findings of an automated review
+      go to the user before any fix"); the rewrite removes the contradicting instruction at its source. Chosen by the
+      user, 2026-12-13.
 
 ## Design
 
@@ -229,6 +243,9 @@ soon after the switch keeps that window short.
    - The derivation fails if the upstream files no longer have the shape the patch expects, so an upstream change
      cannot leave a hook running another Python, or the end-of-turn review back on.
    - The commit reviewer runs the Claude Code that home-manager installs.
+   - The texts that tell Claude to act on findings are rewritten (decision 12). Before the patch is written, the plan
+     reads the code at the new revision for every such text, not only those fact 15 lists. The derivation fails if a
+     text it rewrites is not found exactly as expected.
    - How the patch reaches every hook is settled in the plan.
 4. Then the same build checks, push (after asking), `nix flake update home-fcaddet`, the user's switch, and a new
    session confirming the skills under their names.
@@ -236,7 +253,8 @@ soon after the switch keeps that window short.
    - **Before the switch, on the built plugin:** every hook command reaches the Nix Python with
      `ENABLE_STOP_REVIEW=0`, and `claude_agent_sdk` imports in that Python. `ensure_agent_sdk.py`, run with a scratch
      data folder, finds the SDK and installs nothing. The end-of-turn review does not run; this is shown without a
-     model call.
+     model call. The built plugin holds none of the old instructions to act on findings, and the new text is where
+     each one was; a planted change to one of the upstream texts makes the derivation fail.
    - **After the switch:** the first new session creates no `agent-sdk-*` entry, either in
      `~/.claude/plugins/data/` or in `~/.claude/security/`.
    - **Once:** a commit review runs to its end with the Nix SDK, in a scratch repository. It costs one review. If it
