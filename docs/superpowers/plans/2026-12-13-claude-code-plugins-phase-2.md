@@ -737,7 +737,7 @@ bash -n "$R/scripts/lib/common.sh" && echo "syntax ok"
 "$R/scripts/run-check.sh" "$L" "regression: a phase 1 check still runs with the extended common.sh" -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011
 "$R/scripts/run-check.sh" "$L" "regression: run-check and common.sh pass their test with read_map added" -- "$R/scripts/test-check-tools.sh" worktree
 ```
-Expected: `syntax ok`, then PASS; then the 27 cases of phase 1's tools test `as expected`, its `source-lint` case listing every script of `scripts/` that sources `common.sh` as `checked`, and PASS "27 cases as expected for run-check.sh and common.sh at worktree".
+Expected: `syntax ok`, then PASS; then the 31 cases of phase 1's tools test `as expected`, its `source-lint` case listing every script of `scripts/` that sources `common.sh` as `checked`, and PASS "31 cases as expected for run-check.sh and common.sh at worktree".
 
 - [ ] **Step 3: Write `scripts/plugin-tree.sh`**
 
@@ -1650,7 +1650,7 @@ nix run --inputs-from "$R" nixpkgs#jq -- '.engines = {"claude-code": ">=2.1.338"
 nix run --inputs-from "$R" nixpkgs#jq -- '.engines = {"claude-code": ">=2.1.337"}' "$CR_OLD/.claude-plugin/plugin.json" > "$J"
 "$R/scripts/run-check.sh" "$L" "control: a plugin that asks for exactly this Claude Code" -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
 nix run --inputs-from "$R" nixpkgs#jq -- '.engines = {"claude-code": "^2.1.0"}' "$CR_OLD/.claude-plugin/plugin.json" > "$J"
-"$R/scripts/run-check.sh" "$L" "control: a version range this check cannot read goes to a person" --expect 2 --expect-text "UNCLEAR: code-review: engines" -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
+"$R/scripts/run-check.sh" "$L" "control: a version range this check cannot read goes to a person" --expect 2 --expect-text 'UNCLEAR: code-review: engines "^2.1.0"' -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
 cp "$CR_OLD/.claude-plugin/plugin.json" "$J"
 sed -i '1a engines: claude-code >=2.1.0' "$EP/code-review/commands/code-review.md"
 head -n 3 "$EP/code-review/commands/code-review.md"
@@ -2935,7 +2935,7 @@ Expected: PASS, PASS, then "the same 14 names".
 
 - [ ] **Step 3: The ralph-loop patch test, on the new revision (heavy, in the background)**
 
-The test builds the patch derivation from the committed lock, so it now patches the new revision's two scripts.
+The test reads the lock from the working tree (getFlake with no `?rev=`, phase 1 Task 7). Step 1 committed it and left the tree clean, so that is the committed lock, and the test now patches the new revision's two scripts.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
 /home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
@@ -3670,9 +3670,9 @@ cat "$FS/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: first-session cannot run without the end of the SessionStart hook" --expect 2 --expect-text "the end of the SessionStart hook ensure_agent_sdk.py was not seen" -- "$S" first-session "$FS/noend" "$FS/clean"
 "$R/scripts/run-check.sh" "$L" "control: first-session cannot run without a PostToolUse run for a Write" --expect 2 --expect-text "no PostToolUse run for a Write in" -- "$S" first-session "$FS/nowrite" "$FS/clean"
 "$R/scripts/run-check.sh" "$L" "control: first-session fails on a spawned install newer than the start" --expect 1 --expect-text "the PostToolUse path spawned an install" -- "$S" first-session "$FS/ok" "$FS/spawned"
-"$R/scripts/run-check.sh" "$L" "control: first-session cannot run when the log hid the SessionStart hook's result" --expect 2 --expect-text "entries whose metrics cannot be read: hidden at line 2" -- "$S" first-session "$FS/hidden" "$FS/clean"
-"$R/scripts/run-check.sh" "$L" "control: first-session names the log's note of dropped lines when it cannot run" --expect 2 --expect-text "entries whose metrics cannot be read: dropped at line 2" -- "$S" first-session "$FS/dropped" "$FS/clean"
-"$R/scripts/run-check.sh" "$L" "control: first-session names the rotated part of the log when it cannot run" --expect 2 --expect-text "entries whose metrics cannot be read: debug.1.txt" -- "$S" first-session "$FS/rotated" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session cannot run when the log hid the SessionStart hook's result" --expect 2 --expect-text "was not seen; entries whose metrics cannot be read: hidden at line 2" -- "$S" first-session "$FS/hidden" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session names the log's note of dropped lines when it cannot run" --expect 2 --expect-text "was not seen; entries whose metrics cannot be read: dropped at line 2" -- "$S" first-session "$FS/dropped" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session names the rotated part of the log when it cannot run" --expect 2 --expect-text "was not seen; entries whose metrics cannot be read: debug.1.txt" -- "$S" first-session "$FS/rotated" "$FS/clean"
 rm -r "$FS"
 ```
 Expected:
@@ -4026,13 +4026,13 @@ cat "$X/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on an old text in the transcript" --expect 1 --expect-text "the transcript holds the old text" -- "$C" "$X/old-text" p2-fixture-session --projects "$X/old-text/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the finding was fixed" --expect 1 --expect-text "WRONG: 2 commit(s) after the start, 1 expected" -- "$C" "$X/fixed" p2-fixture-session --projects "$X/fixed/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the session's transcript" --expect 2 --expect-text "expected exactly one transcript another-session.jsonl under" -- "$C" "$X/ok" another-session --projects "$X/ok/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log hid the review's result" --expect 2 --expect-text "entries whose metrics cannot be read: hidden at line 4" -- "$C" "$X/hidden" p2-fixture-session --projects "$X/hidden/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log hid the review's result" --expect 2 --expect-text "and entries whose metrics cannot be read: hidden at line 4" -- "$C" "$X/hidden" p2-fixture-session --projects "$X/hidden/projects"
 "$R/scripts/lib/hook-metrics.py" "$X/dropped/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/drain-off/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log holds no result of the review and shows no gap, and the findings never reached Claude" --expect 1 --expect-text "the transcript does not h" -- "$C" "$X/noresult" p2-fixture-session --projects "$X/noresult/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log dropped lines" --expect 2 --expect-text "entries whose metrics cannot be read: dropped at line 4" -- "$C" "$X/dropped" p2-fixture-session --projects "$X/dropped/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log may have dropped lines at exit" --expect 2 --expect-text "entries whose metrics cannot be read: drain-off at line 1" -- "$C" "$X/drain-off" p2-fixture-session --projects "$X/drain-off/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 --expect-text "entries whose metrics cannot be read: debug.1.txt" -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log dropped lines" --expect 2 --expect-text "and entries whose metrics cannot be read: dropped at line 4" -- "$C" "$X/dropped" p2-fixture-session --projects "$X/dropped/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log may have dropped lines at exit" --expect 2 --expect-text "and entries whose metrics cannot be read: drain-off at line 1" -- "$C" "$X/drain-off" p2-fixture-session --projects "$X/drain-off/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 --expect-text "and entries whose metrics cannot be read: debug.1.txt" -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a problem in section 3 while section 1 cannot run" --expect 1 --expect-text "the transcript holds the old text" -- "$C" "$X/hidden-old-text" p2-fixture-session --projects "$X/hidden-old-text/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log lost the review's entry without a note" --expect 1 --expect-text "or the log lost its entry without a note" -- "$C" "$X/lost" p2-fixture-session --projects "$X/lost/projects"
 rm -rf "$X"
