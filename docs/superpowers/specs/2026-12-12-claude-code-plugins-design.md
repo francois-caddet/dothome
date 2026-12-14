@@ -324,7 +324,8 @@ soon after the switch keeps that window short.
      - huggingface-skills' other skill files (55 files, 11,488 lines when counted on 2026-12-13, mostly references
        about its own tools) are read where a word search points. A contradiction there worded in a way the search
        does not catch may be missed;
-     - the scripts of superpowers' skills whose output reaches Claude or its subagents count as texts too, read whole.
+     - the scripts of superpowers' skills that print instructions to Claude or a subagent count as texts too, read
+       whole.
        In 7.1.0 they are executing-plans' `scripts/task-start` and `scripts/task-done`, and
        subagent-driven-development's `scripts/task-brief`, `scripts/review-package`, `scripts/sdd-repo` and
        `scripts/sdd-workspace`; for example, `task-brief` lines 210-212 print "Its Global Constraints bind this task";
@@ -408,17 +409,30 @@ soon after the switch keeps that window short.
          the investigation returns nothing and the review falls back.
        - The metrics exist only in the hook's output (`emit_metrics`, then `write_hook_output` in `hooks/_base.py`),
          not in the plugin's `log.txt`. They are read from Claude Code's debug output (its `--debug-file` option).
-         Claude Code 2.1.337 logs each command hook's result there as a line "Hook <name> (<event>) <outcome>:"
-         followed by the hook's output: its stdout alone when it succeeded with nothing on stderr, otherwise its
-         "stdout:" and "stderr:" parts. It does so whether the hook ran in the foreground, in the background, or in
-         the background with a wake-up (`asyncRewake`), as the commit review does. Nothing is logged for a hook that
-         succeeded with no output, and an output over 4,000,000 characters is replaced by a notice. Read in the
-         program, not run.
+         Read in Claude Code 2.1.337's program, not run:
+         - Each command hook's result is logged as a message "Hook <name> (<event>) <outcome>:", then a newline and
+           the hook's output. It is logged whether the hook ran in the foreground, in the background, or in the
+           background with a wake-up (`asyncRewake`), as the commit review does.
+         - The output is the hook's stdout alone when the outcome is "success" and stderr is empty. Otherwise it is a
+           "stdout:" part and a "stderr:" part, each present only when not empty. An outcome "error" adds " status
+           code N" after the colon when the exit code is known, and is logged at level ERROR; other outcomes at level
+           DEBUG.
+         - Nothing is logged for a hook that succeeded with no output; an output over 4,000,000 characters is replaced
+           by a notice.
+         - The file holds one entry per line, `<time> [<LEVEL>] <message>`. A message that spans several lines, as
+           each of these that carries output does, is stored as a single JSON string, so the reader decodes it
+           before looking for the metrics.
+         - The commit review that finds something, as the planted one must, writes its metrics to stdout and its
+           findings to stderr and exits 2 (`security_reminder_hook.py` lines 2681-2690 at `c976f697`). So the target
+           entry reads "Hook <name> (PostToolUse) error: status code 2", level ERROR, with the metrics in its
+           "stdout:" part. A review with no finding exits 0 and takes the success form.
          - The first form of this item named the "Hooks: Found sync response" lines; a hook with a wake-up never
            reaches them, so a working review would have been reported as failed. Corrected by the user's decision
            on 2026-12-14, after the third review of the phase 2 plan.
          - As a positive control, the metrics of another hook, such as an Edit's, must appear in the same file, read
-           the same way.
+           the same way. That control has the success form only, so the reader is also shown, before the paid run,
+           to find the metrics in a planted entry of the error form above, and to report none in an entry without
+           them.
        - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
          run the inner Claude Code.
      - The finding reaches Claude with the new framing.
