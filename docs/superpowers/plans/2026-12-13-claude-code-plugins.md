@@ -2402,9 +2402,47 @@ Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's 
 1. **Before the disable (Tasks 12 to 14):**
    - The user runs `sudo nixos-rebuild switch --rollback`.
    - In `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec.
-   - In dothome, `git revert` the commits, on the branch `claude-code-plugins`, after the branch check of rule 6. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+   - In dothome, revert this plan's ten commits, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The disable (Task 15):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`.
 3. **The uninstall (Task 16):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`.
+
+**The reverts (stage 1).** One revert per commit, newest first, for the ten commits of this plan: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block finds each commit on the branch by its subject and needs exactly one. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+[ -z "$(git -C "$R" status --porcelain)" ] || { echo "COULD NOT RUN: the working tree is not clean; nothing is reverted"; git -C "$R" status --porcelain; exit 2; }
+for S in \
+  'feat(scripts): the after-switch checks, and plugin-action for the marketplace entries' \
+  'feat(claude-code): Claude Code and 14 plugins from home-manager' \
+  'feat(claude-code): ralph-loop with #!/usr/bin/env bash on its two scripts' \
+  'test(claude-code): the ralph-loop patch test, before the patch' \
+  'feat(flake): pin claude-code and the plugin sources as inputs' \
+  'feat(scripts): check-claude-install, where Claude Code comes from' \
+  'feat(scripts): plugin-details, capture and compare plugin component inventories' \
+  'feat(scripts): compare-plugins, file-by-file comparison of plugin folders' \
+  'feat(scripts): check-lock-pins, where a flake.lock pins its inputs' \
+  'feat(scripts): three-outcome check helpers, a logging runner and a build script'; do
+  C=$(git -C "$R" log --format='%H%x09%s' claude-code-plugins | awk -F '\t' -v s="$S" '$2 == s { print $1 }')
+  n=$(printf '%s' "$C" | wc -w)
+  [ "$n" -eq 1 ] || { echo "COULD NOT RUN: $n commit(s) on the branch with the subject '$S', 1 expected; nothing more is reverted"; exit 2; }
+  echo "revert $C $S"
+  git -C "$R" revert --no-commit "$C" || { echo "COULD NOT RUN: git revert --no-commit $C failed; nothing more is reverted"; exit 2; }
+  git -C "$R" diff --cached --stat --summary
+  git -C "$R" commit -m "Revert \"$S\"
+
+This reverts commit $C.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2" || { echo "COULD NOT RUN: the commit of the revert of $C failed; nothing more is reverted"; exit 2; }
+done
+git -C "$R" log -10 --format='%h %s%n%(trailers:only,unfold)'; git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. "on the branch claude-code-plugins".
+2. For each of the ten commits, newest first: "revert <sha> <subject>", the staged change (`--stat --summary`: a commit that created files shows `delete mode` lines for them), and git's line `[claude-code-plugins <sha>] Revert "…"`.
+3. The ten reverts, newest first (the revert of "feat(scripts): three-outcome check helpers, …" on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
+
+A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times, a revert git could not make (a conflict), or a commit that failed. The reverts committed before it stay on the branch.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
