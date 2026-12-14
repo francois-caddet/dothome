@@ -100,7 +100,7 @@ Most new scripts are checks with three outcomes. Three are tools: `run-check.sh`
 | `scripts/lib/common.sh` | Shared helpers, sourced and not executable: three outcomes (a stop before a verdict, by an error or by HUP, INT or TERM, is COULD NOT RUN, and a verdict counts only in the script's own shell), scratch folder, `@FILE` name lists (an empty list is COULD NOT RUN), jq from the locked nixpkgs. |
 | `scripts/run-check.sh` | Runs one check, appends it and its outcome to the log, keeps its status, and handles `--expect` with `--expect-text` for red runs and controls. |
 | `scripts/build-configs.sh` | Builds `fcaddet`, `f_caddet` and optionally the system, from the commit `HEAD` names when it starts, which every nix call names. |
-| `scripts/test-build-configs.sh` | The test of `build-configs.sh`, on scratch repositories with a stand-in `nix`: a tree changed during a build, a dirty tree, a failing `git status`. |
+| `scripts/test-build-configs.sh` | The test of `build-configs.sh`, on scratch repositories with a stand-in `nix`: a tree changed during a build, a dirty tree, a failing `git status`, a `HEAD` that names no commit. |
 | `scripts/test-check-tools.sh` | The test of `run-check.sh` and `common.sh`, on copies in a scratch folder: the expected text, the log, a process left running, signals, verdicts in a subshell, and the source line of every script of `scripts/`. |
 | `scripts/check-lock-pins.sh` | Checks pinned revisions, unpinned originals, follows, absences, and what stayed unchanged since an older lock. |
 | `scripts/compare-plugins.sh` | The byte and mode comparison (open point 5). |
@@ -1050,12 +1050,13 @@ Step 4's fourth control, the dirty tree, runs again in step 13, while the fix of
 
 - [ ] **Step 12: The test of `build-configs.sh`, red against `HEAD`**
 
-`scripts/test-build-configs.sh` runs `build-configs.sh` and `lib/common.sh`, taken from a revision of this repository or from its working tree, in new scratch repositories under its own scratch folder, with a stand-in `nix` first on `PATH`. It never edits, commits or damages anything in dothome: its planted cases (a tree changed during a build, a dirty tree, a damaged index) all happen in those scratch repositories. The stand-in runs each build as the real `nix eval --raw` of the same installable, on a flake whose outputs are the text of its `f.txt`, so each output shows which state of the tree nix read; nothing of dothome is evaluated or built. Each evaluation copies its small scratch repository into the Nix store, as any flake evaluation does, and the whole test takes about a second, so it runs without heavy-job. Its head lists the six cases and their expected results.
+`scripts/test-build-configs.sh` runs `build-configs.sh` and `lib/common.sh`, taken from a revision of this repository or from its working tree, in new scratch repositories under its own scratch folder, with a stand-in `nix` first on `PATH`. It never edits, commits or damages anything in dothome: its planted cases (a tree changed during a build, a dirty tree, a damaged index, a `HEAD` that names no commit) all happen in those scratch repositories. The stand-in runs each build as the real `nix eval --raw` of the same installable, on a flake whose outputs are the text of its `f.txt`, so each output shows which state of the tree nix read; nothing of dothome is evaluated or built. Each evaluation copies its small scratch repository into the Nix store, as any flake evaluation does, and the whole test takes about a second, so it runs without heavy-job. Its head lists the seven cases and their expected results.
 
 Write `scripts/test-build-configs.sh`:
 ```bash
 #!/usr/bin/env bash
-# Test of build-configs.sh: what it builds when the tree changes during a build, and what it does when git status fails.
+# Test of build-configs.sh: what it builds when the tree changes during a build, and what it does when git status fails
+# or HEAD names no commit.
 # It never touches this repository's tree: each case runs in a new scratch repository under its own scratch folder.
 # Usage: test-build-configs.sh REVISION|worktree
 #   build-configs.sh and lib/common.sh are taken from REVISION of this repository, or from its working tree, and copied
@@ -1073,6 +1074,8 @@ Write `scripts/test-build-configs.sh`:
 #   dirty         the tree is dirty from the start: COULD NOT RUN "is not clean", nix never called, no OUT_DIR
 #   status-fails  git status fails (a damaged index; git rev-parse HEAD still works): COULD NOT RUN "git status failed",
 #                 nix never called, no OUT_DIR
+#   no-commit     HEAD names no commit (an unborn branch, nothing tracked, everything ignored, so git status works
+#                 and shows nothing): COULD NOT RUN "git rev-parse HEAD failed", nix never called, no OUT_DIR
 # PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up, or
 # when its change or its damage did not happen, since the case would then test nothing.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
@@ -1162,7 +1165,7 @@ cases=0
 run_case() {  # NAME CHANGE PLANT EXPECTED-STATUS EXPECTED-TEXT [BUILD-CONFIGS ARGUMENT]...
   local name=$1 change=$2 plant=$3 want=$4 text=$5
   shift 5
-  local d=$WORK/case-$name st=0 c0 calls n got wrong=""
+  local d=$WORK/case-$name st=0 c0 calls n got porc wrong=""
   local -a outs=(fcaddet f_caddet)
   if [ $# -gt 0 ]; then outs+=(system system-hm); fi
   cases=$((cases + 1))
@@ -1176,6 +1179,14 @@ run_case() {  # NAME CHANGE PLANT EXPECTED-STATUS EXPECTED-TEXT [BUILD-CONFIGS A
       head -c 20 "$d/repo/.git/index" >"$d/index" && mv "$d/index" "$d/repo/.git/index" || could_not_run "case $name: cannot damage the index"
       if git -C "$d/repo" status --porcelain >/dev/null 2>&1; then could_not_run "case $name: git status still works with the damaged index"; fi
       [ "$(git -C "$d/repo" rev-parse HEAD 2>/dev/null)" = "$c0" ] || could_not_run "case $name: git rev-parse HEAD fails too with the damaged index"
+      ;;
+    unborn)  # a branch with no commit yet, nothing tracked, everything ignored: git status works and shows nothing
+      git -C "$d/repo" symbolic-ref HEAD refs/heads/no-commit && git -C "$d/repo" read-tree --empty \
+        && mkdir -p "$d/repo/.git/info" && printf '*\n' >>"$d/repo/.git/info/exclude" \
+        || could_not_run "case $name: cannot make HEAD name no commit"
+      porc=$(git -C "$d/repo" status --porcelain) || could_not_run "case $name: git status fails with no commit"
+      [ -z "$porc" ] || could_not_run "case $name: git status is not clean with no commit: $porc"
+      if git -C "$d/repo" rev-parse --verify HEAD >/dev/null 2>&1; then could_not_run "case $name: HEAD still names a commit"; fi
       ;;
   esac
   : >"$d/nix.calls"
@@ -1214,6 +1225,7 @@ run_case commit commit none 0 "PASS: built from commit"
 run_case system-edit edit none 0 "PASS: built from commit" --system "path:$WORK/sys" t u --with-this-repo
 run_case dirty none dirty 2 "is not clean"
 run_case status-fails none index 2 "git status failed"
+run_case no-commit none unborn 2 "git rev-parse HEAD failed"
 if [ "${#problems[@]}" -eq 0 ]; then pass "$cases cases as expected for build-configs.sh at $src"; fi
 fail "${#problems[@]} of $cases cases not as expected for build-configs.sh at $src: ${problems[*]}"
 ```
@@ -1224,7 +1236,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 chmod 755 "$R/scripts/test-build-configs.sh"
 git -C "$R" diff --quiet HEAD -- scripts/build-configs.sh scripts/lib/common.sh && echo "build-configs.sh and common.sh in the working tree are those of HEAD"
 git -C "$R" diff "$FIRST" HEAD -- scripts/build-configs.sh | grep '^[-+]'
-"$R/scripts/run-check.sh" "$L" "red: build-configs at HEAD builds a changed tree and passes a failing git status" --expect 1 --expect-text "4 of 6 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails" -- "$R/scripts/test-build-configs.sh" HEAD
+"$R/scripts/run-check.sh" "$L" "red: build-configs at HEAD builds a changed tree and passes a failing git status" --expect 1 --expect-text "5 of 7 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails no-commit" -- "$R/scripts/test-build-configs.sh" HEAD
 ```
 Expected:
 1. "build-configs.sh and common.sh in the working tree are those of HEAD", then four lines: `--- a/scripts/build-configs.sh`, `+++ b/scripts/build-configs.sh`, the old source line after a `-`, and the checked one after a `+`. Anything else stops the work (rule 3): the red run would not test the code the fix changes.
@@ -1235,7 +1247,8 @@ Expected:
    - `WRONG: case system-edit: f_caddet gives 'edited', not 'committed'; system gives 'edited', not 'committed'; system-hm gives 'edited', not 'committed'`;
    - each of these three cases still printed PASS "built from commit <the scratch commit>";
    - `WRONG: case status-fails: status 1, not 2; no "git status failed"; nix was called 2 time(s); …/out was created`. There `git status` printed "fatal: .git/index: index file smaller than expected", the check let it through, and the real nix then failed on the same index, so the script reported a build failure (`FAIL: did not build: fcaddet f_caddet`) where the repository was the problem.
-3. FAIL "4 of 6 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails", then `as expected`.
+   - `WRONG: case no-commit: no "git rev-parse HEAD failed"; …/out was created`. There `git status` showed nothing, the script made the output folder, then `git rev-parse HEAD` failed ("fatal: ambiguous argument 'HEAD': unknown revision …") and `set -e` stopped it: "COULD NOT RUN: build-configs.sh stopped before reaching a verdict (status 128)", with status 2 but no cause named.
+3. FAIL "5 of 7 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails no-commit", then `as expected`.
 
 A COULD NOT RUN (`status 2`, NOT AS EXPECTED) means that the test could not set up a case, or that a case's change or damage did not happen: stop and report it (rule 3).
 
@@ -1273,7 +1286,7 @@ echo "commit: $rev"
 repo="git+file://$REPO_ROOT?rev=$rev"
 ```
 
-`build`, the system build's `--override-input home-fcaddet "$repo"` and the home-manager evaluation all take `$repo`, so every nix call now names the recorded commit. A `git status` that fails is COULD NOT RUN before anything is built; once the builds name the commit, the old check would have let it end in PASS. The clean-tree check stays: the working tree must hold nothing but that commit, as before.
+`build`, the system build's `--override-input home-fcaddet "$repo"` and the home-manager evaluation all take `$repo`, so every nix call now names the recorded commit. A `git status` that fails is COULD NOT RUN before anything is built; once the builds name the commit, the old check would have let it end in PASS. A `HEAD` that names no commit is COULD NOT RUN too, with its cause named and before `OUT_DIR` is made; before, `set -e` stopped the script there with no cause named, after it had made `OUT_DIR`. The clean-tree check stays: the working tree must hold nothing but that commit, as before.
 
 Then:
 ```bash
@@ -1286,7 +1299,7 @@ if [ -e "$M/builds/control-dirty" ]; then echo "WRONG: $M/builds/control-dirty w
 ```
 Expected:
 1. `syntax ok`, then `scripts/build-configs.sh | 14 +++++++++-----` and `1 file changed, 9 insertions(+), 5 deletions(-)`.
-2. The six cases `as expected`. Each build line's URL now ends in `?rev=<the scratch commit>#…`. In `status-fails`, "COULD NOT RUN: git status failed in …" follows git's "fatal: …" line, with no build. Then PASS "6 cases as expected for build-configs.sh at worktree".
+2. The seven cases `as expected`. Each build line's URL now ends in `?rev=<the scratch commit>#…`. In `status-fails`, "COULD NOT RUN: git status failed in …" follows git's "fatal: …" line, with no build. In `no-commit`, "COULD NOT RUN: git rev-parse HEAD failed in …" follows git's "fatal: Needed a single revision", with no build. Then PASS "7 cases as expected for build-configs.sh at worktree".
 3. `COULD NOT RUN: the working tree of /home/francois/Devel/nix/dothome is not clean; only a commit is built`, then `as expected`: the tree holds the uncommitted fix and the new test.
 4. "no folder control-dirty: nothing was created". A WRONG line stops the work (rule 3).
 
@@ -1303,8 +1316,10 @@ fix(scripts): build-configs builds the commit it records, and stops when git sta
 Every nix call of build-configs.sh now names the commit it records at the
 start (git+file://...?rev=<sha>), so an edit or a commit made while it builds
 can no longer change what is built. A git status that fails is now COULD NOT
-RUN instead of passing the clean-tree check. scripts/test-build-configs.sh
-shows both on scratch repositories; it failed before this fix.
+RUN instead of passing the clean-tree check, and a HEAD that names no commit
+is COULD NOT RUN with its cause named, before the output folder is made.
+scripts/test-build-configs.sh shows all three on scratch repositories; it
+failed before this fix.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
@@ -1315,7 +1330,7 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. `create mode 100755 scripts/test-build-configs.sh`, and no mode line for `build-configs.sh`, which stays `100755`. Nothing between the porcelain command and `porcelain-end`.
-2. PASS "6 cases as expected for build-configs.sh at HEAD".
+2. PASS "7 cases as expected for build-configs.sh at HEAD".
 3. `COULD NOT RUN: /home/francois/.local/state/claude-code-plugins-migration/builds exists already; every build gets a new folder`, then `as expected`.
 
 - [ ] **Step 15: The last commit, built pinned, gives the baseline's two paths; step 8's control (heavy, quick once cached)**
@@ -2093,6 +2108,8 @@ Expected:
 5. `COULD NOT RUN: /nonexistent is not a built NixOS system`, then `as expected`.
 6. nix's error, indented, then `COULD NOT RUN: cannot evaluate git+file://…#homeConfigurations.nobody.config.programs.claude-code.enable`, then `as expected`.
 
+Runs 4 and 6 read the working tree on purpose (no `?rev=`): they are the red of the configuration as it is before the module, which Task 8 runs again on the working tree right before its change and turns green there before its commit, and no commit is recorded for them.
+
 - [ ] **Step 3: Commit**
 
 ```bash
@@ -2455,6 +2472,8 @@ CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 ```
 Expected: FAIL `programs.claude-code.enable is false`, then `as expected`.
 
+It reads the working tree on purpose (no `?rev=`), as step 4's green does, so that steps 2 and 3 are the only difference between the red and the green.
+
 - [ ] **Step 2: Write `claude-code.nix`**
 
 ```nix
@@ -2523,6 +2542,8 @@ Expected:
 4. `14`.
 
 A different package path means fact 3 does not hold through this input: stop.
+
+These evaluations read the working tree on purpose (no `?rev=`): the module is evaluated before its commit (step 5), which is why step 3 stages `claude-code.nix`.
 
 - [ ] **Step 5: Commit**
 
@@ -2836,10 +2857,13 @@ Watch the wrapper PID (rule 4). Expected:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
-"$R/scripts/run-check.sh" "$L" "item 2: the system's home-manager installs Claude Code" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/declared-system.txt" -- --override-input home-fcaddet "git+file://$R"
+REV=$(cat "$M/builds/item2/commit"); [ -n "$REV" ] || { echo "COULD NOT RUN: no commit recorded in $M/builds/item2/commit"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "item 2: the system's home-manager installs Claude Code" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/declared-system.txt" -- --override-input home-fcaddet "git+file://$R?rev=$REV"
 cmp "$M/reference/declared-plugins.txt" "$M/work/declared-system.txt" && echo "same 14 names in the system"
 ```
 Expected: PASS, and "same 14 names in the system".
+
+The `--override-input` names the commit step 1 built (`?rev=` from its record), so this evaluation reads that commit whatever the working tree holds now; step 1 checked that the tree was clean and that the commit is `HEAD`.
 
 - [ ] **Step 3: The byte comparison with the cache copies (spec item 2), then its positive controls**
 
