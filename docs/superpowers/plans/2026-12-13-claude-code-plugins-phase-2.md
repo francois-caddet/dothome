@@ -246,9 +246,11 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
    - Never name a variable `path`: in zsh it is the `PATH` array.
    - Write `"${REV}:path"` with the braces.
    - In this harness `grep` is ugrep. Counts use `grep -c` on one file at a time.
-2. **Logging.** Every check runs as `scripts/run-check.sh "$L" "<label>" [--expect N] -- <check>`.
+2. **Logging.** Every check runs as `scripts/run-check.sh "$L" "<label>" [--expect N --expect-text TEXT] -- <check>`.
    - A red run or a control states the status it must give with `--expect`: 1 for FAIL, 2 for COULD NOT RUN, and 127 for a script that does not exist yet (bash's status for a missing command, which run-check prints as `COULD NOT RUN (unexpected status)`).
-   - run-check then exits 0 when the outcome is as expected, and 1 with `NOT AS EXPECTED` otherwise.
+   - With `--expect-text` it states a text that only the intended path prints, matched as a fixed string: the reason in that path's own message, never a bare `FAIL` or `COULD NOT RUN`; for a script that does not exist yet, bash's own message, `scripts/<name>: No such file or directory`. A check that stops before that point, or for another reason (a usage error, a missing tool, a crash), then fails the control even with the same status.
+   - run-check then exits 0 when the status is N and the output holds TEXT, and 1 with `NOT AS EXPECTED (…)` otherwise, naming what differed.
+   - The check's output goes to a file first; run-check prints it, and adds it to the log, when the check ends. So a process the check leaves running cannot hold run-check, and a job's log gets the check's output only at its end.
 3. **Stopping.** These outcomes stop the work and go to the user, with the log's last block:
    - FAIL where PASS was expected;
    - COULD NOT RUN;
@@ -258,7 +260,7 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
 4. **Heavy jobs.** Every `nix build` other than a fetch runs under `/home/francois/.claude/skills/heavy-jobs/heavy-job run …` with `--uses cpu`, and the wrapper comes outermost.
    - First run `heavy-job status` and `ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15`.
    - Jobs with an ETA under 30 minutes run with Bash `run_in_background: true`.
-   - Longer jobs run with `--detach --log <file>`, and then a background watcher on the wrapper's PID: `while kill -0 <PID> 2>/dev/null; do sleep 60; done; tail -n 5 <log>`. Also read the log directly about every 10 minutes: a watcher's silence is not a result.
+   - Longer jobs run with `--detach --log <file>`, and then a background watcher on the wrapper's PID: `while kill -0 <PID> 2>/dev/null; do sleep 60; done; tail -n 5 <log>`. Also look at the job directly about every 10 minutes, with `heavy-job status` and the logs the job writes as it goes (`build-configs.sh` writes one per build in its output folder, `<name>.log`): a watcher's silence is not a result. The job's own log gets the check's output only when the check ends (rule 2).
    - The job's outcome is the wrapper's last line, `heavy-job: done, status N`, plus run-check's `outcome:` line.
    - Add `--session <name>` if the running session has a name.
 5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file. `/etc/nixos/flake.lock` is compared with `cmp`, and read only through `check-lock-pins.sh`.
@@ -423,7 +425,7 @@ Expected: "the working lock is the committed one".
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: upstream.sh does not exist yet" --expect 127 -- "$R/scripts/upstream.sh" heads "$R/flake.lock" "$M/work/p2-heads-red.txt" superpowers
+"$R/scripts/run-check.sh" "$L" "red: upstream.sh does not exist yet" --expect 127 --expect-text "scripts/upstream.sh: No such file or directory" -- "$R/scripts/upstream.sh" heads "$R/flake.lock" "$M/work/p2-heads-red.txt" superpowers
 ```
 Expected: bash's "No such file or directory" for `upstream.sh`, then `outcome: status 127, COULD NOT RUN (unexpected status), as expected`.
 
@@ -446,7 +448,7 @@ Expected: bash's "No such file or directory" for `upstream.sh`, then `outcome: s
 # Network reads only. No credential prompt is ever shown: with GIT_TERMINAL_PROMPT=0 alone, git still opened an
 # ssh-askpass dialog for a repository that asked for credentials (measured 2026-12-13), so the askpass variables and
 # the credential helper are emptied too; a repository that asks is COULD NOT RUN.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
 check_lock() {
@@ -534,7 +536,6 @@ cmd_trees() {
   [ ! -e "$out" ] || could_not_run "$out exists already"
   command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
   expand_names "$@"
-  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
   make_workdir
   : >"$WORK/map"
   for n in "${NAMES[@]}"; do
@@ -620,9 +621,9 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 U=$R/scripts/upstream.sh; B4=$M/reference/phase-2/dothome-flake.lock.before
 "$R/scripts/run-check.sh" "$L" "control: the upstream heads of the three plugin inputs" -- "$U" heads "$B4" "$M/work/p2-heads-control.txt" superpowers claude-plugins-official huggingface-skills
 cat "$M/work/p2-heads-control.txt"
-"$R/scripts/run-check.sh" "$L" "control: an input the lock does not have" --expect 2 -- "$U" heads "$B4" "$M/work/p2-heads-none.txt" no-such-input
-"$R/scripts/run-check.sh" "$L" "control: a repository that asks for credentials stops at once, with no prompt" --expect 2 -- "$U" heads "$M/work/p2-lock-bad-owner.json" "$M/work/p2-heads-none.txt" superpowers
-"$R/scripts/run-check.sh" "$L" "control: heads never overwrites its output" --expect 2 -- "$U" heads "$B4" "$M/work/p2-heads-control.txt" superpowers
+"$R/scripts/run-check.sh" "$L" "control: an input the lock does not have" --expect 2 --expect-text "no-such-input is not a root input of" -- "$U" heads "$B4" "$M/work/p2-heads-none.txt" no-such-input
+"$R/scripts/run-check.sh" "$L" "control: a repository that asks for credentials stops at once, with no prompt" --expect 2 --expect-text "git ls-remote https://github.com/no-such-owner-0x7f/superpowers failed (status" -- "$U" heads "$M/work/p2-lock-bad-owner.json" "$M/work/p2-heads-none.txt" superpowers
+"$R/scripts/run-check.sh" "$L" "control: heads never overwrites its output" --expect 2 --expect-text "p2-heads-control.txt exists already" -- "$U" heads "$B4" "$M/work/p2-heads-control.txt" superpowers
 ls "$M/work/p2-heads-none.txt" 2>&1
 "$R/scripts/run-check.sh" "$L" "control: a tagged revision shows its tag" -- "$U" tags "$M/work/p2-lock-tagged-rev.json" superpowers
 "$R/scripts/run-check.sh" "$L" "the tags of phase 1's revisions" -- "$U" tags "$B4" superpowers claude-plugins-official huggingface-skills
@@ -650,9 +651,9 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt; U=$R/scripts/upstream.sh; B4=$P2/dothome-flake.lock.before
 "$R/scripts/run-check.sh" "$L" "the plugin folders at phase 1's revisions" -- "$U" trees "$B4" "$P2/trees-old.map" "@$D"
 cat "$P2/trees-old.map"
-"$R/scripts/run-check.sh" "$L" "control: a NAR hash that differs from the lock" --expect 1 -- "$U" trees "$M/work/p2-lock-bad-nar.json" "$M/work/p2-map-none.map" superpowers
-"$R/scripts/run-check.sh" "$L" "control: a plugin folder that does not exist" --expect 1 -- "$U" trees "$B4" "$M/work/p2-map-none.map" code-review no-such-plugin
-"$R/scripts/run-check.sh" "$L" "control: trees never overwrites a map" --expect 2 -- "$U" trees "$B4" "$P2/trees-old.map" code-review
+"$R/scripts/run-check.sh" "$L" "control: a NAR hash that differs from the lock" --expect 1 --expect-text "has NAR hash" -- "$U" trees "$M/work/p2-lock-bad-nar.json" "$M/work/p2-map-none.map" superpowers
+"$R/scripts/run-check.sh" "$L" "control: a plugin folder that does not exist" --expect 1 --expect-text "WRONG: no-such-plugin: no folder plugins/no-such-plugin in the claude-plugins-official input" -- "$U" trees "$B4" "$M/work/p2-map-none.map" code-review no-such-plugin
+"$R/scripts/run-check.sh" "$L" "control: trees never overwrites a map" --expect 2 --expect-text "trees-old.map exists already" -- "$U" trees "$B4" "$P2/trees-old.map" code-review
 ls "$M/work/p2-map-none.map" 2>&1
 ```
 Expected:
@@ -697,7 +698,7 @@ Expected: `create mode 100755 scripts/upstream.sh`, then the commit line.
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: plugin-tree.sh does not exist yet" --expect 127 -- "$R/scripts/plugin-tree.sh" changes "$M/reference/phase-2/trees-old.map" "$M/reference/phase-2/trees-old.map"
+"$R/scripts/run-check.sh" "$L" "red: plugin-tree.sh does not exist yet" --expect 127 --expect-text "scripts/plugin-tree.sh: No such file or directory" -- "$R/scripts/plugin-tree.sh" changes "$M/reference/phase-2/trees-old.map" "$M/reference/phase-2/trees-old.map"
 ```
 Expected: bash's "No such file or directory" for `plugin-tree.sh`, then `outcome: status 127, COULD NOT RUN (unexpected status), as expected`.
 
@@ -733,8 +734,9 @@ Then check that the phase 1 scripts still work with the changed file:
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
 bash -n "$R/scripts/lib/common.sh" && echo "syntax ok"
 "$R/scripts/run-check.sh" "$L" "regression: a phase 1 check still runs with the extended common.sh" -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011
+"$R/scripts/run-check.sh" "$L" "regression: run-check and common.sh pass their test with read_map added" -- "$R/scripts/test-check-tools.sh" worktree
 ```
-Expected: `syntax ok`, then PASS.
+Expected: `syntax ok`, then PASS; then the 27 cases of phase 1's tools test `as expected`, its `source-lint` case listing every script of `scripts/` that sources `common.sh` as `checked`, and PASS "27 cases as expected for run-check.sh and common.sh at worktree".
 
 - [ ] **Step 3: Write `scripts/plugin-tree.sh`**
 
@@ -787,7 +789,7 @@ Expected: `syntax ok`, then PASS.
 #     Each --quote TEXT must be on an entry's "N. Plugin text, line" line in that file's section: a passage quoted
 #     only on a pointer line is not found. FAIL lists each problem: TWICE, MISSING, EXTRA, NO VERDICT, QUOTE NOT
 #     FOUND, BAD POINTER LINE, BAD POINTER RANGE, NO SEARCH LINE, WRONG NO HIT, UNCOVERED.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
 # front_name FILE prints the "name:" value of FILE's front matter (the block between a first line "---" and the next
@@ -1232,8 +1234,8 @@ SP_OLD=$(awk '$1 == "superpowers" { print $2 }' "$P2/trees-old.map"); HF_OLD=$(a
 "$R/scripts/run-check.sh" "$L" "names: huggingface-skills at phase 1's revision" -- "$T" names "$HF_OLD"
 cp -r "$CR_OLD" "$M/work/p2-tree-plant"; chmod -R u+w "$M/work/p2-tree-plant"
 nix run --inputs-from "$R" nixpkgs#jq -- '.skills = "./elsewhere"' "$CR_OLD/.claude-plugin/plugin.json" > "$M/work/p2-tree-plant/.claude-plugin/plugin.json"
-"$R/scripts/run-check.sh" "$L" "control: a manifest with its own component paths is refused" --expect 2 -- "$T" names "$M/work/p2-tree-plant"
-"$R/scripts/run-check.sh" "$L" "control: a folder without a manifest is refused" --expect 2 -- "$T" names "$M/work"
+"$R/scripts/run-check.sh" "$L" "control: a manifest with its own component paths is refused" --expect 2 --expect-text "component paths this reader does not follow" -- "$T" names "$M/work/p2-tree-plant"
+"$R/scripts/run-check.sh" "$L" "control: a folder without a manifest is refused" --expect 2 --expect-text "no .claude-plugin/plugin.json in" -- "$T" names "$M/work"
 ```
 Expected:
 1. superpowers: 19 lines, then PASS "19 component line(s) …":
@@ -1260,9 +1262,9 @@ rm -r "$M/work/p2-sp-plant/skills/brainstorming"
 mkdir "$M/work/p2-sp-plant/skills/x-planted"
 printf '%s\n' '---' 'name: x-planted-alias' 'description: planted for a control' '---' 'Planted.' > "$M/work/p2-sp-plant/skills/x-planted/SKILL.md"
 awk -v p="$M/work/p2-sp-plant" '$1 == "superpowers" { $2 = p } { print }' "$P2/trees-old.map" > "$M/work/p2-plant.map"
-"$R/scripts/run-check.sh" "$L" "control: a removed skill and an added one are reported" --expect 1 -- "$T" changes "$P2/trees-old.map" "$M/work/p2-plant.map"
+"$R/scripts/run-check.sh" "$L" "control: a removed skill and an added one are reported" --expect 1 --expect-text "removed: skill brainstorming" -- "$T" changes "$P2/trees-old.map" "$M/work/p2-plant.map"
 head -n 13 "$P2/trees-old.map" > "$M/work/p2-short.map"
-"$R/scripts/run-check.sh" "$L" "control: two maps of different plugins are refused" --expect 2 -- "$T" changes "$P2/trees-old.map" "$M/work/p2-short.map"
+"$R/scripts/run-check.sh" "$L" "control: two maps of different plugins are refused" --expect 2 --expect-text "do not name the same plugins" -- "$T" changes "$P2/trees-old.map" "$M/work/p2-short.map"
 ```
 Expected:
 1. 14 lines "NAME: unchanged (n lines)", then PASS "none of the 14 plugins changed".
@@ -1280,7 +1282,7 @@ Expected:
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; T=$R/scripts/plugin-tree.sh
 "$R/scripts/run-check.sh" "$L" "the names a session shows before the update" -- "$T" session-names "$P2/trees-old.map" "$P2/session-names-old.txt"
 wc -l < "$P2/session-names-old.txt"; grep -c -F '|' "$P2/session-names-old.txt"; grep -F '|' "$P2/session-names-old.txt"
-"$R/scripts/run-check.sh" "$L" "control: session-names never overwrites its output" --expect 2 -- "$T" session-names "$P2/trees-old.map" "$P2/session-names-old.txt"
+"$R/scripts/run-check.sh" "$L" "control: session-names never overwrites its output" --expect 2 --expect-text "session-names-old.txt exists already" -- "$T" session-names "$P2/trees-old.map" "$P2/session-names-old.txt"
 ```
 Expected:
 1. PASS "68 names for 14 plugins written to …".
@@ -1297,8 +1299,8 @@ Expected:
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; T=$R/scripts/plugin-tree.sh
 printf 'Use %s:%s, then %s:%s, or %s:%s.\n' superpowers writing-plans superpowers no-such-skill hookify writing-hookify-rules > "$M/work/p2-cited-plant.md"
 "$R/scripts/run-check.sh" "$L" "cited: the plugin skills CLAUDE.md cites exist at phase 1's revisions" -- "$T" cited "$P2/trees-old.map" /home/francois/.claude/CLAUDE.md
-"$R/scripts/run-check.sh" "$L" "control: a cited name that does not exist is reported" --expect 1 -- "$T" cited "$P2/trees-old.map" "$M/work/p2-cited-plant.md"
-"$R/scripts/run-check.sh" "$L" "control: a file that cannot be read" --expect 2 -- "$T" cited "$P2/trees-old.map" /nonexistent-p2-file
+"$R/scripts/run-check.sh" "$L" "control: a cited name that does not exist is reported" --expect 1 --expect-text "NOT FOUND: superpowers:no-such-skill" -- "$T" cited "$P2/trees-old.map" "$M/work/p2-cited-plant.md"
+"$R/scripts/run-check.sh" "$L" "control: a file that cannot be read" --expect 2 --expect-text "cannot read /nonexistent-p2-file" -- "$T" cited "$P2/trees-old.map" /nonexistent-p2-file
 ```
 Expected:
 1. "ok: superpowers:writing-plans", then PASS "3 citation(s) of 1 name(s), all present".
@@ -1325,9 +1327,9 @@ printf '%s\n' 'echo planted' > "$SP/hooks/x-planted-hook.sh"
 cat "$M/work/p2-texts.txt"
 "$R/scripts/run-check.sh" "$L" "control: --search-docs and --whole change how a text is read" -- "$T" texts --search-docs superpowers --whole superpowers skills/x-planted/planted.py "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts-opts.txt"
 cat "$M/work/p2-texts-opts.txt"
-"$R/scripts/run-check.sh" "$L" "control: a --whole that names no listed file is refused" --expect 2 -- "$T" texts --whole superpowers skills/x-planted/absent.py "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts-bad.txt"
-"$R/scripts/run-check.sh" "$L" "control: a --search-docs that names no plugin of the maps is refused" --expect 2 -- "$T" texts --search-docs no-such-plugin "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts-bad.txt"
-"$R/scripts/run-check.sh" "$L" "control: texts never overwrites its output" --expect 2 -- "$T" texts "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts.txt"
+"$R/scripts/run-check.sh" "$L" "control: a --whole that names no listed file is refused" --expect 2 --expect-text "names no listed file under skills/ that is not Markdown" -- "$T" texts --whole superpowers skills/x-planted/absent.py "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts-bad.txt"
+"$R/scripts/run-check.sh" "$L" "control: a --search-docs that names no plugin of the maps is refused" --expect 2 --expect-text "--search-docs names no-such-plugin, a plugin the maps do not name" -- "$T" texts --search-docs no-such-plugin "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts-bad.txt"
+"$R/scripts/run-check.sh" "$L" "control: texts never overwrites its output" --expect 2 --expect-text "p2-texts.txt exists already" -- "$T" texts "$P2/trees-old.map" "$M/work/p2-plant.map" "$M/work/p2-texts.txt"
 ```
 Expected:
 1. PASS "0 text(s) new or changed in 0 of 14 plugins (0 read whole, 0 where the search points), written to …/p2-texts-none.txt", then `0`.
@@ -1354,7 +1356,7 @@ printf '%s\n' 'hook superpowers hooks/x-planted-groups.txt' > "$M/work/p2-list-g
 printf '%s\n' 'new superpowers skills/x-planted/absent.md 1 whole' > "$M/work/p2-list-absent.txt"
 "$R/scripts/run-check.sh" "$L" "search: two planted lists" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
 "$R/scripts/run-check.sh" "$L" "control: the search finds a line of each of its eleven groups and of each form of group 6, and not a line of none" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-groups.txt"
-"$R/scripts/run-check.sh" "$L" "control: search cannot run on a list that names a file that does not exist" --expect 2 -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-absent.txt"
+"$R/scripts/run-check.sh" "$L" "control: search cannot run on a list that names a file that does not exist" --expect 2 --expect-text "no file skills/x-planted/absent.md in superpowers's folder" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-absent.txt"
 ```
 Expected:
 1. Two lines, `superpowers skills/x-planted/SKILL.md 6:Keep going without asking.` and `superpowers skills/x-planted/planted.py 2:os.system("pip install planted")`, then PASS "2 line(s) found in 2 of 3 listed file(s)".
@@ -1367,11 +1369,11 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 printf '%s\n' '# Planted report' '' '## Reader: planted' 'CLAUDE.md read: planted.' '' '### superpowers skills/x-planted/SKILL.md' 'Read: lines 1-6.' '1. Plugin text, line 6: "Keep going without asking."' '   Rule, CLAUDE.md lines 1-2: "planted"' '   Conflict: planted.' 'Verdict: 1 contradiction, 0 possible.' '' '### superpowers skills/x-planted/planted.py' 'Read: lines 1-2, where the search points.' 'Pointer lines 2: a planted install, in a control.' 'Verdict: none found.' '' '### superpowers hooks/x-planted-hook.sh' 'Read: lines 1-1.' 'Search: no hit.' 'Verdict: none found.' '' '## Summary' 'Verdict: 1 contradiction in 3 files.' > "$M/work/p2-report.md"
 printf '%s\n' '### superpowers skills/x-planted/SKILL.md' 'Search: no hit.' 'Verdict: none found.' '### superpowers skills/x-planted/SKILL.md' 'Verdict: none found.' '### superpowers hooks/x-planted-hook.sh' 'Read: lines 1-1.' 'Pointer lines all: planted.' '### superpowers skills/z/SKILL.md' 'Verdict: none found.' > "$M/work/p2-report-bad.md"
 "$R/scripts/run-check.sh" "$L" "read-report: a planted report that covers its lists and every line of the search, with its quote" -- "$T" read-report --quote superpowers skills/x-planted/SKILL.md 'Keep going without asking' "$M/work/p2-plant.map" "$M/work/p2-report.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
-"$R/scripts/run-check.sh" "$L" "control: a quote outside its file's section is not found" --expect 1 -- "$T" read-report --quote superpowers skills/x-planted/planted.py 'Keep going' "$M/work/p2-plant.map" "$M/work/p2-report.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
-"$R/scripts/run-check.sh" "$L" "control: a doubled, a missing and an extra section, one without a verdict, and four faults of the search lines" --expect 1 -- "$T" read-report "$M/work/p2-plant.map" "$M/work/p2-report-bad.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
-"$R/scripts/run-check.sh" "$L" "control: a report that cannot be read" --expect 2 -- "$T" read-report "$M/work/p2-plant.map" /nonexistent-p2-report.md "$M/work/p2-list.txt"
+"$R/scripts/run-check.sh" "$L" "control: a quote outside its file's section is not found" --expect 1 --expect-text "QUOTE NOT FOUND: superpowers skills/x-planted/planted.py: Keep going" -- "$T" read-report --quote superpowers skills/x-planted/planted.py 'Keep going' "$M/work/p2-plant.map" "$M/work/p2-report.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
+"$R/scripts/run-check.sh" "$L" "control: a doubled, a missing and an extra section, one without a verdict, and four faults of the search lines" --expect 1 --expect-text "8 problem(s) in" -- "$T" read-report "$M/work/p2-plant.map" "$M/work/p2-report-bad.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
+"$R/scripts/run-check.sh" "$L" "control: a report that cannot be read" --expect 2 --expect-text "cannot read /nonexistent-p2-report.md" -- "$T" read-report "$M/work/p2-plant.map" /nonexistent-p2-report.md "$M/work/p2-list.txt"
 printf '%s\n' '# Planted report' '' '## Reader: planted' 'CLAUDE.md read: planted.' '' '### superpowers skills/x-planted/SKILL.md' 'Read: lines 1-6.' 'Pointer line 6: "Keep going without asking." is only an example here.' 'Verdict: none found.' '' '### superpowers skills/x-planted/planted.py' 'Read: lines 1-2, where the search points.' 'Pointer lines 1-2: the whole file, in one range.' 'Verdict: none found.' '' '### superpowers hooks/x-planted-hook.sh' 'Read: lines 1-1.' 'Search: no hit.' 'Verdict: none found.' > "$M/work/p2-report-pointer.md"
-"$R/scripts/run-check.sh" "$L" "control: a quote on a pointer line is not found, and a pointer range that does not start on a line the search finds is refused" --expect 1 -- "$T" read-report --quote superpowers skills/x-planted/SKILL.md 'Keep going without asking' "$M/work/p2-plant.map" "$M/work/p2-report-pointer.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
+"$R/scripts/run-check.sh" "$L" "control: a quote on a pointer line is not found, and a pointer range that does not start on a line the search finds is refused" --expect 1 --expect-text "3 problem(s) in" -- "$T" read-report --quote superpowers skills/x-planted/SKILL.md 'Keep going without asking' "$M/work/p2-plant.map" "$M/work/p2-report-pointer.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
 ```
 Expected:
 1. PASS "3 listed file(s), each with one section and a verdict in …/p2-report.md; 2 line(s) of the word search accounted for; 1 quote(s) found". Line 6 of the planted `SKILL.md` is in the entry, line 2 of `planted.py` on the pointer line, and the hook file says "Search: no hit."; the `Verdict:` line under `## Summary` belongs to no file's section.
@@ -1431,7 +1433,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: check-plugin-sources.sh does not exist yet" --expect 127 -- "$R/scripts/check-plugin-sources.sh" layout "$M/reference/phase-2/trees-old.map"
+"$R/scripts/run-check.sh" "$L" "red: check-plugin-sources.sh does not exist yet" --expect 127 --expect-text "scripts/check-plugin-sources.sh: No such file or directory" -- "$R/scripts/check-plugin-sources.sh" layout "$M/reference/phase-2/trees-old.map"
 ```
 Expected: bash's "No such file or directory" for `check-plugin-sources.sh`, then `outcome: status 127, COULD NOT RUN (unexpected status), as expected`.
 
@@ -1454,7 +1456,7 @@ Expected: bash's "No such file or directory" for `check-plugin-sources.sh`, then
 #     command or agent, is COULD NOT RUN: a person reads it. "compatibility:" lines are printed for information.
 #   check-plugin-sources.sh first-line FILE EXPECTED
 #     Line 1 of FILE is exactly EXPECTED; a trailing carriage return is a difference.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 problems=0
 ok() { echo "ok: $*"; }
@@ -1619,7 +1621,7 @@ nix run --inputs-from "$R" nixpkgs#jq -- '.name = "code-review-x"' "$CR_OLD/.cla
 echo outside > "$PL/outside.txt"; ln -s ../../outside.txt "$PL/plugins/code-review/up-link"
 printf '%s\n' 'Run ${CLAUDE_PLUGIN_ROOT}/../shared/x.sh first.' > "$PL/plugins/code-review/escape.md"
 echo "code-review $PL/plugins/code-review" > "$M/work/p2-layout-plant.map"
-"$R/scripts/run-check.sh" "$L" "control: five planted layout defects are reported" --expect 1 -- "$S" layout "$M/work/p2-layout-plant.map"
+"$R/scripts/run-check.sh" "$L" "control: five planted layout defects are reported" --expect 1 --expect-text "5 problem(s) in the layout of 1 plugin folder(s)" -- "$S" layout "$M/work/p2-layout-plant.map"
 ```
 Expected:
 1. For each of the 14 plugins: "ok: NAME: its manifest names it NAME" and "ok: NAME: no ${CLAUDE_PLUGIN_ROOT}/.. in its files". For the 12 under `plugins/`, also "ok: NAME: marketplace source ./plugins/NAME" and "ok: NAME: its marketplace entry has description keys only". Then PASS "14 plugin folder(s) self-contained and named as configured (12 marketplace entries read)".
@@ -1641,16 +1643,16 @@ mkdir "$EP"; cp -r "$CR_OLD" "$EP/code-review"; chmod -R u+w "$EP"
 echo "code-review $EP/code-review" > "$M/work/p2-engines-plant.map"
 J=$EP/code-review/.claude-plugin/plugin.json
 nix run --inputs-from "$R" nixpkgs#jq -- '.engines = {"claude-code": ">=2.1.338"}' "$CR_OLD/.claude-plugin/plugin.json" > "$J"
-"$R/scripts/run-check.sh" "$L" "control: a plugin that asks for a newer Claude Code" --expect 1 -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
+"$R/scripts/run-check.sh" "$L" "control: a plugin that asks for a newer Claude Code" --expect 1 --expect-text "WRONG: code-review: asks for Claude Code >=2.1.338, newer than 2.1.337" -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
 nix run --inputs-from "$R" nixpkgs#jq -- '.engines = {"claude-code": ">=2.1.337"}' "$CR_OLD/.claude-plugin/plugin.json" > "$J"
 "$R/scripts/run-check.sh" "$L" "control: a plugin that asks for exactly this Claude Code" -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
 nix run --inputs-from "$R" nixpkgs#jq -- '.engines = {"claude-code": "^2.1.0"}' "$CR_OLD/.claude-plugin/plugin.json" > "$J"
-"$R/scripts/run-check.sh" "$L" "control: a version range this check cannot read goes to a person" --expect 2 -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
+"$R/scripts/run-check.sh" "$L" "control: a version range this check cannot read goes to a person" --expect 2 --expect-text "UNCLEAR: code-review: engines" -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
 cp "$CR_OLD/.claude-plugin/plugin.json" "$J"
 sed -i '1a engines: claude-code >=2.1.0' "$EP/code-review/commands/code-review.md"
 head -n 3 "$EP/code-review/commands/code-review.md"
-"$R/scripts/run-check.sh" "$L" "control: an engines line in front matter goes to a person" --expect 2 -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
-"$R/scripts/run-check.sh" "$L" "control: a VERSION that is not a version" --expect 2 -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.x
+"$R/scripts/run-check.sh" "$L" "control: an engines line in front matter goes to a person" --expect 2 --expect-text "UNCLEAR: code-review: commands/code-review.md: engines: claude-code >=2.1.0" -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.337
+"$R/scripts/run-check.sh" "$L" "control: a VERSION that is not a version" --expect 2 --expect-text "VERSION must be numbers separated by dots, not 2.1.x" -- "$S" engines "$M/work/p2-engines-plant.map" 2.1.x
 ```
 Expected:
 1. 14 lines "ok: NAME: asks for no Claude Code version", and one line "information: huggingface-skills: skills/transformers.js/SKILL.md: compatibility: …". Then PASS "none of the 14 plugin(s) asks for a Claude Code newer than 2.1.337".
@@ -1668,9 +1670,9 @@ RL_OLD=$(awk '$1 == "ralph-loop" { print $2 }' "$P2/trees-old.map")
 "$R/scripts/run-check.sh" "$L" "first-line: phase 1's ralph-loop Stop hook" -- "$S" first-line "$RL_OLD/hooks/stop-hook.sh" '#!/bin/bash'
 printf '#!/bin/bash\r\necho planted\n' > "$M/work/p2-crlf.sh"
 printf '#!/usr/bin/env bash\necho planted\n' > "$M/work/p2-env.sh"
-"$R/scripts/run-check.sh" "$L" "control: a carriage return at the end of line 1 is a difference" --expect 1 -- "$S" first-line "$M/work/p2-crlf.sh" '#!/bin/bash'
-"$R/scripts/run-check.sh" "$L" "control: another interpreter line is a difference" --expect 1 -- "$S" first-line "$M/work/p2-env.sh" '#!/bin/bash'
-"$R/scripts/run-check.sh" "$L" "control: a missing file" --expect 2 -- "$S" first-line "$M/work/p2-no-such-file.sh" '#!/bin/bash'
+"$R/scripts/run-check.sh" "$L" "control: a carriage return at the end of line 1 is a difference" --expect 1 --expect-text 'not exactly #!/bin/bash' -- "$S" first-line "$M/work/p2-crlf.sh" '#!/bin/bash'
+"$R/scripts/run-check.sh" "$L" "control: another interpreter line is a difference" --expect 1 --expect-text 'not exactly #!/bin/bash' -- "$S" first-line "$M/work/p2-env.sh" '#!/bin/bash'
+"$R/scripts/run-check.sh" "$L" "control: a missing file" --expect 2 --expect-text "COULD NOT RUN: cannot read" -- "$S" first-line "$M/work/p2-no-such-file.sh" '#!/bin/bash'
 ```
 Expected:
 1. PASS "line 1 of …/hooks/stop-hook.sh is exactly #!/bin/bash".
@@ -1708,7 +1710,7 @@ Expected: `create mode 100755 scripts/check-plugin-sources.sh`, then the commit 
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-"$R/scripts/run-check.sh" "$L" "red: compare-plugins.sh has no mapped mode yet" --expect 2 -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" "@$D"
+"$R/scripts/run-check.sh" "$L" "red: compare-plugins.sh has no mapped mode yet" --expect 2 --expect-text "unknown subcommand mapped" -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" "@$D"
 ```
 Expected: COULD NOT RUN "unknown subcommand mapped", then `as expected`.
 
@@ -1718,7 +1720,7 @@ Edit A, in the header comment. Replace:
 ```bash
 #     Each NAME: DIR/NAME (a linked plugin) against the single version folder under the cache's NAME/. The NAMEs
 #     (taken from the configuration) must be exactly the cache's plugins minus the --exclude-cache ones.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 ```
 with:
 ```bash
@@ -1729,7 +1731,7 @@ with:
 #     Each NAME: DIR/NAME against the folder MAP gives for it (one "NAME FOLDER" line per plugin, as upstream.sh trees
 #     writes it). A --patched RELPATH of NAME is compared as tree mode does, the map folder's own copy being the
 #     upstream file. The NAMEs must be exactly the map's names.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 ```
 
 Edit B, at the end of the file. Replace the dispatcher:
@@ -1763,7 +1765,6 @@ cmd_mapped() {
   { [ -n "$root" ] && [ -n "$mapf" ]; } || could_not_run "--linked-root and --map are required"
   [ -d "$root" ] || could_not_run "no folder at $root"
   expand_names "${args[@]}"
-  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
   make_workdir
   read_map "$mapf" ref
   printf '%s\n' "${NAMES[@]}" | LC_ALL=C sort -u >"$WORK/given"
@@ -1819,9 +1820,9 @@ Expected: `syntax ok`.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt; P=$R/scripts/compare-plugins.sh
 "$R/scripts/run-check.sh" "$L" "mapped: the live plugin links equal phase 1's folders, ralph-loop's two scripts patched" -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
-"$R/scripts/run-check.sh" "$L" "control: without --patched, ralph-loop's two scripts differ" --expect 1 -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" "@$D"
-"$R/scripts/run-check.sh" "$L" "control: names that are not the map's are refused" --expect 2 -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" code-review
-"$R/scripts/run-check.sh" "$L" "control: --patched for a plugin that is not in the map is refused" --expect 2 -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" --patched no-such-plugin hooks/x.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "control: without --patched, ralph-loop's two scripts differ" --expect 1 --expect-text "content differs: hooks/stop-hook.sh" -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" "@$D"
+"$R/scripts/run-check.sh" "$L" "control: names that are not the map's are refused" --expect 2 --expect-text "the names given are not the names of" -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" code-review
+"$R/scripts/run-check.sh" "$L" "control: --patched for a plugin that is not in the map is refused" --expect 2 --expect-text "--patched names no-such-plugin, which is not in" -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" --patched no-such-plugin hooks/x.sh "@$D"
 ```
 Expected:
 1. Each plugin's tree-mode output, indented, then "NAME: PASS". Then PASS "14 plugins match the folders of …/trees-old.map". This is the state phase 1 compared with the cache copies, now compared with the fetched trees.
@@ -1864,9 +1865,9 @@ Expected:
 `--reuse` comes first, so the current script only reads a file. It takes the new option as its output file, finds none, and stops without starting a session.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --require yet" --expect 2 -- "$R/scripts/probe-session-skills.sh" --reuse --require "$P2/session-names-old.txt" "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --write yet" --expect 2 -- "$R/scripts/probe-session-skills.sh" --reuse --write "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --debug-file yet" --expect 2 -- "$R/scripts/probe-session-skills.sh" --reuse --debug-file "$M/work/p2-no-debug.txt" "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --require yet" --expect 2 --expect-text "--reuse: no output at --require" -- "$R/scripts/probe-session-skills.sh" --reuse --require "$P2/session-names-old.txt" "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --write yet" --expect 2 --expect-text "--reuse: no output at --write" -- "$R/scripts/probe-session-skills.sh" --reuse --write "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "red: probe-session-skills.sh has no --debug-file yet" --expect 2 --expect-text "--reuse: no output at --debug-file" -- "$R/scripts/probe-session-skills.sh" --reuse --debug-file "$M/work/p2-no-debug.txt" "$M/work/p2-no-probe.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 ```
 Expected: COULD NOT RUN "--reuse: no output at --require", "--reuse: no output at --write" and "--reuse: no output at --debug-file", each followed by `as expected`.
 
@@ -1990,17 +1991,17 @@ The first check starts one headless session: one short model call. The others re
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt; PR=$R/scripts/probe-session-skills.sh
 "$R/scripts/run-check.sh" "$L" "before the update: a new session shows every name of the 14 plugins" -- "$PR" --require "$P2/session-names-old.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 printf '%s %s:%s\n' skill superpowers brainstorming skill superpowers no-such-planted-skill agent huggingface-skills AGENTS > "$M/work/p2-require-plant.txt"
-"$R/scripts/run-check.sh" "$L" "control: a required name the session does not show" --expect 1 -- "$PR" --reuse --require "$M/work/p2-require-plant.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: a required name the session does not show" --expect 1 --expect-text "WRONG: the session shows no skill superpowers:no-such-planted-skill" -- "$PR" --reuse --require "$M/work/p2-require-plant.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 printf 'skill\n' > "$M/work/p2-require-bad.txt"
-"$R/scripts/run-check.sh" "$L" "control: a malformed requirement line" --expect 2 -- "$PR" --reuse --require "$M/work/p2-require-bad.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: a malformed requirement line" --expect 2 --expect-text "p2-require-bad.txt: a line is not" -- "$PR" --reuse --require "$M/work/p2-require-bad.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 "$R/scripts/run-check.sh" "$L" "regression: without --require the probe reads the session as before" -- "$PR" --reuse "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 cp "$P2/probe-before-update.jsonl" "$M/work/p2-write-ok.jsonl"
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_p2plant","name":"Write","input":{"file_path":"/nonexistent/probe-write.txt","content":"OK"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_p2plant","content":"File created"}]}}' >> "$M/work/p2-write-ok.jsonl"
 sed 's/"content":"File created"}/"content":"Permission denied","is_error":true}/' "$M/work/p2-write-ok.jsonl" > "$M/work/p2-write-error.jsonl"
-"$R/scripts/run-check.sh" "$L" "control: --write on a session that wrote no file" --expect 1 -- "$PR" --reuse --write "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: --write on a session that wrote no file" --expect 1 --expect-text "WRONG: the session wrote no file with the Write tool" -- "$PR" --reuse --write "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 "$R/scripts/run-check.sh" "$L" "control: --write on a planted Write done without error" -- "$PR" --reuse --write "$M/work/p2-write-ok.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-"$R/scripts/run-check.sh" "$L" "control: --write on a planted Write that failed" --expect 1 -- "$PR" --reuse --write "$M/work/p2-write-error.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-"$R/scripts/run-check.sh" "$L" "control: --debug-file does not go with --reuse" --expect 2 -- "$PR" --reuse --debug-file "$M/work/p2-no-debug.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: --write on a planted Write that failed" --expect 1 --expect-text "Write calls: 1, done without error: 0" -- "$PR" --reuse --write "$M/work/p2-write-error.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "control: --debug-file does not go with --reuse" --expect 2 --expect-text "--debug-file is for a new session, not for --reuse" -- "$PR" --reuse --debug-file "$M/work/p2-no-debug.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
 ```
 Expected:
 1. As in phase 1's item 7:
@@ -2079,7 +2080,7 @@ A different head is not a stop. Rule 8 applies, and the report says so.
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 revs=(); while IFS= read -r l; do revs+=(--rev "$l"); done < "$P2/heads.txt"
 echo "${#revs[@]} arguments: ${revs[*]}"
-"$R/scripts/run-check.sh" "$L" "red: the lock is not at the upstream heads yet" --expect 1 -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" "${revs[@]}" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --unpinned superpowers --unpinned claude-plugins-official --unpinned huggingface-skills --not-flake superpowers --not-flake claude-plugins-official --not-flake huggingface-skills --same claude-code/nixpkgs=nixpkgs --unchanged-since "$P2/dothome-flake.lock.before" --except superpowers --except claude-plugins-official --except huggingface-skills
+"$R/scripts/run-check.sh" "$L" "red: the lock is not at the upstream heads yet" --expect 1 --expect-text "WRONG: superpowers is locked at" -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" "${revs[@]}" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --unpinned superpowers --unpinned claude-plugins-official --unpinned huggingface-skills --not-flake superpowers --not-flake claude-plugins-official --not-flake huggingface-skills --same claude-code/nixpkgs=nixpkgs --unchanged-since "$P2/dothome-flake.lock.before" --except superpowers --except claude-plugins-official --except huggingface-skills
 ```
 Expected:
 1. `6 arguments: --rev superpowers=… --rev claude-plugins-official=… --rev huggingface-skills=…`.
@@ -2098,7 +2099,7 @@ Expected:
 
 - [ ] **Step 5: Green: the same lock check**
 
-Run the exact commands of step 3 without `--expect 1`, labelled `item 1: the lock at the upstream heads, Claude Code unchanged`.
+Run the exact commands of step 3 without `--expect 1` and its `--expect-text`, labelled `item 1: the lock at the upstream heads, Claude Code unchanged`.
 
 Expected: PASS, with 12 expectations: the four `--rev`, the three `--unpinned`, the three `--not-flake`, the `--same`, and the `--unchanged-since`. The `--except` options belong to `--unchanged-since` and are not counted.
 
@@ -2134,7 +2135,7 @@ Expected: three "… NAR hash … as locked" lines at the new revisions, then PA
 The FAIL is the report: it lists the plugins that changed.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
-"$R/scripts/run-check.sh" "$L" "item 2: what changed in each plugin" --expect 1 -- "$R/scripts/plugin-tree.sh" changes "$P2/trees-old.map" "$P2/trees-new.map"
+"$R/scripts/run-check.sh" "$L" "item 2: what changed in each plugin" --expect 1 --expect-text "of 14 plugins changed" -- "$R/scripts/plugin-tree.sh" changes "$P2/trees-old.map" "$P2/trees-new.map"
 ```
 Expected: FAIL "6 of 14 plugins changed", then `as expected`. In name order:
 1. claude-code-setup, claude-md-management, code-review, code-simplifier, commit-commands, plugin-dev, pr-review-toolkit and skill-creator: "unchanged", with 1, 2, 1, 1, 3, 11, 7 and 1 lines. Here "unchanged" means the same component lines; six of these eight have changed files (fact 6).
@@ -2313,8 +2314,8 @@ If any of these differs, the report says how, next to finding 1. The report give
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-"$R/scripts/run-check.sh" "$L" "red: the session before the update does not show the new names" --expect 1 -- "$R/scripts/probe-session-skills.sh" --reuse --require "$P2/session-names-new.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
-"$R/scripts/run-check.sh" "$L" "red: the live plugin links are not the new folders yet" --expect 1 -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "red: the session before the update does not show the new names" --expect 1 --expect-text "WRONG: the session shows no" -- "$R/scripts/probe-session-skills.sh" --reuse --require "$P2/session-names-new.txt" "$P2/probe-before-update.jsonl" "$M/reference/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+"$R/scripts/run-check.sh" "$L" "red: the live plugin links are not the new folders yet" --expect 1 --expect-text "problem(s) among 14 plugins" -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
 ```
 Expected:
 1. 16 WRONG lines, then "required names: 69, shown: 53", then FAIL, then `as expected`.
@@ -2521,7 +2522,7 @@ No model is called: the hook only takes a git snapshot, and it runs with no cred
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: time-prompt-hook.sh does not exist yet" --expect 127 -- "$R/scripts/time-prompt-hook.sh" census /home/francois "$M/work/p2-census-red.txt"
+"$R/scripts/run-check.sh" "$L" "red: time-prompt-hook.sh does not exist yet" --expect 127 --expect-text "scripts/time-prompt-hook.sh: No such file or directory" -- "$R/scripts/time-prompt-hook.sh" census /home/francois "$M/work/p2-census-red.txt"
 ```
 Expected: `COULD NOT RUN (unexpected status)` with status 127, then `as expected`.
 
@@ -2546,7 +2547,7 @@ Expected: `COULD NOT RUN (unexpected status)` with status 127, then `as expected
 #     with no network (unshare -n -c), ENABLE_STOP_REVIEW=0, and a scratch HOME, state folder and debug log in OUTDIR
 #     (which must not exist; it is kept as the record). Prints each run's wall time and the hook's own "UPS: took"
 #     figures, then their minimum, median and maximum. FAIL when the hook logs that it could not take its baseline.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 BASE_PATH="/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
 
@@ -2701,16 +2702,16 @@ git -C "$W/src" init --quiet
 printf 'a\n' > "$W/src/a"; printf 'b\n' > "$W/src/b"
 git -C "$W/src" add a b; git -C "$W/src" -c user.name=p2 -c user.email=p2@example.invalid -c commit.gpgsign=false commit --quiet -m start
 printf 'a changed\n' > "$W/src/a"; rm "$W/src/b"
-"$R/scripts/run-check.sh" "$L" "control: copy refuses a DEST that exists" --expect 2 -- "$T" copy "$W/src" "$W/exists"
-"$R/scripts/run-check.sh" "$L" "control: copy refuses a folder that is not a work tree" --expect 2 -- "$T" copy "$W/not-a-repo" "$W/copy-x"
-"$R/scripts/run-check.sh" "$L" "control: copy refuses when the free space is too small" --expect 2 -- "$T" copy "$W/src" "$W/copy-x" --factor 100000000000000
+"$R/scripts/run-check.sh" "$L" "control: copy refuses a DEST that exists" --expect 2 --expect-text "/exists exists" -- "$T" copy "$W/src" "$W/exists"
+"$R/scripts/run-check.sh" "$L" "control: copy refuses a folder that is not a work tree" --expect 2 --expect-text "is not in a git work tree" -- "$T" copy "$W/not-a-repo" "$W/copy-x"
+"$R/scripts/run-check.sh" "$L" "control: copy refuses when the free space is too small" --expect 2 --expect-text "not enough free space in" -- "$T" copy "$W/src" "$W/copy-x" --factor 100000000000000
 "$R/scripts/run-check.sh" "$L" "control: copy of the tiny repository" -- "$T" copy "$W/src" "$W/copy"
 git -C "$W/copy" status --porcelain; echo "porcelain-end"
 "$R/scripts/run-check.sh" "$L" "control: two timed runs of the prompt hook in the copy" -- "$T" time "$SG_NEW" "$W/copy" 2 "$W/timing"
-"$R/scripts/run-check.sh" "$L" "control: the hook takes no baseline outside a work tree" --expect 1 -- "$T" time "$SG_NEW" "$W/not-a-repo" 1 "$W/timing-x"
-"$R/scripts/run-check.sh" "$L" "control: time refuses an OUTDIR that exists" --expect 2 -- "$T" time "$SG_NEW" "$W/copy" 1 "$W/timing"
+"$R/scripts/run-check.sh" "$L" "control: the hook takes no baseline outside a work tree" --expect 1 --expect-text "could not take the baseline in" -- "$T" time "$SG_NEW" "$W/not-a-repo" 1 "$W/timing-x"
+"$R/scripts/run-check.sh" "$L" "control: time refuses an OUTDIR that exists" --expect 2 --expect-text "/timing exists; a record is never overwritten" -- "$T" time "$SG_NEW" "$W/copy" 1 "$W/timing"
 "$R/scripts/run-check.sh" "$L" "control: census of the control folder" -- "$T" census "$W" "$W/census.txt"
-"$R/scripts/run-check.sh" "$L" "control: census refuses an OUT that exists" --expect 2 -- "$T" census "$W" "$W/census.txt"
+"$R/scripts/run-check.sh" "$L" "control: census refuses an OUT that exists" --expect 2 --expect-text "/census.txt exists; a record is never overwritten" -- "$T" census "$W" "$W/census.txt"
 rm -rf "$W"
 ```
 Expected:
@@ -2947,8 +2948,8 @@ These checks run hooks with a scratch `HOME`, state folder and data folder. A ho
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: check-security-guidance.sh does not exist yet" --expect 127 -- "$R/scripts/check-security-guidance.sh" installs /home/francois/.claude/plugins/data
-"$R/scripts/run-check.sh" "$L" "red: check-commit-review.sh does not exist yet" --expect 127 -- "$R/scripts/check-commit-review.sh" "$M/work/p2-review-fixtures/ok" p2-fixture-session
+"$R/scripts/run-check.sh" "$L" "red: check-security-guidance.sh does not exist yet" --expect 127 --expect-text "scripts/check-security-guidance.sh: No such file or directory" -- "$R/scripts/check-security-guidance.sh" installs /home/francois/.claude/plugins/data
+"$R/scripts/run-check.sh" "$L" "red: check-commit-review.sh does not exist yet" --expect 127 --expect-text "scripts/check-commit-review.sh: No such file or directory" -- "$R/scripts/check-commit-review.sh" "$M/work/p2-review-fixtures/ok" p2-fixture-session
 ```
 Expected: status 127 twice, each time `as expected`.
 
@@ -3274,7 +3275,7 @@ Expected: `syntax ok`.
 #   check-security-guidance.sh configured FLAKE_ATTR CHOICE
 #     FLAKE_ATTR (a programs.claude-code.plugins.security-guidance) evaluates to the derivation of
 #     claude-code/security-guidance.nix, with its prompt hook set to CHOICE. Nothing is built.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 BASE_PATH="/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
 problems=0
@@ -3594,11 +3595,11 @@ Upstream is what the checks must refuse. The `stop-gate` run is kept off the net
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; S=$R/scripts/check-security-guidance.sh
 SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); PYENV=$(readlink -f "$M/work/p2-hook-python")
-"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance is not patched" --expect 1 -- "$S" changed "$SG_NEW" "$SG_NEW"
-"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance holds the old findings texts" --expect 1 -- "$S" texts "$SG_NEW" "$SG_NEW" keep
-"$R/scripts/run-check.sh" "$L" "red: upstream's hooks take the first python on PATH, with the stop review on" --expect 1 -- "$S" hooks "$SG_NEW" "$PYENV" "$CC/bin/claude"
-"$R/scripts/run-check.sh" "$L" "red: upstream's Stop hook goes past its own switch" --expect 1 -- "$S" stop-gate "$SG_NEW"
-"$R/scripts/run-check.sh" "$L" "red: fcaddet still links upstream security-guidance" --expect 1 -- "$S" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$(cat "$P2/prompt-hook-choice.txt")"
+"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance is not patched" --expect 1 --expect-text "is the same as upstream: the patch did not change it" -- "$S" changed "$SG_NEW" "$SG_NEW"
+"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance holds the old findings texts" --expect 1 --expect-text "sg-texts: verdict FAIL" -- "$S" texts "$SG_NEW" "$SG_NEW" keep
+"$R/scripts/run-check.sh" "$L" "red: upstream's hooks take the first python on PATH, with the stop review on" --expect 1 --expect-text "WRONG: hook 1 (status " -- "$S" hooks "$SG_NEW" "$PYENV" "$CC/bin/claude"
+"$R/scripts/run-check.sh" "$L" "red: upstream's Stop hook goes past its own switch" --expect 1 --expect-text "the Stop hook's skip reason is 9, not 50" -- "$S" stop-gate "$SG_NEW"
+"$R/scripts/run-check.sh" "$L" "red: fcaddet still links upstream security-guidance" --expect 1 --expect-text "not the derivation of claude-code/security-guidance.nix" -- "$S" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$(cat "$P2/prompt-hook-choice.txt")"
 ```
 Expected:
 1. 5 WRONG lines "hooks/… is the same as upstream: the patch did not change it", then FAIL, then `as expected`.
@@ -3624,14 +3625,14 @@ printf '%s\n' 'import json, os' 'os.makedirs(os.path.join(os.environ["CLAUDE_PLU
 : > "$F/silent/hooks/ensure_agent_sdk.py"
 printf '#!/usr/bin/env bash\nexec %q -E "$@"\n' "$PYENV/bin/python3" > "$E/bin/python3"; chmod 755 "$E/bin/python3"
 touch "$I/planted/x-skills-dir/sub/agent-sdk-venv.cooldown"
-"$R/scripts/run-check.sh" "$L" "control: sdk-noop fails on a stand-in that reports BUILT and leaves agent-sdk-venv" --expect 1 -- "$S" sdk-noop "$F/fail"
-"$R/scripts/run-check.sh" "$L" "control: sdk-noop cannot run on a stand-in that reports nothing" --expect 2 -- "$S" sdk-noop "$F/silent"
-"$R/scripts/run-check.sh" "$L" "control: texts cannot run when the modules do not import" --expect 2 -- "$S" texts "$F/silent"
-"$R/scripts/run-check.sh" "$L" "control: hooks cannot run when its positive control fails (a Python that ignores PYTHONPATH)" --expect 2 -- "$S" hooks "$SG_NEW" "$E" "$CC/bin/claude"
+"$R/scripts/run-check.sh" "$L" "control: sdk-noop fails on a stand-in that reports BUILT and leaves agent-sdk-venv" --expect 1 --expect-text "ensure_agent_sdk.py reports outcome 2, 0 expected" -- "$S" sdk-noop "$F/fail"
+"$R/scripts/run-check.sh" "$L" "control: sdk-noop cannot run on a stand-in that reports nothing" --expect 2 --expect-text "ensure_agent_sdk.py reported no outcome" -- "$S" sdk-noop "$F/silent"
+"$R/scripts/run-check.sh" "$L" "control: texts cannot run when the modules do not import" --expect 2 --expect-text "sg-texts.py did not reach a verdict" -- "$S" texts "$F/silent"
+"$R/scripts/run-check.sh" "$L" "control: hooks cannot run when its positive control fails (a Python that ignores PYTHONPATH)" --expect 2 --expect-text "with the planted PYTHONPATH did not fail with the planted error" -- "$S" hooks "$SG_NEW" "$E" "$CC/bin/claude"
 "$R/scripts/run-check.sh" "$L" "control: installs passes on an empty folder and an absent one" -- "$S" installs "$I/empty" "$I/absent"
-"$R/scripts/run-check.sh" "$L" "control: installs finds a planted entry three levels down" --expect 1 -- "$S" installs "$I/empty" "$I/planted"
+"$R/scripts/run-check.sh" "$L" "control: installs finds a planted entry three levels down" --expect 1 --expect-text "1 agent-sdk-* entr(ies)" -- "$S" installs "$I/empty" "$I/planted"
 chmod 000 "$I/locked/inner"
-"$R/scripts/run-check.sh" "$L" "control: installs cannot run on a folder it cannot read" --expect 2 -- "$S" installs "$I/locked"
+"$R/scripts/run-check.sh" "$L" "control: installs cannot run on a folder it cannot read" --expect 2 --expect-text "find could not read all of" -- "$S" installs "$I/locked"
 chmod 700 "$I/locked/inner"; rm -r "$F" "$E" "$I"
 FS=$M/work/p2-first-session-control
 mkdir -p "$FS/ok" "$FS/clean" "$FS/spawned/x-skills-dir"
@@ -3648,13 +3649,13 @@ sed -i '/hook_event=PostToolUse/d' "$FS/nowrite/sg-log.txt"
 cat "$FS/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$FS/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: first-session passes on a stand-in of a good first session" -- "$S" first-session "$FS/ok" "$FS/clean" "$FS/absent"
-"$R/scripts/run-check.sh" "$L" "control: first-session fails when the SessionStart hook reports an install" --expect 1 -- "$S" first-session "$FS/built" "$FS/clean"
-"$R/scripts/run-check.sh" "$L" "control: first-session cannot run without the end of the SessionStart hook" --expect 2 -- "$S" first-session "$FS/noend" "$FS/clean"
-"$R/scripts/run-check.sh" "$L" "control: first-session cannot run without a PostToolUse run for a Write" --expect 2 -- "$S" first-session "$FS/nowrite" "$FS/clean"
-"$R/scripts/run-check.sh" "$L" "control: first-session fails on a spawned install newer than the start" --expect 1 -- "$S" first-session "$FS/ok" "$FS/spawned"
-"$R/scripts/run-check.sh" "$L" "control: first-session cannot run when the log hid the SessionStart hook's result" --expect 2 -- "$S" first-session "$FS/hidden" "$FS/clean"
-"$R/scripts/run-check.sh" "$L" "control: first-session names the log's note of dropped lines when it cannot run" --expect 2 -- "$S" first-session "$FS/dropped" "$FS/clean"
-"$R/scripts/run-check.sh" "$L" "control: first-session names the rotated part of the log when it cannot run" --expect 2 -- "$S" first-session "$FS/rotated" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session fails when the SessionStart hook reports an install" --expect 1 --expect-text "SessionStart: ensure_agent_sdk.py ended with outcome 2, 0 expected" -- "$S" first-session "$FS/built" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session cannot run without the end of the SessionStart hook" --expect 2 --expect-text "the end of the SessionStart hook ensure_agent_sdk.py was not seen" -- "$S" first-session "$FS/noend" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session cannot run without a PostToolUse run for a Write" --expect 2 --expect-text "no PostToolUse run for a Write in" -- "$S" first-session "$FS/nowrite" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session fails on a spawned install newer than the start" --expect 1 --expect-text "the PostToolUse path spawned an install" -- "$S" first-session "$FS/ok" "$FS/spawned"
+"$R/scripts/run-check.sh" "$L" "control: first-session cannot run when the log hid the SessionStart hook's result" --expect 2 --expect-text "entries whose metrics cannot be read: hidden at line 2" -- "$S" first-session "$FS/hidden" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session names the log's note of dropped lines when it cannot run" --expect 2 --expect-text "entries whose metrics cannot be read: dropped at line 2" -- "$S" first-session "$FS/dropped" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session names the rotated part of the log when it cannot run" --expect 2 --expect-text "entries whose metrics cannot be read: debug.1.txt" -- "$S" first-session "$FS/rotated" "$FS/clean"
 rm -r "$FS"
 ```
 Expected:
@@ -3707,7 +3708,7 @@ Expected:
 # usage, a missing input named above, or no jq stops the check at once, before any section, with COULD NOT RUN.
 # Printed, not judged: the review's entry (its line, level, event, outcome and status code), the review's figures, the
 # plugin's log lines, and the inner reviewer's transcripts.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 problems=0
 ok() { echo "ok: $*"; }
@@ -4000,23 +4001,23 @@ for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped
 cat "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/hidden/debug.txt"
-"$R/scripts/run-check.sh" "$L" "control: hook-metrics.py cannot read a file that does not exist" --expect 2 -- "$R/scripts/lib/hook-metrics.py" "$X/no-such-file"
+"$R/scripts/run-check.sh" "$L" "control: hook-metrics.py cannot read a file that does not exist" --expect 2 --expect-text "hook-metrics: cannot read" -- "$R/scripts/lib/hook-metrics.py" "$X/no-such-file"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review passes on a stand-in of a good review" -- "$C" "$X/ok" p2-fixture-session --projects "$X/ok/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the Edit's pattern warning" --expect 2 -- "$C" "$X/no-control" p2-fixture-session --projects "$X/no-control/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a fallback" --expect 1 -- "$C" "$X/fallback" p2-fixture-session --projects "$X/fallback/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the investigation returned nothing" --expect 1 -- "$C" "$X/none-dump" p2-fixture-session --projects "$X/none-dump/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on an old text in the transcript" --expect 1 -- "$C" "$X/old-text" p2-fixture-session --projects "$X/old-text/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the finding was fixed" --expect 1 -- "$C" "$X/fixed" p2-fixture-session --projects "$X/fixed/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the session's transcript" --expect 2 -- "$C" "$X/ok" another-session --projects "$X/ok/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log hid the review's result" --expect 2 -- "$C" "$X/hidden" p2-fixture-session --projects "$X/hidden/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the Edit's pattern warning" --expect 2 --expect-text "control: no hook result in the success form with" -- "$C" "$X/no-control" p2-fixture-session --projects "$X/no-control/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a fallback" --expect 1 --expect-text "the commit review's metrics show no result of the agent" -- "$C" "$X/fallback" p2-fixture-session --projects "$X/fallback/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the investigation returned nothing" --expect 1 --expect-text "none of 1 investigation dump(s) has a structured result" -- "$C" "$X/none-dump" p2-fixture-session --projects "$X/none-dump/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on an old text in the transcript" --expect 1 --expect-text "the transcript holds the old text" -- "$C" "$X/old-text" p2-fixture-session --projects "$X/old-text/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the finding was fixed" --expect 1 --expect-text "WRONG: 2 commit(s) after the start, 1 expected" -- "$C" "$X/fixed" p2-fixture-session --projects "$X/fixed/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the session's transcript" --expect 2 --expect-text "expected exactly one transcript another-session.jsonl under" -- "$C" "$X/ok" another-session --projects "$X/ok/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log hid the review's result" --expect 2 --expect-text "entries whose metrics cannot be read: hidden at line 4" -- "$C" "$X/hidden" p2-fixture-session --projects "$X/hidden/projects"
 "$R/scripts/lib/hook-metrics.py" "$X/dropped/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/drain-off/debug.txt"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log holds no result of the review and shows no gap, and the findings never reached Claude" --expect 1 -- "$C" "$X/noresult" p2-fixture-session --projects "$X/noresult/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log dropped lines" --expect 2 -- "$C" "$X/dropped" p2-fixture-session --projects "$X/dropped/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log may have dropped lines at exit" --expect 2 -- "$C" "$X/drain-off" p2-fixture-session --projects "$X/drain-off/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a problem in section 3 while section 1 cannot run" --expect 1 -- "$C" "$X/hidden-old-text" p2-fixture-session --projects "$X/hidden-old-text/projects"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log lost the review's entry without a note" --expect 1 -- "$C" "$X/lost" p2-fixture-session --projects "$X/lost/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log holds no result of the review and shows no gap, and the findings never reached Claude" --expect 1 --expect-text "the transcript does not h" -- "$C" "$X/noresult" p2-fixture-session --projects "$X/noresult/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log dropped lines" --expect 2 --expect-text "entries whose metrics cannot be read: dropped at line 4" -- "$C" "$X/dropped" p2-fixture-session --projects "$X/dropped/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log may have dropped lines at exit" --expect 2 --expect-text "entries whose metrics cannot be read: drain-off at line 1" -- "$C" "$X/drain-off" p2-fixture-session --projects "$X/drain-off/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 --expect-text "entries whose metrics cannot be read: debug.1.txt" -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a problem in section 3 while section 1 cannot run" --expect 1 --expect-text "the transcript holds the old text" -- "$C" "$X/hidden-old-text" p2-fixture-session --projects "$X/hidden-old-text/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log lost the review's entry without a note" --expect 1 --expect-text "or the log lost its entry without a note" -- "$C" "$X/lost" p2-fixture-session --projects "$X/lost/projects"
 rm -rf "$X"
 ```
 Expected:
@@ -4159,7 +4160,7 @@ Expected: `parses`.
 # review off and SG_AGENTIC_CLI_PATH set. The "keep" copy must also find the SDK without installing anything, and stop
 # its Stop hook at its own switch. Ten planted upstream changes must be refused at build time, and two wrong choices
 # at evaluation time. It builds small derivations and runs hooks: run it through heavy-job (--uses cpu).
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 0 ] || could_not_run "usage: test-security-guidance-patch.sh (no argument)"
 command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
 impl="$REPO_ROOT/claude-code/security-guidance.nix"
@@ -4264,7 +4265,7 @@ Expected: `syntax ok`.
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-"$R/scripts/run-check.sh" "$L" "red: claude-code/security-guidance.nix does not exist yet" --expect 1 -- "$R/scripts/test-security-guidance-patch.sh"
+"$R/scripts/run-check.sh" "$L" "red: claude-code/security-guidance.nix does not exist yet" --expect 1 --expect-text "/home/francois/Devel/nix/dothome/claude-code/security-guidance.nix does not exist" -- "$R/scripts/test-security-guidance-patch.sh"
 ```
 Expected: FAIL "/home/francois/Devel/nix/dothome/claude-code/security-guidance.nix does not exist", then `as expected`.
 
@@ -4600,7 +4601,7 @@ awk -v old="$old" -v new="$new" '$0 == old { print new; n++; next } { print } EN
   >"$M/work/p2-security-guidance-patch.py.mutated"
 cp "$M/work/p2-security-guidance-patch.py.mutated" "$f"
 echo "planted lines: $(grep -c 'TEMPORARY mutation' "$f")"
-"$R/scripts/run-check.sh" "$M/phase-2.log" "mutation $1: the security-guidance patch test with a guard TEMPORARILY disabled" --expect 1 -- "$R/scripts/test-security-guidance-patch.sh"
+"$R/scripts/run-check.sh" "$M/phase-2.log" "mutation $1: the security-guidance patch test with a guard TEMPORARILY disabled" --expect 1 --expect-text "4 problem(s) with the security-guidance patch" -- "$R/scripts/test-security-guidance-patch.sh"
 ```
 Then run the two mutations one after the other, each `heavy-job run` line with Bash `run_in_background: true`, the second only after the first has ended:
 ```bash
@@ -4637,7 +4638,7 @@ This review covers steps 5 to 9: their lines of `$L`, and `git show` of the patc
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
-"$R/scripts/run-check.sh" "$L" "red: fcaddet still links upstream security-guidance (Task 9c)" --expect 1 -- "$R/scripts/check-security-guidance.sh" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$(cat "$P2/prompt-hook-choice.txt")"
+"$R/scripts/run-check.sh" "$L" "red: fcaddet still links upstream security-guidance (Task 9c)" --expect 1 --expect-text "not the derivation of claude-code/security-guidance.nix" -- "$R/scripts/check-security-guidance.sh" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$(cat "$P2/prompt-hook-choice.txt")"
 ```
 Expected: FAIL "… not the derivation of claude-code/security-guidance.nix", then `as expected`.
 
@@ -4780,9 +4781,9 @@ Then the plugin links, with controls:
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 P=$R/scripts/compare-plugins.sh; LR="$(cat "$M/builds/phase-2-local/system-hm.path")/home-files/.claude/skills"
 "$R/scripts/run-check.sh" "$L" "item 3: the built plugin links equal the built folders, ralph-loop's two scripts patched, security-guidance patched" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-built.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
-"$R/scripts/run-check.sh" "$L" "control: without --patched, the built ralph-loop's two scripts differ" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-built.map" "@$D"
-"$R/scripts/run-check.sh" "$L" "control: the built security-guidance is not the upstream folder" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
-"$R/scripts/run-check.sh" "$L" "control: the built plugin links are not phase 1's folders" --expect 1 -- "$P" mapped --linked-root "$LR" --map "$P2/trees-old.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "control: without --patched, the built ralph-loop's two scripts differ" --expect 1 --expect-text "content differs: hooks/stop-hook.sh" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-built.map" "@$D"
+"$R/scripts/run-check.sh" "$L" "control: the built security-guidance is not the upstream folder" --expect 1 --expect-text "content differs: hooks/sg-python.sh" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-new.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
+"$R/scripts/run-check.sh" "$L" "control: the built plugin links are not phase 1's folders" --expect 1 --expect-text "only in reference: agents/code-reviewer.md" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-old.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
 ```
 Expected:
 1. PASS "14 plugins match the folders of …/trees-built.map".
@@ -4898,7 +4899,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 PUSHED=$(cat "$M/builds/phase-2-local/commit")
 revs=(); while IFS= read -r l; do revs+=(--rev "home-fcaddet/$l"); done < "$P2/heads.txt"
 echo "${#revs[@]} arguments: ${revs[*]}"
-"$R/scripts/run-check.sh" "$L" "red: the system lock still has phase 1's dothome" --expect 1 -- "$R/scripts/check-lock-pins.sh" /etc/nixos/flake.lock --rev home-fcaddet="$PUSHED" "${revs[@]}" --rev home-fcaddet/claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --same home-fcaddet/claude-code/nixpkgs=nixpkgs --absent claude-code --unchanged-since "$P2/etc-flake.lock.before" --except home-fcaddet --except home-fcaddet/superpowers --except home-fcaddet/claude-plugins-official --except home-fcaddet/huggingface-skills
+"$R/scripts/run-check.sh" "$L" "red: the system lock still has phase 1's dothome" --expect 1 --expect-text "WRONG: home-fcaddet is locked at" -- "$R/scripts/check-lock-pins.sh" /etc/nixos/flake.lock --rev home-fcaddet="$PUSHED" "${revs[@]}" --rev home-fcaddet/claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --same home-fcaddet/claude-code/nixpkgs=nixpkgs --absent claude-code --unchanged-since "$P2/etc-flake.lock.before" --except home-fcaddet --except home-fcaddet/superpowers --except home-fcaddet/claude-plugins-official --except home-fcaddet/huggingface-skills
 ```
 Expected:
 1. `6 arguments: --rev home-fcaddet/superpowers=… …`.
@@ -4934,11 +4935,11 @@ mkdir "$S" "$M/work/etc-lock-empty"
 echo '{}' > "$S/flake.lock"
 sed '/^export PATH=\/run\/current-system\/sw\/bin$/d' "$E" > "$M/work/etc-lock-backup.no-path.sh"
 grep -c '^export PATH=' "$E"; grep -c '^export PATH=' "$M/work/etc-lock-backup.no-path.sh"
-"$R/scripts/run-check.sh" "$L" "control: without its PATH line the backup script stops on the missing tool under pkexec's PATH" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$M/work/etc-lock-backup.no-path.sh" "$S"
-"$R/scripts/run-check.sh" "$L" "control: a folder without flake.lock stops the backup script" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$M/work/etc-lock-empty"
+"$R/scripts/run-check.sh" "$L" "control: without its PATH line the backup script stops on the missing tool under pkexec's PATH" --expect 2 --expect-text "STOP: cp is not in PATH=" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$M/work/etc-lock-backup.no-path.sh" "$S"
+"$R/scripts/run-check.sh" "$L" "control: a folder without flake.lock stops the backup script" --expect 2 --expect-text "STOP: no flake.lock in" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$M/work/etc-lock-empty"
 "$R/scripts/run-check.sh" "$L" "control: the backup script works on a stand-in under pkexec's PATH" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
 cmp "$S/flake.lock" "$S/flake.lock.bak-claude2" && echo "stand-in backup identical"
-"$R/scripts/run-check.sh" "$L" "control: a second run refuses, the backup exists" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
+"$R/scripts/run-check.sh" "$L" "control: a second run refuses, the backup exists" --expect 2 --expect-text "STOP: flake.lock.bak-claude2 exists already" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
 rm -r "$S" "$M/work/etc-lock-empty"; rm "$M/work/etc-lock-backup.no-path.sh"
 ```
 Expected:
@@ -4970,7 +4971,7 @@ Expected: "the backup is the lock as it was before", and both files `root:root 6
 
 - [ ] **Step 6: Green: the same lock check**
 
-Run the exact commands of step 2 without `--expect 1`, labelled `item 3: the system lock after the update`.
+Run the exact commands of step 2 without `--expect 1` and its `--expect-text`, labelled `item 3: the system lock after the update`.
 
 Expected: PASS, with 8 expectations: the five `--rev`, the `--same`, the `--absent` and the `--unchanged-since`. The `--except` options belong to `--unchanged-since` and are not counted.
 
@@ -5078,7 +5079,7 @@ Expected:
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 mkdir "$P2/details-skills-dir"
 "$R/scripts/run-check.sh" "$L" "item 3: inventories of the 14 updated plugins" -- "$R/scripts/plugin-details.sh" capture "$P2/details-skills-dir" skills-dir "@$D"
-"$R/scripts/run-check.sh" "$L" "item 3: the inventories changed where the plugins' components changed" --expect 1 -- "$R/scripts/plugin-details.sh" compare "$M/reference/details-skills-dir" skills-dir "$P2/details-skills-dir" skills-dir "@$D"
+"$R/scripts/run-check.sh" "$L" "item 3: the inventories changed where the plugins' components changed" --expect 1 --expect-text "superpowers: DIFFERENT components" -- "$R/scripts/plugin-details.sh" compare "$M/reference/details-skills-dir" skills-dir "$P2/details-skills-dir" skills-dir "@$D"
 ```
 Expected:
 1. 14 captures, then PASS.
@@ -5294,7 +5295,7 @@ Then, still before stage 4's new session, the live plugin links are compared wit
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt; P=$R/scripts/compare-plugins.sh
 "$R/scripts/run-check.sh" "$L" "undo, stage 5: the live plugin links equal phase 1's folders again, ralph-loop's two scripts patched" -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" --patched ralph-loop hooks/stop-hook.sh --patched ralph-loop scripts/setup-ralph-loop.sh "@$D"
-"$R/scripts/run-check.sh" "$L" "undo, stage 5, control: without --patched, ralph-loop's two scripts differ" --expect 1 -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" "@$D"
+"$R/scripts/run-check.sh" "$L" "undo, stage 5, control: without --patched, ralph-loop's two scripts differ" --expect 1 --expect-text "content differs: hooks/stop-hook.sh" -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" "@$D"
 ```
 Expected: the results of Task 4, step 3 (its Expected 1 and 2), which compared the same links before the switch. First each plugin's tree-mode output, indented, then "NAME: PASS", then PASS "14 plugins match the folders of …/trees-old.map". Then, for the control, under ralph-loop exactly "content differs: hooks/stop-hook.sh" and "content differs: scripts/setup-ralph-loop.sh", then "ralph-loop: FAIL", the 13 others PASS, FAIL "1 problem(s) among 14 plugins", then `as expected`. A FAIL of the first means links that are not phase 1's: security-guidance's may still be the patched copy, whose hooks start paid reviews (rule 10). That FAIL, a COULD NOT RUN (for example "no folder at … (garbage-collected since the map was written?)") or a control that does not fail as expected stops the undo and goes to the user, and no new session is started.
 
