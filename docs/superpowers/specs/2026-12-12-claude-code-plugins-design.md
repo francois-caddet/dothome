@@ -7,8 +7,8 @@ amendment passed four review rounds and was approved by the user on 2026-12-13 (
 one more report item, asked for by the user on 2026-12-13: new or changed skills, agent prompts, commands and
 hook-injected texts that contradict the user's `CLAUDE.md`. Amended 2026-12-14, as the user decided after the third
 review of the phase 2 plan: in step 2 item 2, which rules the texts are compared with, what is read whole and who
-reads; in step 2 item 5, the log line where the commit review's metrics are read. This form awaits its review and the
-user's approval.
+reads; in step 2 item 5, the log line where the commit review's metrics are read. This amendment passed two review
+rounds and was approved by the user on 2026-12-14 (`e6e7716`).
 
 ## Problem
 
