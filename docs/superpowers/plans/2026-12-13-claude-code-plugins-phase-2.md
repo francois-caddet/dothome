@@ -4745,11 +4745,14 @@ Expected:
 
 - [ ] **Step 2: The built system installs Claude Code, the new plugin folders and the patched security-guidance**
 
+Every evaluation of this step names the commit step 1 built (`?rev=` from `$M/builds/phase-2-local/commit`), so it reads that commit whatever the working tree holds now; step 1 checked that the tree was clean and that the commit is `HEAD`.
+
 First, Claude Code and the plugin names:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
-"$R/scripts/run-check.sh" "$L" "item 3: the system's home-manager installs Claude Code and the same 14 plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/p2-declared-system.txt" -- --override-input home-fcaddet "git+file://$R"
+REV=$(cat "$M/builds/phase-2-local/commit"); [ -n "$REV" ] || { echo "COULD NOT RUN: no commit recorded in $M/builds/phase-2-local/commit"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "item 3: the system's home-manager installs Claude Code and the same 14 plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/p2-declared-system.txt" -- --override-input home-fcaddet "git+file://$R?rev=$REV"
 cmp "$D" "$M/work/p2-declared-system.txt" && echo "the same 14 names"
 "$R/scripts/run-check.sh" "$L" "item 3: Claude Code only from home-manager in the built system" -- "$R/scripts/check-claude-install.sh" toplevel "$(cat "$M/builds/phase-2-local/system.path")" "$CC" francois hm-only
 ```
@@ -4762,9 +4765,10 @@ Then the built security-guidance, as the system evaluates it, and `trees-built.m
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; P2=$M/reference/phase-2
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 A="/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.programs.claude-code.plugins.security-guidance"
-SG_BUILT=$(nix eval --raw "$A" --apply toString --override-input home-fcaddet "git+file://$R")
-PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R")
-CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R")
+REV=$(cat "$M/builds/phase-2-local/commit"); [ -n "$REV" ] || { echo "COULD NOT RUN: no commit recorded in $M/builds/phase-2-local/commit"; exit 2; }
+SG_BUILT=$(nix eval --raw "$A" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV")
+PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV")
+CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R?rev=$REV")
 echo "built: $SG_BUILT"; echo "hook Python: $PYENV"; echo "claude: $CLAUDE"; echo "choice: $(cat "$P2/prompt-hook-choice.txt")"
 [ "$CLAUDE" = "$CC/bin/claude" ] && echo "the reviewer's claude is the home-manager one"
 ls -d "$SG_BUILT/hooks" "$PYENV/bin/python3"
@@ -4796,7 +4800,8 @@ Then the security-guidance checks on the built plugin (spec item 5, before the s
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 S=$R/scripts/check-security-guidance.sh; SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); SG_BUILT=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-built.map")
 A="/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.programs.claude-code.plugins.security-guidance"
-PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R"); CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R")
+REV=$(cat "$M/builds/phase-2-local/commit"); [ -n "$REV" ] || { echo "COULD NOT RUN: no commit recorded in $M/builds/phase-2-local/commit"; exit 2; }
+PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV"); CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R?rev=$REV")
 "$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance differs from upstream only in the files the patch writes" -- "$S" changed "$SG_NEW" "$SG_BUILT"
 "$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance has the new findings texts and the prompt hook chosen" -- "$S" texts "$SG_BUILT" "$SG_NEW" "$(cat "$P2/prompt-hook-choice.txt")"
 "$R/scripts/run-check.sh" "$L" "item 5: every hook of the built security-guidance runs under the hook Python, the stop review off" -- "$S" hooks "$SG_BUILT" "$PYENV" "$CLAUDE"
