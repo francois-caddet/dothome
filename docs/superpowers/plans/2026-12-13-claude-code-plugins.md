@@ -217,11 +217,11 @@ Expected: `drwx------` for `$M`. If `$M` already exists, stop and ask: the folde
 ### Task 1: Shared helpers, the logging runner, the build script, and the baseline build
 
 **Files:**
-- Create: `scripts/lib/common.sh` (step 1; its new version in step 10)
+- Create: `scripts/lib/common.sh` (step 1; its new version in step 10; the stop after a verdict in a subshell in step 17)
 - Create: `scripts/run-check.sh` (step 2; its new version in step 10)
-- Create: `scripts/build-configs.sh` (step 3; its source line in step 10, its fix in step 13)
-- Create: `scripts/test-check-tools.sh` (step 9)
-- Create: `scripts/test-build-configs.sh` (step 12)
+- Create: `scripts/build-configs.sh` (step 3; its source line in step 10, its fix in step 13, its lock refusal in step 20)
+- Create: `scripts/test-check-tools.sh` (step 9; five more cases in step 16)
+- Create: `scripts/test-build-configs.sh` (step 12; one more case in step 19)
 
 **What has run.** Steps 1 to 8 ran on 2026-12-14. Step 5's commit is `2cbe5d5`, with the three files exactly as steps 1 to 3 give them. Step 7's baseline PASSed, `fcaddet` `/nix/store/s6d97zmmwcp001hsbzgrm7vawq65achl-home-manager-generation` and `f_caddet` `/nix/store/55n3zb23gp58wn4kzfscrq419s8mqj2z-home-manager-generation`, and its logs hold no "Git tree … is dirty" warning. Step 8's control FAILed as expected. The code review of `2cbe5d5` then found two defects in `build-configs.sh`:
 1. Every nix call named the repository without a revision, so each one read the working tree as it was at that moment, not the commit recorded at the start. A file edited, or a commit made, while `fcaddet` built changed what `f_caddet`, the system and the home-manager evaluation got, and the script still printed PASS "built from commit <the recorded sha>". Nix 2.36 reads a `git+file` URL without `?rev=` from the working tree, dirty or not (it only warns "Git tree … is dirty"), and one with `?rev=` from that commit; `--override-input` behaves the same.
@@ -241,7 +241,13 @@ It also found, in `run-check.sh` and `lib/common.sh`:
 
 Steps 9 to 15 fix them on the branch, test first, the tools first: every later script sources `common.sh`, and every check runs through `run-check.sh`, so both are final before Task 2. Step 9 writes the test of the two tools and runs it red, step 10 changes them and runs it green, and step 11 commits them and runs step 4's controls of `run-check.sh` again in the new form. Step 12 writes the test of `build-configs.sh` and runs it red, step 13 fixes the script and runs the test green, with step 4's dirty-tree control, and step 14 commits both and runs step 6's control. Step 15 builds that commit pinned, compares it with the baseline, and runs step 8's control.
 
-Steps 1 to 8 below are kept as they ran. Steps 1 to 3 give the files as `2cbe5d5` holds them. The controls of steps 4, 6 and 8 used `2cbe5d5`'s `run-check.sh`, whose `--expect` takes no text: with step 10's `run-check.sh`, those lines stop at its usage check, and steps 11, 13, 14 and 15 give them in the new form.
+Steps 9 to 15 ran on 2026-12-14, as given below. Step 11's commit is `9ec4381` and step 14's `67ba846`. Step 9's red run gave the 25 cases it lists, and step 12's the five; each test then passed, on the working tree and at `HEAD`. Step 15's pinned build of `67ba846` gave the baseline's two paths (`fcaddet: SAME`, `f_caddet: SAME`, no "is dirty" warning), and its control, `control-fail-2`, FAILed as expected. The code review of `67ba846` then found two more defects:
+5. A verdict given in a subshell stopped the script only where `set -e` saw the subshell's status. In a condition (`if v=$(…)`, `x=$(…) || true`, `if ( … )`), after `local`, or in an argument, it ended the subshell alone, and the script went on to a verdict of its own, PASS included.
+6. The two standalone builds of `build-configs.sh` let nix change the lock. At a commit whose `flake.lock` lacks an input that its `flake.nix` declares, nix 2.36 locks that input, writes a new `flake.lock` into the working tree (`git status` shows it as added), although the URL names the commit, and builds: the script printed PASS for a commit that does not build as committed. The system build refused lock changes already.
+
+Steps 16 to 22 fix them in the same way, test first: step 16 adds five cases to the test of `common.sh` and runs it red against `67ba846`, step 17 changes `common.sh` and runs the test green, and step 18 commits both. Step 19 adds a case to the test of `build-configs.sh` and runs it red, step 20 fixes the script and runs the test green, and step 21 commits both. Step 22 builds that commit pinned and compares it with the baseline.
+
+Steps 1 to 15 below are kept as they ran. Steps 1 to 3 give the files as `2cbe5d5` holds them, and steps 9 to 14 the changes that `9ec4381` and `67ba846` hold. The controls of steps 4, 6 and 8 used `2cbe5d5`'s `run-check.sh`, whose `--expect` takes no text: with step 10's `run-check.sh`, those lines stop at its usage check, and steps 11, 13, 14 and 15 give them in the new form.
 
 - [ ] **Step 1: Write `scripts/lib/common.sh`**
 
@@ -1519,6 +1525,456 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 /home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs control (missing system configuration), with its expected text" --eta 5 --uses cpu -- "$R/scripts/run-check.sh" "$L" "control: build-configs reports a failed build" --expect 1 --expect-text "FAIL: did not build: system (logs in" -- "$R/scripts/build-configs.sh" "$M/builds/control-fail-2" --system /etc/nixos no-such-configuration francois
 ```
 Run in the background. Expected: `FAILED system`, `FAIL: did not build: system (logs in …/builds/control-fail-2)`, then `as expected`.
+
+- [ ] **Step 16: Five more cases in the test of `common.sh`, red against `HEAD`**
+
+Defect 5 (see "What has run"). The test gets five cases, each expecting a message that only its intended path prints:
+- `cond-pass`, `cond-fail` and `cond-cnr`: `pass`, `fail` or `could_not_run` given inside a condition (`if v=$(…)`), where `set -e` does not see the subshell's status. Each expects "x.sh stopped: a verdict was given in a subshell or a pipeline", which only the new stop prints, and the refusal that names its own verdict ("which cannot end x.sh: FAIL: inside a condition" for `fail`); and the script must not go on to the `fail` after the condition. The refusal line alone would not do: `67ba846` prints it already, and it repeats the verdict's text.
+- `late-verdict`: a background job gives a verdict while the script's exit trap removes the scratch folder. In the script, a function `chmod` stands in for the `chmod` that the exit trap runs before it removes the folder: it lets the job give its verdict, and waits for that job. The folder must still be removed, and the script must end in COULD NOT RUN, saying so.
+- `usr1-ignored`: a script started with SIGUSR1 ignored, which bash cannot trap then, must stop in COULD NOT RUN, naming it.
+
+The three cond cases and `late-verdict` are COULD NOT RUN when SIGUSR1 is ignored in the shell that runs the test, as the signal cases are for theirs.
+
+With the Edit tool, three edits of `scripts/test-check-tools.sh`.
+
+Edit A, the head's list of the cases of `common.sh`. Replace:
+```bash
+#   subshell-verdict, pipeline-verdict  a verdict there is COULD NOT RUN, and the script does not go on
+```
+with:
+```bash
+#   subshell-verdict, pipeline-verdict  a verdict there is COULD NOT RUN, and the script does not go on
+#   cond-pass, cond-fail, cond-cnr  pass, fail or could_not_run given inside a condition (if v=$(...)), where set -e
+#                 does not see the subshell's status: COULD NOT RUN, which says so, and the script does not go on
+#   late-verdict  a verdict given in a background job while the exit trap removes the scratch folder: the folder is
+#                 still removed, and the script ends in COULD NOT RUN, which says so
+#   usr1-ignored  a script started with SIGUSR1 ignored, which bash cannot trap then: COULD NOT RUN, naming it
+```
+
+Edit B, the end of the head. Replace:
+```bash
+# PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up,
+# and for a signal case whose signal is ignored in this shell (started with nohup, or as a background job of a
+# non-interactive shell): the script under test could not trap it.
+```
+with:
+```bash
+# PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up,
+# for a signal case whose signal is ignored in this shell (started with nohup, or as a background job of a
+# non-interactive shell), and for the cond cases and late-verdict when SIGUSR1 is: the script under test could not
+# trap it.
+```
+
+Edit C, after the case `pipeline-verdict`. Replace:
+```bash
+end pipeline-verdict
+```
+with:
+```bash
+end pipeline-verdict
+
+cond_case() {  # NAME VERDICT WORD: VERDICT given inside a condition, where set -e does not see its subshell's status
+  begin "$1"
+  if ignored USR1; then could_not_run "case $1: SIGUSR1 is ignored in this shell, so the script under test cannot trap it"; fi
+  script "if v=\$($2 \"inside a condition\"); then echo \"went on: then\"; else echo \"went on: else\"; fi; fail \"the script went on after a verdict in a condition\""
+  run_script
+  want 2 "COULD NOT RUN: x.sh stopped: a verdict was given in a subshell or a pipeline"
+  grep -qF "which cannot end x.sh: $3: inside a condition" "$d/out" || wrong+="; no refusal naming $3"
+  ! grep -qF "went on" "$d/out" || wrong+="; the script went on"
+  end "$1"
+}
+cond_case cond-pass pass PASS
+cond_case cond-fail fail FAIL
+cond_case cond-cnr could_not_run "COULD NOT RUN"
+
+begin late-verdict
+if ignored USR1; then could_not_run "case late-verdict: SIGUSR1 is ignored in this shell, so the script under test cannot trap it"; fi
+# In x.sh a function chmod stands in for the chmod that the exit trap runs before it removes the scratch folder: it lets
+# the background job give its verdict while the exit trap runs, and waits for that job.
+script 'make_workdir; echo "$WORK" >"$1"
+( for i in $(seq 100); do if [ -e "$WORK/cleaning" ]; then pass "late, in the background"; fi; sleep 0.05; done; echo "the exit trap did not start within 5 s" ) &
+bg=$!
+chmod() { : >"$WORK/cleaning"; wait "$bg"; command chmod "$@"; }
+pass "the main verdict"'
+run_script "$d/work"
+want 2 "COULD NOT RUN: x.sh stopped: a verdict was given in a subshell or a pipeline"
+grep -qF "which cannot end x.sh: PASS: late, in the background" "$d/out" || wrong+="; no refusal of the late verdict"
+scratch=$(cat "$d/work" 2>/dev/null) || true
+if [ -z "$scratch" ]; then
+  wrong+="; the script did not say where its scratch folder was"
+elif [ -e "$scratch" ]; then
+  wrong+="; its scratch folder $scratch is still there"
+  case ${scratch##*/} in tmp.??????????) rm -rf -- "$scratch" ;; esac
+fi
+end late-verdict
+
+begin usr1-ignored
+script 'pass "loaded"'
+bash -c 'trap "" USR1; exec "$1"' _ "$d/x.sh" >"$d/out" 2>&1 </dev/null || st=$?
+show
+want 2 "COULD NOT RUN: SIGUSR1 is ignored in this shell, so a verdict given in a subshell could not stop x.sh"
+end usr1-ignored
+```
+
+Then run it red against `HEAD`, whose `common.sh` and `run-check.sh` are those of `67ba846`:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; SECOND=67ba846877566acfc2fe59adb504bd0820da5746
+git -C "$R" diff --quiet "$SECOND" HEAD -- scripts/lib/common.sh scripts/run-check.sh && git -C "$R" diff --quiet HEAD -- scripts/lib/common.sh scripts/run-check.sh && echo "common.sh and run-check.sh at HEAD and in the working tree are those of $SECOND"
+git -C "$R" diff --stat -- scripts/
+"$R/scripts/run-check.sh" "$L" "red: common.sh at HEAD goes on after a verdict given in a condition, and runs with SIGUSR1 ignored" --expect 1 --expect-text "5 of 36 cases not as expected for run-check.sh and common.sh at HEAD: cond-pass cond-fail cond-cnr late-verdict usr1-ignored" -- "$R/scripts/test-check-tools.sh" HEAD
+```
+Expected:
+1. "common.sh and run-check.sh at HEAD and in the working tree are those of 67ba846877566acfc2fe59adb504bd0820da5746". Without it, stop (rule 3): the red run would not test the committed version.
+2. `scripts/test-check-tools.sh | 52 ++…--` and `1 file changed, 50 insertions(+), 2 deletions(-)`.
+3. The 31 cases of step 9 `as expected`, `subshell-verdict` and `pipeline-verdict` still ending in "x.sh stopped before reaching a verdict (status 2)"; then `WRONG` for the five new ones:
+   - `cond-pass`, `cond-fail` and `cond-cnr`: the refusal, then "went on: else" and "FAIL: the script went on after a verdict in a condition"; `WRONG: case cond-pass: status 1, not 2; no "COULD NOT RUN: x.sh stopped: a verdict was given in a subshell or a pipeline"; the script went on`, and the same for the two others;
+   - `late-verdict`: "PASS: the main verdict", then the refusal of the late one; `WRONG: case late-verdict: status 0, not 2; no "COULD NOT RUN: x.sh stopped: a verdict was given in a subshell or a pipeline"`;
+   - `usr1-ignored`: "PASS: loaded"; `WRONG: case usr1-ignored: status 0, not 2; no "COULD NOT RUN: SIGUSR1 is ignored in this shell, so a verdict given in a subshell could not stop x.sh"`.
+4. FAIL "5 of 36 cases not as expected for run-check.sh and common.sh at HEAD: cond-pass cond-fail cond-cnr late-verdict usr1-ignored", then `outcome: status 1, FAIL, as expected`.
+
+A COULD NOT RUN (`status 2`, NOT AS EXPECTED) means that a case could not be set up, for example SIGUSR1 ignored in this shell: stop and report it (rule 3).
+
+- [ ] **Step 17: `common.sh` stops the script after a verdict given in a subshell; the test passes**
+
+With the Edit tool, six edits of `scripts/lib/common.sh`.
+
+Edit A, the variables. Replace:
+```bash
+_verdict=""
+_signal=""
+```
+with:
+```bash
+_verdict=""
+_signal=""
+_misplaced=""
+```
+
+Edit B, the start of the exit trap. Replace:
+```bash
+_on_exit() {
+  local status=$?
+```
+with:
+```bash
+_on_exit() {
+  local status=$?
+  # From here a USR1 (see below) only marks the cause: its own trap would end this one before the scratch folder is
+  # removed.
+  trap '_misplaced=1' USR1
+```
+
+Edit C, the exit trap's first message. Replace:
+```bash
+  if [ -n "$_signal" ]; then
+```
+with:
+```bash
+  if [ -n "$_misplaced" ]; then
+    echo "COULD NOT RUN: $(basename "$0") stopped: a verdict was given in a subshell or a pipeline" >&2
+    exit 2
+  fi
+  if [ -n "$_signal" ]; then
+```
+
+Edit D, after the TERM trap. Replace:
+```bash
+trap '_on_signal TERM' TERM
+```
+with:
+```bash
+trap '_on_signal TERM' TERM
+# A verdict given in a subshell or a pipeline sends USR1 to the script's own shell (see _verdict_here), which then stops
+# in COULD NOT RUN. The subshell's own exit cannot stop it where its status is not checked: in a condition
+# (if v=$(...), ... || true), after local, or in an argument.
+trap '_misplaced=1; exit 2' USR1
+```
+
+Edit E, `_verdict_here`. Replace:
+```bash
+# the script would go on, so there it is COULD NOT RUN, which names the verdict it would have given.
+_verdict_here() {
+  if [ "$BASHPID" != "$$" ]; then
+    echo "COULD NOT RUN: verdict in a subshell or a pipeline, which cannot end $(basename "$0"): $*" >&2
+    exit 2
+```
+with:
+```bash
+# the script would go on, so there it is COULD NOT RUN, which names the verdict it would have given, and USR1 stops the
+# script's own shell (see its trap above).
+_verdict_here() {
+  if [ "$BASHPID" != "$$" ]; then
+    echo "COULD NOT RUN: verdict in a subshell or a pipeline, which cannot end $(basename "$0"): $*" >&2
+    kill -s USR1 "$$" 2>/dev/null || true
+    exit 2
+```
+
+Edit F, after `could_not_run`. Replace:
+```bash
+could_not_run() { _verdict_here "COULD NOT RUN: $*"; _verdict=could-not-run; echo "COULD NOT RUN: $*" >&2; exit 2; }
+```
+with:
+```bash
+could_not_run() { _verdict_here "COULD NOT RUN: $*"; _verdict=could-not-run; echo "COULD NOT RUN: $*" >&2; exit 2; }
+# bash cannot trap a signal that was ignored when it started. Without the USR1 trap, a verdict given in a subshell could
+# not stop the script, so the script does not run.
+case $(trap -p USR1) in
+  *_misplaced=1*) ;;
+  *) could_not_run "SIGUSR1 is ignored in this shell, so a verdict given in a subshell could not stop $(basename "$0")" ;;
+esac
+```
+
+Against `67ba846`: `_verdict_here` also sends SIGUSR1 to the script's own shell (in a subshell too, `$$` is that shell's PID) before the subshell exits. The USR1 trap, set with the other traps before `set -euo pipefail`, marks the cause and exits 2, through the exit trap, which prints "x.sh stopped: a verdict was given in a subshell or a pipeline". The subshell sends the signal before it exits, so bash has it when it sees the subshell end, and runs the trap before the next command, in a condition too. After a subshell or a pipeline, that line replaces the "x.sh stopped before reaching a verdict (status 2)" that `set -e` gave. The exit trap first sets the USR1 trap to only mark the cause: a verdict that a background job gives while the exit trap runs would otherwise end the exit trap before it removes the scratch folder. A shell started with SIGUSR1 ignored cannot trap it, and nothing would stop it after a verdict in a subshell: the check after `could_not_run` stops it at once. `need_jq` stays the file's last function.
+
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+bash -n "$R/scripts/lib/common.sh" && echo "syntax ok"
+git -C "$R" diff --stat -- scripts/lib/common.sh
+"$R/scripts/run-check.sh" "$L" "run-check and common.sh (working tree): a verdict in a condition, or a late one in the background, stops the script; SIGUSR1 ignored is COULD NOT RUN" -- "$R/scripts/test-check-tools.sh" worktree
+```
+Expected:
+1. `syntax ok`, then `scripts/lib/common.sh | 22 ++…-` and `1 file changed, 21 insertions(+), 1 deletion(-)`.
+2. The 36 cases `as expected`. `subshell-verdict`, `pipeline-verdict`, the three cond cases and `late-verdict` end in "COULD NOT RUN: x.sh stopped: a verdict was given in a subshell or a pipeline", after the refusal that names their verdict; `usr1-ignored` prints "COULD NOT RUN: SIGUSR1 is ignored in this shell, so a verdict given in a subshell could not stop x.sh". Then PASS "36 cases as expected for run-check.sh and common.sh at worktree", then `outcome: status 0, PASS`.
+
+- [ ] **Step 18: Commit `common.sh` and its test; the committed version passes**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/lib/common.sh scripts/test-check-tools.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+fix(scripts): common.sh stops a script after a verdict given in a condition
+
+A verdict given in a subshell ended that subshell alone, and set -e stopped
+the script only where it saw the subshell's status: in a condition
+(if v=$(...), ... || true), after local, or in an argument, the script went
+on to a verdict of its own. Such a verdict now also sends SIGUSR1 to the
+script's own shell, whose trap ends it in COULD NOT RUN, saying so. While
+the exit trap runs, the signal only marks the cause, so the scratch folder
+is still removed. A script started with SIGUSR1 ignored, which bash cannot
+trap, is COULD NOT RUN.
+
+scripts/test-check-tools.sh shows each case on copies; its five new cases
+failed against 67ba846 before this change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+"$R/scripts/run-check.sh" "$L" "run-check and common.sh as committed: the test passes" -- "$R/scripts/test-check-tools.sh" HEAD
+```
+Expected:
+1. `git diff --cached --summary` prints nothing: both files exist already and keep their modes. Nothing between the porcelain command and `porcelain-end`.
+2. PASS "36 cases as expected for run-check.sh and common.sh at HEAD".
+
+- [ ] **Step 19: One more case in the test of `build-configs.sh`, red against `HEAD`**
+
+Defect 6 (see "What has run"). The new case `lock-gap` commits, in its scratch repository, a `flake.nix` that declares an input which its `flake.lock` lacks: the scratch flake has no lock, and the input is a folder of the case, as a `path:` input, so nothing is fetched. `build-configs.sh` must not build that commit: FAIL; each standalone build's log holds nix's refusal "requires lock file changes but they're not allowed due to '--no-update-lock-file'", which nix prints only with that flag; no PASS line; and the scratch tree is still clean. Each case now also prints the status `build-configs.sh` ended with.
+
+With the Edit tool, six edits of `scripts/test-build-configs.sh`.
+
+Edit A, its first two lines. Replace:
+```bash
+# Test of build-configs.sh: what it builds when the tree changes during a build, and what it does when git status fails
+# or HEAD names no commit.
+```
+with:
+```bash
+# Test of build-configs.sh: what it builds when the tree changes during a build, and what it does when git status fails,
+# HEAD names no commit, or the committed lock lacks an input.
+```
+
+Edit B, the head's list of cases. Replace:
+```bash
+#                 and shows nothing): COULD NOT RUN "git rev-parse HEAD failed", nix never called, no OUT_DIR
+```
+with:
+```bash
+#                 and shows nothing): COULD NOT RUN "git rev-parse HEAD failed", nix never called, no OUT_DIR
+#   lock-gap      a commit whose flake.nix declares an input (a folder of the case, as a path: input) that its
+#                 flake.lock lacks: FAIL, both standalone builds refused by nix ("requires lock file changes"), no PASS,
+#                 and the tree still clean (no flake.lock written into it)
+# Each case prints the status build-configs.sh ended with.
+```
+
+Edit C, the plants. Replace:
+```bash
+      if git -C "$d/repo" rev-parse --verify HEAD >/dev/null 2>&1; then could_not_run "case $name: HEAD still names a commit"; fi
+      ;;
+  esac
+```
+with:
+```bash
+      if git -C "$d/repo" rev-parse --verify HEAD >/dev/null 2>&1; then could_not_run "case $name: HEAD still names a commit"; fi
+      ;;
+    lockgap)  # a commit whose flake.nix declares an input that its flake.lock lacks (it has none): a folder of the case
+      mkdir -p "$d/extra" && printf extra >"$d/extra/f" || could_not_run "case $name: cannot make the input's folder"
+      cat >"$d/repo/flake.nix" <<EOF || could_not_run "case $name: cannot write the new flake.nix"
+{
+  inputs.extra = { url = "path:$d/extra"; flake = false; };
+  outputs = { self, extra }: {
+    homeConfigurations.fcaddet.activationPackage = builtins.readFile ./f.txt;
+    homeConfigurations.f_caddet.activationPackage = builtins.readFile ./f.txt;
+  };
+}
+EOF
+      g "$d/repo" commit -q -m "an input that flake.lock lacks" flake.nix || could_not_run "case $name: cannot commit the new input"
+      if git -C "$d/repo" cat-file -e HEAD:flake.lock 2>/dev/null; then could_not_run "case $name: the commit holds a flake.lock"; fi
+      c0=$(git -C "$d/repo" rev-parse HEAD)
+      ;;
+  esac
+```
+
+Edit D, after the script's output. Replace:
+```bash
+  sed 's/^/    /' "$d/run.out"
+  calls=$(wc -l <"$d/nix.calls")
+```
+with:
+```bash
+  sed 's/^/    /' "$d/run.out"
+  echo "    build-configs.sh ended with status $st"
+  calls=$(wc -l <"$d/nix.calls")
+```
+
+Edit E, the checks. Replace:
+```bash
+  else
+    [ "$calls" -eq 0 ] || wrong+="; nix was called $calls time(s)"
+```
+with:
+```bash
+  elif [ "$plant" = lockgap ]; then
+    [ "$calls" -eq 2 ] || wrong+="; nix was called $calls time(s), not 2"
+    for n in fcaddet f_caddet; do
+      grep -qF -- "$text" "$d/out/$n.log" 2>/dev/null || wrong+="; $n.log does not hold the refusal"
+    done
+    if grep -q '^PASS' "$d/run.out"; then wrong+="; build-configs.sh printed PASS"; fi
+    porc=$(git -C "$d/repo" status --porcelain) || porc="(git status failed)"
+    [ -z "$porc" ] || wrong+="; the tree is not clean after the run: $porc"
+  else
+    [ "$calls" -eq 0 ] || wrong+="; nix was called $calls time(s)"
+```
+
+Edit F, the last case. Replace:
+```bash
+run_case no-commit none unborn 2 "git rev-parse HEAD failed"
+```
+with:
+```bash
+run_case no-commit none unborn 2 "git rev-parse HEAD failed"
+run_case lock-gap none lockgap 1 "requires lock file changes but they're not allowed due to '--no-update-lock-file'"
+```
+
+Then run it red against `HEAD`, whose `build-configs.sh` is that of `67ba846`:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; SECOND=67ba846877566acfc2fe59adb504bd0820da5746
+git -C "$R" diff --quiet "$SECOND" HEAD -- scripts/build-configs.sh && git -C "$R" diff --quiet HEAD -- scripts/build-configs.sh scripts/lib/common.sh && echo "build-configs.sh at HEAD and in the working tree is that of $SECOND; common.sh in the working tree is that of HEAD"
+git -C "$R" diff --stat -- scripts/
+"$R/scripts/run-check.sh" "$L" "red: build-configs at HEAD lets nix lock an input that the committed lock lacks, and passes" --expect 1 --expect-text "1 of 8 cases not as expected for build-configs.sh at HEAD: lock-gap" -- "$R/scripts/test-build-configs.sh" HEAD
+```
+Expected:
+1. "build-configs.sh at HEAD and in the working tree is that of 67ba846877566acfc2fe59adb504bd0820da5746; common.sh in the working tree is that of HEAD". Without it, stop (rule 3).
+2. `scripts/test-build-configs.sh | 33 ++…--` and `1 file changed, 31 insertions(+), 2 deletions(-)`.
+3. The seven cases of step 12 `as expected`, each with its line "build-configs.sh ended with status N", 0 for the first four and 2 for the three others. Then `lock-gap`: `built fcaddet: committed`, `built f_caddet: committed`, PASS "built from commit <the scratch commit>", "build-configs.sh ended with status 0", and `WRONG: case lock-gap: status 0, not 1; no "requires lock file changes but they're not allowed due to '--no-update-lock-file'"; fcaddet.log does not hold the refusal; f_caddet.log does not hold the refusal; build-configs.sh printed PASS; the tree is not clean after the run:  A flake.lock`: nix locked the input and wrote `flake.lock` into the scratch tree, although the URL names the commit.
+4. FAIL "1 of 8 cases not as expected for build-configs.sh at HEAD: lock-gap", then `as expected`.
+
+A COULD NOT RUN (`status 2`, NOT AS EXPECTED) means that the test could not set up a case: stop and report it (rule 3).
+
+- [ ] **Step 20: The standalone builds of `build-configs.sh` refuse lock changes; the test passes**
+
+With the Edit tool, two edits of `scripts/build-configs.sh`.
+
+Edit A, the head's lines on what it builds. Replace:
+```bash
+#   Always builds homeConfigurations.fcaddet and homeConfigurations.f_caddet (their activation packages).
+#   --system also builds FLAKE#nixosConfigurations.NIXOS_CONFIGURATION: with its lock file as it is (any lock change
+#   refused), or, with --with-this-repo, its home-fcaddet input overridden by this repository (nothing written).
+```
+with:
+```bash
+#   Always builds homeConfigurations.fcaddet and homeConfigurations.f_caddet (their activation packages), with the
+#   lock file as committed (any lock change refused): else nix would lock an input that the lock lacks, write a new
+#   flake.lock into the working tree, and build what the commit does not hold.
+#   --system also builds FLAKE#nixosConfigurations.NIXOS_CONFIGURATION: with its lock file as it is (any lock change
+#   refused), or, with --with-this-repo, its home-fcaddet input overridden by this repository (nothing written). An
+#   override changes FLAKE's lock in memory, which --no-update-lock-file does not stop; an input that this
+#   repository's lock lacks is caught by the two builds above.
+```
+
+Edit B, the two standalone builds. Replace:
+```bash
+build fcaddet "$repo#homeConfigurations.fcaddet.activationPackage"
+build f_caddet "$repo#homeConfigurations.f_caddet.activationPackage"
+```
+with:
+```bash
+build fcaddet "$repo#homeConfigurations.fcaddet.activationPackage" --no-update-lock-file
+build f_caddet "$repo#homeConfigurations.f_caddet.activationPackage" --no-update-lock-file
+```
+
+The system build keeps its arguments. Without `--with-this-repo` it has `--no-update-lock-file` already. With it, `--override-input` changes the system's lock in memory and nix writes nothing; `--no-update-lock-file` does not stop that: with nix 2.36, on scratch flakes, an override whose own lock lacks an input still evaluates, with status 0 and "not writing modified lock file". The home-manager evaluation takes the same arguments. So an input missing from this repository's lock is caught by the two standalone builds of the same commit, and the script ends in FAIL.
+
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+bash -n "$R/scripts/build-configs.sh" && echo "syntax ok"
+git -C "$R" diff --stat -- scripts/build-configs.sh
+"$R/scripts/run-check.sh" "$L" "build-configs (working tree): the standalone builds refuse lock changes" -- "$R/scripts/test-build-configs.sh" worktree
+```
+Expected:
+1. `syntax ok`, then `scripts/build-configs.sh | 12 ++++++++----` and `1 file changed, 8 insertions(+), 4 deletions(-)`.
+2. The eight cases `as expected`. In `lock-gap`, `FAILED fcaddet` and `FAILED f_caddet`, each followed by the last lines of its log, which end in "error: flake '…?rev=<the scratch commit>' requires lock file changes but they're not allowed due to '--no-update-lock-file'"; then `FAIL: did not build: fcaddet f_caddet (logs in …)` and "build-configs.sh ended with status 1". Then PASS "8 cases as expected for build-configs.sh at worktree".
+
+- [ ] **Step 21: Commit the fix and its test; the committed version passes**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/build-configs.sh scripts/test-build-configs.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+fix(scripts): build-configs refuses lock changes in its standalone builds
+
+At a commit whose flake.lock lacks an input that its flake.nix declares,
+nix locked that input, wrote a new flake.lock into the working tree, and
+built, so build-configs.sh printed PASS for a commit that does not build
+as committed. The two standalone builds now pass --no-update-lock-file, as
+the system build already did. With --with-this-repo, an override changes
+the system's lock in memory, which the flag does not stop; the two
+standalone builds of the same commit catch the gap.
+scripts/test-build-configs.sh shows it on a scratch repository; its new
+case failed before this fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+"$R/scripts/run-check.sh" "$L" "build-configs as committed: the test passes" -- "$R/scripts/test-build-configs.sh" HEAD
+```
+Expected:
+1. `git diff --cached --summary` prints nothing: both files exist already and keep their modes. Nothing between the porcelain command and `porcelain-end`.
+2. PASS "8 cases as expected for build-configs.sh at HEAD".
+
+- [ ] **Step 22: The last commit, built pinned with its lock as committed, gives the baseline's two paths (heavy, quick once cached)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs pinned to the commit of step 21, lock changes refused, compared with the baseline" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 1: the standalone configurations built pinned to the commit of step 21, lock changes refused" -- "$R/scripts/build-configs.sh" "$M/builds/baseline-pinned-2"
+```
+Run in the background (rule 4). Expected: `building fcaddet: git+file:///home/francois/Devel/nix/dothome?rev=<the commit of step 21>#homeConfigurations.fcaddet.activationPackage` and the same for `f_caddet`, PASS "built from commit <the commit of step 21> into …/builds/baseline-pinned-2", then `heavy-job: done, status 0`. A FAIL whose logs say "requires lock file changes" means that dothome's committed lock lacks an input that its `flake.nix` declares: stop and report it (rule 3).
+
+Then compare it with the baseline:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+echo "baseline commit: $(cat "$M/builds/baseline/commit")"; echo "pinned commit:   $(cat "$M/builds/baseline-pinned-2/commit")"
+for n in fcaddet f_caddet; do a=$(cat "$M/builds/baseline/$n.path"); b=$(cat "$M/builds/baseline-pinned-2/$n.path"); echo "$n baseline $a"; echo "$n pinned   $b"; if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "$n: SAME"; else echo "$n: DIFFERENT"; fi; done
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: the baseline commit `2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8` and the pinned one the commit of step 21; `fcaddet: SAME` and `f_caddet: SAME`, with the baseline's two paths given under "What has run"; then nothing between the porcelain command and `porcelain-end`: the build wrote no `flake.lock`. A DIFFERENT stops the work and goes to the user (rule 3), as in step 15. Step 15's control of the system build stands: the system build's arguments did not change.
 
 ---
 
@@ -3513,7 +3969,7 @@ An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one fr
 1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
-   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The eight script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The ten script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The disable (from Task 15, step 3):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`. Before step 3, nothing was disabled.
 3. **The uninstall (from Task 16, step 4):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
 
@@ -3642,7 +4098,7 @@ Expected:
 
 A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
-Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the eight kept commits would already exist, and the red steps would no longer be red.
+Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the ten kept commits would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 

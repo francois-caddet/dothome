@@ -737,7 +737,7 @@ bash -n "$R/scripts/lib/common.sh" && echo "syntax ok"
 "$R/scripts/run-check.sh" "$L" "regression: a phase 1 check still runs with the extended common.sh" -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011
 "$R/scripts/run-check.sh" "$L" "regression: run-check and common.sh pass their test with read_map added" -- "$R/scripts/test-check-tools.sh" worktree
 ```
-Expected: `syntax ok`, then PASS; then the 31 cases of phase 1's tools test `as expected`, its `source-lint` case listing every script of `scripts/` that sources `common.sh` as `checked`, and PASS "31 cases as expected for run-check.sh and common.sh at worktree".
+Expected: `syntax ok`, then PASS; then the 36 cases of phase 1's tools test `as expected`, its `source-lint` case listing every script of `scripts/` that sources `common.sh` as `checked`, and PASS "36 cases as expected for run-check.sh and common.sh at worktree".
 
 - [ ] **Step 3: Write `scripts/plugin-tree.sh`**
 
