@@ -4821,6 +4821,16 @@ A FAIL or COULD NOT RUN in this step stops the work and goes to the user (rule 3
 
 - [ ] **Step 1: Ask the user to merge the branch into master**
 
+Before asking, record GitHub's master and master, which an undo between the merge and the push compares with ("Master back to GitHub's master" in "Undo, by stage"):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+git -C "$R" fetch origin || { echo "COULD NOT RUN: git fetch origin failed; nothing is recorded"; exit 2; }
+o=$(git -C "$R" rev-parse --verify origin/master) && m=$(git -C "$R" rev-parse --verify master) || { echo "COULD NOT RUN: origin/master or master cannot be read; nothing is recorded"; exit 2; }
+echo "$o" > "$M/builds/phase-2-local/origin-master-before-merge"; echo "$m" > "$M/builds/phase-2-local/master-before-merge"
+echo "GitHub's master before the merge: $o"; echo "master before the merge: $m"
+```
+Expected: "GitHub's master before the merge: <sha>", then "master before the merge: <sha>". A COULD NOT RUN stops the work (rule 3).
+
 Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked in Task 10. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome fetch . claude-code-plugins:master`, which moves master to the branch's tip without switching your checkout, and refuses anything that is not a fast-forward. Tell me when it is done." Wait for the user.
 
 - [ ] **Step 2: Check the merge**
@@ -5161,10 +5171,10 @@ Report to the user:
 
 ## Undo, by stage
 
-An undo before Task 11, the user's merge, needs no revert: master never received this plan's commits, and the branch is simply not merged. If the branch is merged later all the same (for the spec and plans on it, or for later work), the commits listed in "The reverts" below that are on it are reverted first.
+An undo before Task 11, the user's merge, needs no revert: master never received this plan's commits, and the branch is simply not merged. If the branch is merged later all the same (for the spec and plans on it, or for later work), the block of "The reverts" below is run on it first, with its `subjects` list cut down to the commits that are on the branch, still newest first. Stage 1's checkout of `flake.lock` still applies before Task 9's commit.
 
 1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it.
-2. **From Task 11's merge on, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit, on the branch `claude-code-plugins`: one revert each, with the block of "The reverts" below, which starts with the branch check of rule 6. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them. Master still holds the reverted commits after the merge: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push; or the user moves master back to `origin/master`, and `git -C "$R" rev-parse master origin/master` then prints two equal shas. The session does neither itself.
+2. **From Task 11's merge on, before the push:** nothing of this plan is on GitHub yet, so no revert is needed: the session proposes first that the user move master back to GitHub's master, after the three checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3), and the other way is then: revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit, on the branch `claude-code-plugins`: one revert each, with the block of "The reverts" below, which starts with the branch check of rule 6. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them. Master still holds the reverted commits after the merge: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push. The session never moves master itself.
 3. **After the push, before `/etc/nixos`:** the same reverts on the branch ("The reverts" below), then the user's merge into master and, after asking, the push of master, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built in Task 10, and after a revert master's tip is the last revert.
 4. **After the `/etc/nixos` lock update, before the switch:**
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
@@ -5173,6 +5183,39 @@ An undo before Task 11, the user's merge, needs no revert: master never received
    - the user runs `sudo nixos-rebuild switch --rollback` first, so that the old security-guidance is back;
    - then stage 4, from a Claude Code session started after the rollback, or by the user. A session started before the rollback may still run the patched hooks, and each `git commit` or `git push` it ran would start a paid review (rule 10).
 6. **What security-guidance leaves:** it installs nothing. The records of the review (`$M/reference/phase-2/paid-review/`), the transcripts of the session of Task 14, step 5 and of its inner reviewer under `~/.claude/projects/`, and the state folder `~/.claude/security/` are the user's to keep or delete.
+
+**Master back to GitHub's master (stage 2).** Before the session proposes the move, the block checks three things: nothing was pushed (GitHub's master, fetched now, is still the one Task 11, step 1 recorded before the merge); master had no commit before the merge that GitHub's master lacked (both recorded at Task 11, step 1), since moving master back would drop such a commit from master; and every commit on master that GitHub's master lacks is also on the branch `claude-code-plugins`, so moving master back loses none of them.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; F=$M/builds/phase-2-local/origin-master-before-merge; FM=$M/builds/phase-2-local/master-before-merge
+rec=$(cat "$F" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no record of GitHub's master before the merge in $F"; exit 2; }
+mrec=$(cat "$FM" 2>/dev/null); [ -n "$mrec" ] || { echo "COULD NOT RUN: no record of master before the merge in $FM"; exit 2; }
+git -C "$R" fetch origin || { echo "COULD NOT RUN: git fetch origin failed; nothing is checked"; exit 2; }
+now=$(git -C "$R" rev-parse --verify origin/master) || { echo "COULD NOT RUN: no origin/master"; exit 2; }
+echo "GitHub's master before the merge: $rec"; echo "GitHub's master now: $now"
+[ "$now" = "$rec" ] || { echo "STOP: GitHub's master moved since Task 11, step 1: something was pushed; master is not moved back"; exit 1; }
+k=$(git -C "$R" rev-list --count "$rec..$mrec") || { echo "COULD NOT RUN: git rev-list $rec..$mrec failed"; exit 2; }
+[ "$k" -eq 0 ] || { echo "STOP: master had $k commit(s) before the merge that GitHub's master lacked; moving master back would drop them from master:"; git -C "$R" log --oneline "$rec..$mrec"; exit 1; }
+echo "master before the merge had no commit that GitHub's master lacked"
+git -C "$R" log --oneline origin/master..master; echo "commits on master that GitHub's master does not have: $(git -C "$R" rev-list --count origin/master..master)"
+n=$(git -C "$R" rev-list --count origin/master..master ^claude-code-plugins)
+[ "$n" -eq 0 ] || { echo "STOP: $n of them are not on the branch claude-code-plugins; moving master back would lose them:"; git -C "$R" log --oneline origin/master..master ^claude-code-plugins; exit 1; }
+echo "all of them are on the branch claude-code-plugins: moving master back loses none of them"
+```
+Expected:
+1. GitHub's master before the merge and now: the same sha.
+2. "master before the merge had no commit that GitHub's master lacked".
+3. The commits Task 11, step 2 listed, then their count.
+4. "all of them are on the branch claude-code-plugins: moving master back loses none of them".
+
+A STOP or COULD NOT RUN goes to the user (rule 3); the reverts of stage 2 are then the other way. A merge commit made by the user's merge is not on the branch, so it stops here too, and the user decides whether it may be dropped. Otherwise ask: "Nothing is on GitHub yet, so the merge can be dropped instead of reverted. Please move master back to GitHub's master, for example `git -C /home/francois/Devel/nix/dothome fetch origin +master:master`, which sets master to GitHub's master without switching your checkout (git refuses it while master is checked out). The commits stay on the branch `claude-code-plugins`. Tell me when it is done." The session never moves master itself (rule 6). Wait for the user, then check:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; F=$M/builds/phase-2-local/origin-master-before-merge
+rec=$(cat "$F" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no record of GitHub's master before the merge in $F"; exit 2; }
+main=$(git -C "$R" rev-parse --verify master) && gh=$(git -C "$R" rev-parse --verify origin/master) || { echo "COULD NOT RUN: master or origin/master cannot be read"; exit 2; }
+echo "master: $main"; echo "GitHub's master, as fetched: $gh"; echo "GitHub's master before the merge: $rec"
+if [ "$main" = "$gh" ] && [ "$main" = "$rec" ]; then echo "master is back at GitHub's master, as before the merge"; else echo "DIFFERENT: master is not GitHub's master as recorded before the merge"; exit 1; fi
+```
+Expected: the three shas are the same, then "master is back at GitHub's master, as before the merge". DIFFERENT stops the undo and goes to the user.
 
 **The reverts (stages 2 to 5).** One revert per commit, newest first: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block first finds every commit on the branch by its subject, and needs exactly one for each: a subject found 0 or 2 times stops it before anything is reverted. Only then does it revert them, in the list's order. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
 ```bash
