@@ -2021,6 +2021,16 @@ Summarise each outcome line of Tasks 9 and 10 from the log. This report leads in
 
 - [ ] **Step 1: Ask the user to merge the branch into master**
 
+Before asking, record GitHub's master and master, which an undo between the merge and the push compares with ("Master back to GitHub's master" in "Undo, by stage"):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+git -C "$R" fetch origin || { echo "COULD NOT RUN: git fetch origin failed; nothing is recorded"; exit 2; }
+o=$(git -C "$R" rev-parse --verify origin/master) && m=$(git -C "$R" rev-parse --verify master) || { echo "COULD NOT RUN: origin/master or master cannot be read; nothing is recorded"; exit 2; }
+echo "$o" > "$M/builds/item2/origin-master-before-merge"; echo "$m" > "$M/builds/item2/master-before-merge"
+echo "GitHub's master before the merge: $o"; echo "master before the merge: $m"
+```
+Expected: "GitHub's master before the merge: <sha>", then "master before the merge: <sha>". A COULD NOT RUN stops the work (rule 3).
+
 Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked at item 2. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome fetch . claude-code-plugins:master`, which moves master to the branch's tip without switching your checkout, and refuses anything that is not a fast-forward. Tell me when it is done." Wait for the user.
 
 - [ ] **Step 2: Check the merge**
@@ -2245,7 +2255,17 @@ Expected:
 
 ### Task 13: The user's switch (spec item 5). **GATE: the user runs it**
 
-- [ ] **Step 1: Ask the user to run, in a terminal:**
+- [ ] **Step 1: Record the system profile, then ask for the switch**
+
+First record the generation the system profile points to, which an undo checks its rollback against ("The rollback's checks" in "Undo, by stage"):
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; P=/nix/var/nix/profiles
+r=$(readlink "$P/system"); [ -n "$r" ] || { echo "COULD NOT RUN: $P/system is not a link; nothing is recorded"; exit 2; }
+echo "$r" > "$M/builds/item4/profile-before-switch"; echo "system profile before the switch: $r"
+```
+Expected: "system profile before the switch: system-<N>-link". A COULD NOT RUN stops the work (rule 3).
+
+Then ask the user to run, in a terminal:
 
 `sudo nixos-rebuild switch --flake /etc/nixos#nixos-framework-desktop`
 
@@ -2399,16 +2419,71 @@ Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's 
 
 ## Undo, by stage
 
-An undo before Task 11, the user's merge, needs no revert: master never received this plan's commits, and the branch is simply not merged. If the branch is merged later all the same (for the spec and plans on it, or for later work), the commits listed in "The reverts" below that are on it are reverted first.
+An undo before Task 11, the user's merge, needs no revert: master never received this plan's commits, and the branch is simply not merged. If the branch is merged later all the same (for the spec and plans on it, or for later work), the block of "The reverts" below is run on it first, with its `subjects` list cut down to the commits that are on the branch, still newest first.
 
-An undo from Task 16 runs stage 3, then stage 2, then stage 1, and one from Task 15 runs stage 2, then stage 1: the work is undone in reverse order. Stage 3 must come before stage 2: stage 2 enables the marketplace entries that stage 3's archive puts back, and `settings.json.before-disable`, the older of the two copies of `settings.json`, must be the last one put back.
+Between Task 11's merge and its push, nothing of this plan is on GitHub yet, so no revert is needed either: the session proposes first that the user move master back to GitHub's master, after the three checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3); stage 1's reverts and their merge are then the other way, their push asked for as "The reverts' merge into master, and their push" says below.
 
-1. **From Task 11's merge on, before the disable (Tasks 11 to 14):**
-   - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`. Before that switch, a rollback would go back past the system this plan started from.
-   - Only after Task 12, step 3 (its pkexec prompt writes the three backups before it edits): in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec.
+An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one from Task 15, step 3 on, before that, runs stage 2, then stage 1: the work is undone in reverse order. Stage 3 must come before stage 2: stage 2 enables the marketplace entries that stage 3's archive puts back, and `settings.json.before-disable`, the older of the two copies of `settings.json`, must be the last one put back.
+
+1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
+   - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the first check stops it when the running system is not the one Task 13 switched to.
+   - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
    - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The six script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
-2. **The disable (Task 15):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`.
-3. **The uninstall (Task 16):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`.
+2. **The disable (from Task 15, step 3):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`. Before step 3, nothing was disabled.
+3. **The uninstall (from Task 16, step 4):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
+
+**Master back to GitHub's master (between Task 11's merge and its push).** Before the session proposes the move, the block checks three things: nothing was pushed (GitHub's master, fetched now, is still the one Task 11, step 1 recorded before the merge); master had no commit before the merge that GitHub's master lacked (both recorded at Task 11, step 1), since moving master back would drop such a commit from master; and every commit on master that GitHub's master lacks is also on the branch `claude-code-plugins`, so moving master back loses none of them.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; F=$M/builds/item2/origin-master-before-merge; FM=$M/builds/item2/master-before-merge
+rec=$(cat "$F" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no record of GitHub's master before the merge in $F"; exit 2; }
+mrec=$(cat "$FM" 2>/dev/null); [ -n "$mrec" ] || { echo "COULD NOT RUN: no record of master before the merge in $FM"; exit 2; }
+git -C "$R" fetch origin || { echo "COULD NOT RUN: git fetch origin failed; nothing is checked"; exit 2; }
+now=$(git -C "$R" rev-parse --verify origin/master) || { echo "COULD NOT RUN: no origin/master"; exit 2; }
+echo "GitHub's master before the merge: $rec"; echo "GitHub's master now: $now"
+[ "$now" = "$rec" ] || { echo "STOP: GitHub's master moved since Task 11, step 1: something was pushed; master is not moved back"; exit 1; }
+k=$(git -C "$R" rev-list --count "$rec..$mrec") || { echo "COULD NOT RUN: git rev-list $rec..$mrec failed"; exit 2; }
+[ "$k" -eq 0 ] || { echo "STOP: master had $k commit(s) before the merge that GitHub's master lacked; moving master back would drop them from master:"; git -C "$R" log --oneline "$rec..$mrec"; exit 1; }
+echo "master before the merge had no commit that GitHub's master lacked"
+git -C "$R" log --oneline origin/master..master; echo "commits on master that GitHub's master does not have: $(git -C "$R" rev-list --count origin/master..master)"
+n=$(git -C "$R" rev-list --count origin/master..master ^claude-code-plugins)
+[ "$n" -eq 0 ] || { echo "STOP: $n of them are not on the branch claude-code-plugins; moving master back would lose them:"; git -C "$R" log --oneline origin/master..master ^claude-code-plugins; exit 1; }
+echo "all of them are on the branch claude-code-plugins: moving master back loses none of them"
+```
+Expected:
+1. GitHub's master before the merge and now: the same sha.
+2. "master before the merge had no commit that GitHub's master lacked".
+3. The commits Task 11, step 2 listed, then their count.
+4. "all of them are on the branch claude-code-plugins: moving master back loses none of them".
+
+A STOP or COULD NOT RUN goes to the user (rule 3); stage 1's reverts and their merge are then the other way, their push asked for as "The reverts' merge into master, and their push" says below. A merge commit made by the user's merge is not on the branch, so it stops here too, and the user decides whether it may be dropped. Otherwise ask: "Nothing is on GitHub yet, so the merge can be dropped instead of reverted. Please move master back to GitHub's master, for example `git -C /home/francois/Devel/nix/dothome fetch origin +master:master`, which sets master to GitHub's master without switching your checkout (git refuses it while master is checked out). The commits stay on the branch `claude-code-plugins`. Tell me when it is done." The session never moves master itself (rule 6). Wait for the user, then check:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; F=$M/builds/item2/origin-master-before-merge
+rec=$(cat "$F" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no record of GitHub's master before the merge in $F"; exit 2; }
+main=$(git -C "$R" rev-parse --verify master) && gh=$(git -C "$R" rev-parse --verify origin/master) || { echo "COULD NOT RUN: master or origin/master cannot be read"; exit 2; }
+echo "master: $main"; echo "GitHub's master, as fetched: $gh"; echo "GitHub's master before the merge: $rec"
+if [ "$main" = "$gh" ] && [ "$main" = "$rec" ]; then echo "master is back at GitHub's master, as before the merge"; else echo "DIFFERENT: master is not GitHub's master as recorded before the merge"; exit 1; fi
+```
+Expected: the three shas are the same, then "master is back at GitHub's master, as before the merge". DIFFERENT stops the undo and goes to the user.
+
+**The rollback's checks (stage 1).** Before asking for the rollback, the running system must be the one Task 13 switched to:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; S=/run/current-system; F=$M/builds/item4/system.path
+built=$(cat "$F" 2>/dev/null); [ -n "$built" ] || { echo "COULD NOT RUN: no $F"; exit 2; }
+cur=$(readlink -f "$S"); echo "running: $cur"; echo "built at Task 12: $built"
+[ "$cur" = "$built" ] || { echo "STOP: the running system is not the one Task 13 switched to; no rollback is asked for"; exit 1; }
+echo "the running system is the one Task 13 switched to"
+```
+Expected: the two paths are the same, then "the running system is the one Task 13 switched to". A STOP or COULD NOT RUN goes to the user (rule 3): after another switch, a rollback would not go back to the system this plan started from.
+
+Then ask: "Please run `sudo nixos-rebuild switch --rollback` in a terminal, and tell me when it is done." Wait for the user, then check:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; S=/run/current-system; P=/nix/var/nix/profiles; F=$M/builds/item4/profile-before-switch
+rec=$(cat "$F" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no $F (Task 13, step 1 records it)"; exit 2; }
+now=$(readlink "$P/system"); cur=$(readlink -f "$S"); want=$(readlink -f "$P/$rec")
+echo "system profile now: $now"; echo "system profile before Task 13: $rec"; echo "running: $cur"; echo "that generation's system: $want"
+if [ "$now" = "$rec" ] && [ "$cur" = "$want" ]; then echo "the system is back at the generation it ran before Task 13"; else echo "DIFFERENT: the system is not back at the generation recorded before Task 13"; exit 1; fi
+```
+Expected: the same profile link twice and the same path twice, then "the system is back at the generation it ran before Task 13". DIFFERENT stops the undo and goes to the user.
 
 **The reverts (stage 1).** One revert per commit, newest first, for the four commits of stage 1: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block first finds every commit on the branch by its subject, and needs exactly one for each: a subject found 0 or 2 times stops it before anything is reverted. Only then does it revert them, in the list's order. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
 ```bash
@@ -2449,6 +2524,8 @@ Expected:
 4. The four reverts, newest first (the revert of "feat(flake): pin claude-code and the plugin sources as inputs" on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
 
 A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
+
+Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the six kept scripts would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
