@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test of build-configs.sh: what it builds when the tree changes during a build, and what it does when git status fails
-# or HEAD names no commit.
+# Test of build-configs.sh: what it builds when the tree changes during a build, and what it does when git status fails,
+# HEAD names no commit, or the committed lock lacks an input.
 # It never touches this repository's tree: each case runs in a new scratch repository under its own scratch folder.
 # Usage: test-build-configs.sh REVISION|worktree
 #   build-configs.sh and lib/common.sh are taken from REVISION of this repository, or from its working tree, and copied
@@ -20,6 +20,10 @@
 #                 nix never called, no OUT_DIR
 #   no-commit     HEAD names no commit (an unborn branch, nothing tracked, everything ignored, so git status works
 #                 and shows nothing): COULD NOT RUN "git rev-parse HEAD failed", nix never called, no OUT_DIR
+#   lock-gap      a commit whose flake.nix declares an input (a folder of the case, as a path: input) that its
+#                 flake.lock lacks: FAIL, both standalone builds refused by nix ("requires lock file changes"), no PASS,
+#                 and the tree still clean (no flake.lock written into it)
+# Each case prints the status build-configs.sh ended with.
 # PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up, or
 # when its change or its damage did not happen, since the case would then test nothing.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
@@ -132,11 +136,27 @@ run_case() {  # NAME CHANGE PLANT EXPECTED-STATUS EXPECTED-TEXT [BUILD-CONFIGS A
       [ -z "$porc" ] || could_not_run "case $name: git status is not clean with no commit: $porc"
       if git -C "$d/repo" rev-parse --verify HEAD >/dev/null 2>&1; then could_not_run "case $name: HEAD still names a commit"; fi
       ;;
+    lockgap)  # a commit whose flake.nix declares an input that its flake.lock lacks (it has none): a folder of the case
+      mkdir -p "$d/extra" && printf extra >"$d/extra/f" || could_not_run "case $name: cannot make the input's folder"
+      cat >"$d/repo/flake.nix" <<EOF || could_not_run "case $name: cannot write the new flake.nix"
+{
+  inputs.extra = { url = "path:$d/extra"; flake = false; };
+  outputs = { self, extra }: {
+    homeConfigurations.fcaddet.activationPackage = builtins.readFile ./f.txt;
+    homeConfigurations.f_caddet.activationPackage = builtins.readFile ./f.txt;
+  };
+}
+EOF
+      g "$d/repo" commit -q -m "an input that flake.lock lacks" flake.nix || could_not_run "case $name: cannot commit the new input"
+      if git -C "$d/repo" cat-file -e HEAD:flake.lock 2>/dev/null; then could_not_run "case $name: the commit holds a flake.lock"; fi
+      c0=$(git -C "$d/repo" rev-parse HEAD)
+      ;;
   esac
   : >"$d/nix.calls"
   PATH="$WORK/bin:$PATH" TBC_REAL_NIX=$real_nix TBC_REPO=$d/repo TBC_LOG=$d/nix.calls TBC_CHANGE=$change \
     "$d/repo/scripts/build-configs.sh" "$d/out" "$@" >"$d/run.out" 2>&1 || st=$?
   sed 's/^/    /' "$d/run.out"
+  echo "    build-configs.sh ended with status $st"
   calls=$(wc -l <"$d/nix.calls")
   case $change in
     edit) [ "$(cat "$d/repo/f.txt")" = edited ] || could_not_run "case $name: f.txt was not edited during the build" ;;
@@ -151,6 +171,14 @@ run_case() {  # NAME CHANGE PLANT EXPECTED-STATUS EXPECTED-TEXT [BUILD-CONFIGS A
       got=$(cat "$d/out/$n.path" 2>/dev/null) || got="(no $n.path)"
       [ "$got" = committed ] || wrong+="; $n gives '$got', not 'committed'"
     done
+  elif [ "$plant" = lockgap ]; then
+    [ "$calls" -eq 2 ] || wrong+="; nix was called $calls time(s), not 2"
+    for n in fcaddet f_caddet; do
+      grep -qF -- "$text" "$d/out/$n.log" 2>/dev/null || wrong+="; $n.log does not hold the refusal"
+    done
+    if grep -q '^PASS' "$d/run.out"; then wrong+="; build-configs.sh printed PASS"; fi
+    porc=$(git -C "$d/repo" status --porcelain) || porc="(git status failed)"
+    [ -z "$porc" ] || wrong+="; the tree is not clean after the run: $porc"
   else
     [ "$calls" -eq 0 ] || wrong+="; nix was called $calls time(s)"
     [ ! -e "$d/out" ] || wrong+="; $d/out was created"
@@ -170,5 +198,6 @@ run_case system-edit edit none 0 "PASS: built from commit" --system "path:$WORK/
 run_case dirty none dirty 2 "is not clean"
 run_case status-fails none index 2 "git status failed"
 run_case no-commit none unborn 2 "git rev-parse HEAD failed"
+run_case lock-gap none lockgap 1 "requires lock file changes but they're not allowed due to '--no-update-lock-file'"
 if [ "${#problems[@]}" -eq 0 ]; then pass "$cases cases as expected for build-configs.sh at $src"; fi
 fail "${#problems[@]} of $cases cases not as expected for build-configs.sh at $src: ${problems[*]}"

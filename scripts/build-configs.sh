@@ -3,9 +3,13 @@
 # HEAD names when it starts, which every nix call then names too (git+file://...?rev=), so an edit or a commit made
 # during the build cannot change what is built.
 # Usage: build-configs.sh OUT_DIR [--system FLAKE NIXOS_CONFIGURATION HM_USER [--with-this-repo]]
-#   Always builds homeConfigurations.fcaddet and homeConfigurations.f_caddet (their activation packages).
+#   Always builds homeConfigurations.fcaddet and homeConfigurations.f_caddet (their activation packages), with the
+#   lock file as committed (any lock change refused): else nix would lock an input that the lock lacks, write a new
+#   flake.lock into the working tree, and build what the commit does not hold.
 #   --system also builds FLAKE#nixosConfigurations.NIXOS_CONFIGURATION: with its lock file as it is (any lock change
-#   refused), or, with --with-this-repo, its home-fcaddet input overridden by this repository (nothing written).
+#   refused), or, with --with-this-repo, its home-fcaddet input overridden by this repository (nothing written). An
+#   override changes FLAKE's lock in memory, which --no-update-lock-file does not stop; an input that this
+#   repository's lock lacks is caught by the two builds above.
 # Writes into OUT_DIR, which must not exist: commit (the built commit), NAME.path and NAME.log for each build, and for
 # a system build system-hm.path, the home-manager generation of HM_USER inside that system.
 # Heavy: run it through heavy-job (--uses cpu).
@@ -46,8 +50,8 @@ build() {  # NAME INSTALLABLE [NIX_ARGUMENT]...
     failed+=("$name")
   fi
 }
-build fcaddet "$repo#homeConfigurations.fcaddet.activationPackage"
-build f_caddet "$repo#homeConfigurations.f_caddet.activationPackage"
+build fcaddet "$repo#homeConfigurations.fcaddet.activationPackage" --no-update-lock-file
+build f_caddet "$repo#homeConfigurations.f_caddet.activationPackage" --no-update-lock-file
 if [ -n "$sys_flake" ]; then
   if [ "$with_repo" = yes ]; then sysargs=(--override-input home-fcaddet "$repo"); else sysargs=(--no-update-lock-file); fi
   build system "$sys_flake#nixosConfigurations.$sys_name.config.system.build.toplevel" "${sysargs[@]}"
