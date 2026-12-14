@@ -99,7 +99,8 @@ Most new scripts are checks with three outcomes. Three are tools: `run-check.sh`
 |---|---|
 | `scripts/lib/common.sh` | Shared helpers, sourced and not executable: three outcomes, scratch folder, `@FILE` name lists, jq from the locked nixpkgs. |
 | `scripts/run-check.sh` | Runs one check, appends it and its outcome to the log, keeps its status, and handles `--expect` for red runs and controls. |
-| `scripts/build-configs.sh` | Builds `fcaddet`, `f_caddet` and optionally the system, from the committed state. |
+| `scripts/build-configs.sh` | Builds `fcaddet`, `f_caddet` and optionally the system, from the commit `HEAD` names when it starts, which every nix call names. |
+| `scripts/test-build-configs.sh` | The test of `build-configs.sh`, on scratch repositories with a stand-in `nix`: a tree changed during a build, a dirty tree, a failing `git status`. |
 | `scripts/check-lock-pins.sh` | Checks pinned revisions, unpinned originals, follows, absences, and what stayed unchanged since an older lock. |
 | `scripts/compare-plugins.sh` | The byte and mode comparison (open point 5). |
 | `scripts/plugin-details.sh` | Captures and compares `claude plugin details` inventories. |
@@ -217,6 +218,14 @@ Expected: `drwx------` for `$M`. If `$M` already exists, stop and ask: the folde
 - Create: `scripts/lib/common.sh`
 - Create: `scripts/run-check.sh`
 - Create: `scripts/build-configs.sh`
+- Create: `scripts/test-build-configs.sh` (step 9)
+- Modify: `scripts/build-configs.sh` (step 10)
+
+**What has run.** Steps 1 to 8 ran on 2026-12-14. Step 5's commit is `2cbe5d5`, with the three files exactly as steps 1 to 3 give them. Step 7's baseline PASSed, `fcaddet` `/nix/store/s6d97zmmwcp001hsbzgrm7vawq65achl-home-manager-generation` and `f_caddet` `/nix/store/55n3zb23gp58wn4kzfscrq419s8mqj2z-home-manager-generation`, and its logs hold no "Git tree … is dirty" warning. Step 8's control FAILed as expected. The code review of `2cbe5d5` then found two defects in `build-configs.sh`:
+1. Every nix call named the repository without a revision, so each one read the working tree as it was at that moment, not the commit recorded at the start. A file edited, or a commit made, while `fcaddet` built changed what `f_caddet`, the system and the home-manager evaluation got, and the script still printed PASS "built from commit <the recorded sha>". Nix 2.36 reads a `git+file` URL without `?rev=` from the working tree, dirty or not (it only warns "Git tree … is dirty"), and one with `?rev=` from that commit; `--override-input` behaves the same.
+2. The clean-tree check `[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ]` passed when `git status` failed: `set -e` does not see a command substitution inside `[ ]`.
+
+Steps 9 to 12 fix both on the branch, test first: step 9 writes the test and runs it red against `2cbe5d5`, step 10 fixes the script and runs the test green, step 11 commits both, and step 12 builds the fix commit and compares it with the baseline. Steps 1 to 3 below keep the files as `2cbe5d5` holds them.
 
 - [ ] **Step 1: Write `scripts/lib/common.sh`**
 
@@ -465,6 +474,287 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 /home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs control (missing system configuration)" --eta 5 --uses cpu -- "$R/scripts/run-check.sh" "$L" "control: build-configs reports a failed build" --expect 1 -- "$R/scripts/build-configs.sh" "$M/builds/control-fail" --system /etc/nixos no-such-configuration francois
 ```
 Run in the background. Expected: `FAILED system`, `FAIL: did not build: system`, then `as expected`.
+
+- [ ] **Step 9: The test of `build-configs.sh`, red against `2cbe5d5`**
+
+`scripts/test-build-configs.sh` runs `build-configs.sh` and `lib/common.sh`, taken from a revision of this repository or from its working tree, in new scratch repositories under its own scratch folder, with a stand-in `nix` first on `PATH`. It never edits, commits or damages anything in dothome: its planted cases (a tree changed during a build, a dirty tree, a damaged index) all happen in those scratch repositories. The stand-in runs each build as the real `nix eval --raw` of the same installable, on a flake whose outputs are the text of its `f.txt`, so each output shows which state of the tree nix read; nothing of dothome is evaluated or built. Each evaluation copies its small scratch repository into the Nix store, as any flake evaluation does, and the whole test takes about a second, so it runs without heavy-job. Its head lists the six cases and their expected results.
+
+Write `scripts/test-build-configs.sh`:
+```bash
+#!/usr/bin/env bash
+# Test of build-configs.sh: what it builds when the tree changes during a build, and what it does when git status fails.
+# It never touches this repository's tree: each case runs in a new scratch repository under its own scratch folder.
+# Usage: test-build-configs.sh REVISION|worktree
+#   build-configs.sh and lib/common.sh are taken from REVISION of this repository, or from its working tree, and copied
+#   into each scratch repository. That repository's flake gives the text of its f.txt as each output, so what a build
+#   gives shows which state of the tree nix read. A stand-in nix, first on PATH, runs "nix build --no-link
+#   --print-out-paths INSTALLABLE ARGUMENT..." as the real "nix eval --raw INSTALLABLE ARGUMENT..." and passes "nix eval"
+#   on; after its first call it changes the scratch repository, as a build of several minutes lets anyone do. A stand-in
+#   nix-store gives a path's closure as that path alone.
+# Cases and their expected results:
+#   clean         nothing changes: PASS, every output is the committed text
+#   edit          f.txt is edited after the first nix call: the same
+#   commit        a commit changes f.txt after the first nix call: the same
+#   system-edit   --system ... --with-this-repo, f.txt edited after the first nix call: the same, the system and its
+#                 home-manager generation included
+#   dirty         the tree is dirty from the start: COULD NOT RUN "is not clean", nix never called, no OUT_DIR
+#   status-fails  git status fails (a damaged index; git rev-parse HEAD still works): COULD NOT RUN "git status failed",
+#                 nix never called, no OUT_DIR
+# PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up, or
+# when its change or its damage did not happen, since the case would then test nothing.
+source "$(dirname "$0")/lib/common.sh"
+
+[ $# -eq 1 ] || could_not_run "usage: test-build-configs.sh REVISION|worktree"
+src=$1
+command -v git >/dev/null 2>&1 || could_not_run "git is not on PATH"
+real_nix=$(command -v nix) || could_not_run "nix is not on PATH"
+make_workdir
+mkdir -p "$WORK/src/lib" "$WORK/bin" "$WORK/sys"
+for f in build-configs.sh lib/common.sh; do
+  if [ "$src" = worktree ]; then
+    cp "$REPO_ROOT/scripts/$f" "$WORK/src/$f" || could_not_run "cannot copy scripts/$f from the working tree"
+  else
+    git -C "$REPO_ROOT" show "${src}:scripts/$f" >"$WORK/src/$f" || could_not_run "no scripts/$f at $src"
+  fi
+done
+echo "build-configs.sh under test: $src (sha256 $(sha256sum "$WORK/src/build-configs.sh" | cut -c1-16))"
+
+cat >"$WORK/bin/nix" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in nix of test-build-configs.sh (see there).
+set -uo pipefail
+echo "nix $*" >>"$TBC_LOG"
+st=0
+case ${1:-} in
+  build)
+    if [ "${2:-}" != --no-link ] || [ "${3:-}" != --print-out-paths ]; then echo "stand-in nix: unexpected arguments: $*" >&2; exit 3; fi
+    shift 3
+    "$TBC_REAL_NIX" eval --raw "$@" || st=$? ;;
+  eval) shift; "$TBC_REAL_NIX" eval "$@" || st=$? ;;
+  *) echo "stand-in nix: unexpected arguments: $*" >&2; exit 3 ;;
+esac
+if [ "$(wc -l <"$TBC_LOG")" -eq 1 ]; then
+  case $TBC_CHANGE in
+    none) ;;
+    edit) printf edited >"$TBC_REPO/f.txt" ;;
+    commit) printf committed-later >"$TBC_REPO/f.txt" && git -C "$TBC_REPO" -c user.name=test -c user.email=test@invalid -c commit.gpgsign=false commit -q -m later f.txt ;;
+  esac
+fi
+exit "$st"
+EOF
+cat >"$WORK/bin/nix-store" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in nix-store of test-build-configs.sh: "-q --requisites PATH" gives PATH alone.
+if [ $# -ne 3 ] || [ "$1" != -q ] || [ "$2" != --requisites ]; then echo "stand-in nix-store: unexpected arguments: $*" >&2; exit 3; fi
+printf '%s\n' "$3"
+EOF
+chmod 755 "$WORK/bin/nix" "$WORK/bin/nix-store"
+# The stand-in of /etc/nixos, as a path: flake. Its home-fcaddet input is always overridden (--with-this-repo).
+cat >"$WORK/sys/flake.nix" <<'EOF'
+{
+  inputs.home-fcaddet.url = "git+file:///nonexistent-test-build-configs";
+  outputs = { self, home-fcaddet }: {
+    nixosConfigurations.t.config.system.build.toplevel = home-fcaddet.homeConfigurations.fcaddet.activationPackage;
+    nixosConfigurations.t.config.home-manager.users.u.home.activationPackage = home-fcaddet.homeConfigurations.f_caddet.activationPackage;
+  };
+}
+EOF
+
+g() { git -C "$1" -c user.name=test -c user.email=test@invalid -c commit.gpgsign=false "${@:2}"; }
+newrepo() {  # DIR: the copied scripts and a flake whose outputs are the text of f.txt, in one commit
+  local d=$1
+  mkdir -p "$d/scripts/lib" || return 1
+  cp "$WORK/src/build-configs.sh" "$d/scripts/build-configs.sh" || return 1
+  cp "$WORK/src/lib/common.sh" "$d/scripts/lib/common.sh" || return 1
+  chmod 755 "$d/scripts/build-configs.sh" || return 1
+  printf committed >"$d/f.txt" || return 1
+  cat >"$d/flake.nix" <<'EOF' || return 1
+{
+  outputs = { self }: {
+    homeConfigurations.fcaddet.activationPackage = builtins.readFile ./f.txt;
+    homeConfigurations.f_caddet.activationPackage = builtins.readFile ./f.txt;
+  };
+}
+EOF
+  g "$d" init -q -b main || return 1
+  g "$d" add flake.nix f.txt scripts/build-configs.sh scripts/lib/common.sh || return 1
+  g "$d" commit -q -m committed || return 1
+  local st
+  st=$(g "$d" status --porcelain) || return 1
+  [ -z "$st" ] || return 1
+}
+
+problems=()
+cases=0
+run_case() {  # NAME CHANGE PLANT EXPECTED-STATUS EXPECTED-TEXT [BUILD-CONFIGS ARGUMENT]...
+  local name=$1 change=$2 plant=$3 want=$4 text=$5
+  shift 5
+  local d=$WORK/case-$name st=0 c0 calls n got wrong=""
+  local -a outs=(fcaddet f_caddet)
+  if [ $# -gt 0 ]; then outs+=(system system-hm); fi
+  cases=$((cases + 1))
+  echo "case $name:"
+  newrepo "$d/repo" || could_not_run "case $name: cannot make its scratch repository"
+  c0=$(git -C "$d/repo" rev-parse HEAD)
+  case $plant in
+    none) ;;
+    dirty) printf edited >"$d/repo/f.txt" ;;
+    index)
+      head -c 20 "$d/repo/.git/index" >"$d/index" && mv "$d/index" "$d/repo/.git/index" || could_not_run "case $name: cannot damage the index"
+      if git -C "$d/repo" status --porcelain >/dev/null 2>&1; then could_not_run "case $name: git status still works with the damaged index"; fi
+      [ "$(git -C "$d/repo" rev-parse HEAD 2>/dev/null)" = "$c0" ] || could_not_run "case $name: git rev-parse HEAD fails too with the damaged index"
+      ;;
+  esac
+  : >"$d/nix.calls"
+  PATH="$WORK/bin:$PATH" TBC_REAL_NIX=$real_nix TBC_REPO=$d/repo TBC_LOG=$d/nix.calls TBC_CHANGE=$change \
+    "$d/repo/scripts/build-configs.sh" "$d/out" "$@" >"$d/run.out" 2>&1 || st=$?
+  sed 's/^/    /' "$d/run.out"
+  calls=$(wc -l <"$d/nix.calls")
+  case $change in
+    edit) [ "$(cat "$d/repo/f.txt")" = edited ] || could_not_run "case $name: f.txt was not edited during the build" ;;
+    commit) [ "$(git -C "$d/repo" rev-parse HEAD)" != "$c0" ] || could_not_run "case $name: no commit was made during the build" ;;
+  esac
+  [ "$st" = "$want" ] || wrong+="; status $st, not $want"
+  grep -qF -- "$text" "$d/run.out" || wrong+="; no \"$text\""
+  if [ "$want" = 0 ]; then
+    grep -qF -- "PASS: built from commit $c0 " "$d/run.out" || wrong+="; the PASS line does not name $c0"
+    [ "$(cat "$d/out/commit" 2>/dev/null)" = "$c0" ] || wrong+="; $d/out/commit is not $c0"
+    for n in "${outs[@]}"; do
+      got=$(cat "$d/out/$n.path" 2>/dev/null) || got="(no $n.path)"
+      [ "$got" = committed ] || wrong+="; $n gives '$got', not 'committed'"
+    done
+  else
+    [ "$calls" -eq 0 ] || wrong+="; nix was called $calls time(s)"
+    [ ! -e "$d/out" ] || wrong+="; $d/out was created"
+  fi
+  if [ -z "$wrong" ]; then
+    echo "case $name: as expected"
+  else
+    echo "WRONG: case $name: ${wrong#; }"
+    problems+=("$name")
+  fi
+}
+
+run_case clean none none 0 "PASS: built from commit"
+run_case edit edit none 0 "PASS: built from commit"
+run_case commit commit none 0 "PASS: built from commit"
+run_case system-edit edit none 0 "PASS: built from commit" --system "path:$WORK/sys" t u --with-this-repo
+run_case dirty none dirty 2 "is not clean"
+run_case status-fails none index 2 "git status failed"
+if [ "${#problems[@]}" -eq 0 ]; then pass "$cases cases as expected for build-configs.sh at $src"; fi
+fail "${#problems[@]} of $cases cases not as expected for build-configs.sh at $src: ${problems[*]}"
+```
+
+Then run it red, against the build script as `2cbe5d5` holds it, before any fix exists. The first check confirms that the working tree still has that version.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; FIRST=2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8
+chmod 755 "$R/scripts/test-build-configs.sh"
+git -C "$R" diff --quiet "$FIRST" -- scripts/build-configs.sh scripts/lib/common.sh && echo "build-configs.sh and common.sh are still those of $FIRST"
+"$R/scripts/run-check.sh" "$L" "red: build-configs at 2cbe5d5 builds a changed tree and passes a failing git status" --expect 1 -- "$R/scripts/test-build-configs.sh" "$FIRST"
+```
+Expected:
+1. "build-configs.sh and common.sh are still those of 2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8". Without it, stop (rule 3): the red run would not test the committed version.
+2. Each case's `build-configs.sh` output, indented, then its verdict:
+   - `case clean: as expected` and `case dirty: as expected`, the test's positive controls, which `2cbe5d5` already gets right;
+   - `WRONG: case edit: f_caddet gives 'edited', not 'committed'`;
+   - `WRONG: case commit: f_caddet gives 'committed-later', not 'committed'`;
+   - `WRONG: case system-edit: f_caddet gives 'edited', not 'committed'; system gives 'edited', not 'committed'; system-hm gives 'edited', not 'committed'`;
+   - each of these three cases still printed PASS "built from commit <the scratch commit>";
+   - `WRONG: case status-fails: status 1, not 2; no "git status failed"; nix was called 2 time(s); …/out was created`. There `git status` printed "fatal: .git/index: index file smaller than expected", the check let it through, and the real nix then failed on the same index, so the script reported a build failure (`FAIL: did not build: fcaddet f_caddet`) where the repository was the problem.
+3. FAIL "4 of 6 cases not as expected for build-configs.sh at 2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8: edit commit system-edit status-fails", then `as expected`.
+
+A COULD NOT RUN (`status 2`, NOT AS EXPECTED) means that the test could not set up a case, or that a case's change or damage did not happen: stop and report it (rule 3).
+
+- [ ] **Step 10: Fix `build-configs.sh`; the test passes**
+
+Two edits of `scripts/build-configs.sh`.
+
+Edit A, its first comment line. Replace:
+```bash
+# Build every configuration that imports homeModules.fcaddet, from the COMMITTED state of this repository.
+```
+with:
+```bash
+# Build every configuration that imports homeModules.fcaddet, from the COMMITTED state of this repository: the commit
+# HEAD names when it starts, which every nix call then names too (git+file://...?rev=), so an edit or a commit made
+# during the build cannot change what is built.
+```
+
+Edit B, from the clean-tree check to the repository URL. Replace:
+```bash
+[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || could_not_run "the working tree of $REPO_ROOT is not clean; only a commit is built"
+mkdir -p "$out"
+git -C "$REPO_ROOT" rev-parse HEAD >"$out/commit"
+echo "commit: $(cat "$out/commit")"
+repo="git+file://$REPO_ROOT"
+```
+with:
+```bash
+st=$(git -C "$REPO_ROOT" status --porcelain) || could_not_run "git status failed in $REPO_ROOT"
+[ -z "$st" ] || could_not_run "the working tree of $REPO_ROOT is not clean; only a commit is built"
+rev=$(git -C "$REPO_ROOT" rev-parse --verify HEAD) || could_not_run "git rev-parse HEAD failed in $REPO_ROOT"
+mkdir -p "$out"
+echo "$rev" >"$out/commit"
+echo "commit: $rev"
+repo="git+file://$REPO_ROOT?rev=$rev"
+```
+
+`build`, the system build's `--override-input home-fcaddet "$repo"` and the home-manager evaluation all take `$repo`, so every nix call now names the recorded commit. A `git status` that fails is COULD NOT RUN before anything is built; once the builds name the commit, the old check would have let it end in PASS. The clean-tree check stays: the working tree must hold nothing but that commit, as before.
+
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+bash -n "$R/scripts/build-configs.sh" && echo "syntax ok"
+git -C "$R" diff --stat -- scripts/build-configs.sh
+"$R/scripts/run-check.sh" "$L" "build-configs (working tree): every nix call builds the recorded commit; a failing git status is COULD NOT RUN" -- "$R/scripts/test-build-configs.sh" worktree
+```
+Expected:
+1. `syntax ok`, then `scripts/build-configs.sh | 14 +++++++++-----` and `1 file changed, 9 insertions(+), 5 deletions(-)`.
+2. The six cases `as expected`. Each build line's URL now ends in `?rev=<the scratch commit>#…`. In `status-fails`, "COULD NOT RUN: git status failed in …" follows git's "fatal: …" line, with no build. Then PASS "6 cases as expected for build-configs.sh at worktree".
+
+- [ ] **Step 11: Commit the fix and its test; the committed version passes too**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/build-configs.sh scripts/test-build-configs.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+fix(scripts): build-configs builds the commit it records, and stops when git status fails
+
+Every nix call of build-configs.sh now names the commit it records at the
+start (git+file://...?rev=<sha>), so an edit or a commit made while it builds
+can no longer change what is built. A git status that fails is now COULD NOT
+RUN instead of passing the clean-tree check. scripts/test-build-configs.sh
+shows both on scratch repositories; it failed against 2cbe5d5 before this fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+"$R/scripts/run-check.sh" "$L" "build-configs as committed: the test passes" -- "$R/scripts/test-build-configs.sh" HEAD
+```
+Expected: `create mode 100755 scripts/test-build-configs.sh`, and no mode line for `build-configs.sh`, which stays `100755`. Nothing between the porcelain command and `porcelain-end`. Then PASS "6 cases as expected for build-configs.sh at HEAD".
+
+- [ ] **Step 12: The fix commit, built pinned, gives the baseline's two paths (heavy, quick once cached)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs pinned to the fix commit, compared with the baseline" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 1: the standalone configurations built pinned to the fix commit" -- "$R/scripts/build-configs.sh" "$M/builds/baseline-pinned"
+```
+Run in the background (rule 4). Expected: `building fcaddet: git+file:///home/francois/Devel/nix/dothome?rev=<the fix commit>#homeConfigurations.fcaddet.activationPackage` and the same for `f_caddet`, PASS "built from commit <the fix commit> into …/builds/baseline-pinned", then `heavy-job: done, status 0`.
+
+Then compare it with the baseline:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+echo "baseline commit: $(cat "$M/builds/baseline/commit")"; echo "pinned commit:   $(cat "$M/builds/baseline-pinned/commit")"
+for n in fcaddet f_caddet; do a=$(cat "$M/builds/baseline/$n.path"); b=$(cat "$M/builds/baseline-pinned/$n.path"); echo "$n baseline $a"; echo "$n pinned   $b"; if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "$n: SAME"; else echo "$n: DIFFERENT"; fi; done
+cat "$M/builds/baseline/fcaddet.log" "$M/builds/baseline/f_caddet.log" | grep -c 'is dirty'
+```
+Expected: the baseline commit `2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8` and the pinned one the fix commit; `fcaddet: SAME` and `f_caddet: SAME`, with the baseline's two paths given under "What has run"; then `0`.
+
+The baseline is compared, not rebuilt. It was built from a clean tree (its logs hold no "is dirty" warning), so it is `2cbe5d5` as committed. The fix commit changes only `scripts/`, and no `.nix` file of dothome reads `scripts/` or names the flake's own source or revision. So the same two paths show that naming the revision changes no output, and the baseline stays the reference for the later builds. A DIFFERENT stops the work and goes to the user (rule 3): a pinned build of `2cbe5d5` itself would then tell whether the URL form or the commit's change moved the output.
 
 ---
 
@@ -2439,7 +2729,7 @@ An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one fr
 1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
-   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The six script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The seven script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The disable (from Task 15, step 3):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`. Before step 3, nothing was disabled.
 3. **The uninstall (from Task 16, step 4):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
 
@@ -2568,7 +2858,7 @@ Expected:
 
 A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
-Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the six kept scripts would already exist, and the red steps would no longer be red.
+Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the seven kept commits would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
