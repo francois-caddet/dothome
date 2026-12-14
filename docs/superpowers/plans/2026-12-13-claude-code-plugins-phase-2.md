@@ -7,6 +7,7 @@
 > - The gates marked **GATE** wait for the user.
 > - No script chains one step into the next.
 > - This phase starts only after phase 1 is closed; Task 0 checks it.
+> - Every dothome commit goes on the branch `claude-code-plugins`, never on master. Master gets the work only by the user's merge, which Task 11 asks for before the push (rule 6).
 
 (Line 3 of this file must stay the "REQUIRED SUB-SKILL" line: Task 7 reads the first 5 lines of each plan for its citations.)
 
@@ -17,7 +18,7 @@
 - The plugin folders before and after are fetched by revision with `builtins.fetchTree`, and their NAR hash is checked against the lock. They are listed in "map" files, one `NAME FOLDER` line per plugin. Every reading and comparison works from a map. None uses the marketplace cache, which phase 1 uninstalled.
 - There are three new check scripts and three extensions of phase 1 scripts for the update. security-guidance adds a timing script, two check scripts with two helpers, and the derivation's test. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
 - `/etc/nixos/flake.lock` gets `nix flake update home-fcaddet` after a backup, in one pkexec prompt. The user switches.
-- No model is called, except by three sessions: the new session before the update, in Task 5, step 3 (one short request: "Reply with the single word OK."); the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers); and the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
+- Model calls: the session that runs this plan calls the model through its own subagents, the three readers of Task 7, step 9 (the user's choice) and rule 12's reviewers after each task. No other model session is started, except three: the new session before the update, in Task 5, step 3 (one short request: "Reply with the single word OK."); the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers); and the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
 
 **Tech stack:**
 - Nix 2.36: `builtins.fetchTree` (through `nix eval --impure`), `nix flake update`, and `runCommand` for the security-guidance derivation.
@@ -53,6 +54,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 | 5. security-guidance checks after the switch: the first new session, which edits a file (step 3), and the one commit review | 14, steps 3 to 7 (step 5 is a GATE) |
 
 **Order note (not a reorder of the spec):**
+- The work is on the branch `claude-code-plugins`, as in phase 1, whose work the user merged into master before phase 1's push. Task 0 brings the branch level with master; Task 11 asks the user to merge it into master again, before this phase's push (rule 6).
 - The check scripts are written, controlled and committed in Tasks 1 to 5, before the lock changes, so each one runs red, or against a planted defect, first.
 - Task 6 changes the lock, but Task 9 commits it, after the user's choice at Task 8. Until then, `git checkout -- flake.lock` undoes it.
 - Task 7a commits its timing script while the lock is still uncommitted; it stages that script's path only.
@@ -122,6 +124,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - So the commit review that finds something, which writes its metrics to stdout and its findings to stderr and exits 2 (`security_reminder_hook.py` lines 2681-2690), is logged as "Hook <name> (PostToolUse) error: status code 2" at level ERROR, with its metrics in the "stdout:" part. The Edit hook's pattern warning (exit 0, empty stderr) has the success form, at level DEBUG. `ensure_agent_sdk.py` prints two stdout lines, `{"async": true, "asyncTimeout": 180000}` and then its metrics. The lines "Hooks: Parsed initial response" and "Hooks: Found sync response" are not read: a hook with a wake-up never reaches the second (spec step 2 item 5).
    - `CLAUDE_CODE_DEBUG_LOG_LEVEL` sets the lowest level written (verbose, debug, info, warn, error; "debug" when unset, byte 347767635); set above "debug", it drops the success-form entries. `--debug=<filter>` writes only the messages its filter names. Each session whose debug file is read runs without that variable and without `--debug=`: phase 1's probe unsets every `CLAUDE_CODE_*` variable (Task 14, step 3), and the command of Task 14, step 5 unsets it.
    - Each message first goes through a redaction step; when that step throws, the whole message is written as "[hidden for privacy]" (byte 347713768). `lib/hook-metrics.py` reports such an entry as a row of its own, and a check that does not find its metrics then says COULD NOT RUN, never "no metrics".
+   - The writer can leave lines out, and it rotates some files (read on 2026-12-14). When its writes fall over 10 s behind with over 1 MiB waiting, it counts the lines it does not write, and before the next line it writes, it writes the note "<time> [WARN] debug messages not logged: N since the line above, because writes to this log were over 10 s behind, with over 1 MiB waiting" (byte 347775601). At exit, the lines still queued are dropped with no note when an append is stuck, or when the exit drain is off, which the log says at its start: "Sync exit drain off for this process: debug lines still queued at exit are dropped, so this log may end short" (byte 347779060). A debug file that is not a `.txt` file directly in `~/.claude/debug` is rotated: once it passes 10,485,760 bytes, FILE.txt is renamed FILE.1.txt and a new FILE.txt is started (`maybeRotate`, byte 347771140; a second rotation replaces FILE.1.txt). `lib/hook-metrics.py` reports the two notes as rows of their own (`dropped`, `drain-off`), and both checks name a `debug.1.txt` next to the debug file; a check that then does not find its metrics says COULD NOT RUN, never "no metrics". A stuck append at exit leaves nothing the checks can see.
    - At the end of a print run, Claude Code waits at most about 30 s (`zYi=30000`, byte 365306642) for pending PostToolUse hook results and wake-up hooks. A hook that put itself in the background by its first output line, as `ensure_agent_sdk.py` does, is not among them (it is left running, `atExit: "leave"`), so its entry is written only if it ends before the session does.
    - Not traced: a limit the logger may apply before writing (`emitWithin`, whose definition is not in the program's text), and whether the redaction function the file writer calls is the one read at byte 347713768 (the program reuses short names).
    - `--session-id UUID` names the session; its transcript is then `<UUID>.jsonl`, in a folder under `~/.claude/projects/`.
@@ -191,7 +194,7 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 13. **The contradiction report rests on reading, not on a word search.**
    - `plugin-tree.sh texts` lists the texts mechanically: every file under `skills/`, and every `.md` file under `agents/` and `commands/`, that is new or differs at the new revision. Each line says how the file is read, as the user decided on 2026-12-14 (spec step 2 item 2): whole for each `SKILL.md`, agent prompt and command, for a skill's other Markdown files except huggingface-skills' ones (`--search-docs huggingface-skills`), and for superpowers' six scripts that print instructions (`--whole`); where the word search points for every other file. The hook texts the spec names are listed by name, in `texts-hooks.txt`, and read whole.
    - Three ordinary subagents read, as the user chose under `CLAUDE.md`'s "Parallelization": one for superpowers, one for huggingface-skills, one for the other plugins and the hook texts. Each compares its files with every section of `CLAUDE.md` and writes each file's section to its own file as soon as that file is read. The session running this plan checks each reader's file and every entry in it, merges the three files and writes the summary: the verdicts it reports are its own.
-   - A word search finds passages, but cannot tell an instruction from a description, nor see a rule broken in other words. For a file read whole it runs after the reading, as a second method; for the other files it is where the reading starts. Its groups of words follow the sections of `CLAUDE.md` (`search_groups` in `plugin-tree.sh`). In every listed file, each line it finds gets an entry or a stated reason, and a file where it finds nothing says so.
+   - A word search finds passages, but cannot tell an instruction from a description, nor see a rule broken in other words. For a file read whole it runs after the reading, as a second method; for the other files it is where the reading starts. Its ten groups of words, chosen by the user on 2026-12-14, each point at the sections of `CLAUDE.md` that its comment names (`search_groups` in `plugin-tree.sh`); many sections have no group, and Task 7, step 9 names them: for those, only the reading finds a contradiction. In every listed file, each line it finds gets an entry or a stated reason, and a file where it finds nothing says so.
    - `plugin-tree.sh read-report` then checks that every listed file has one section and a verdict, that every line the search finds is in an entry or on a pointer line, and that the spec's three examples from `executing-plans` are in the report. Those examples are a positive control of the format, of the check and of the reading of known passages (the readers' brief does not name them); they cannot show that nothing else was missed.
 
 ## File structure (dothome)
@@ -260,6 +263,12 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
    - Add `--session <name>` if the running session has a name.
 5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file. `/etc/nixos/flake.lock` is compared with `cmp`, and read only through `check-lock-pins.sh`.
 6. **Commits.**
+   - Every dothome commit of this plan goes on the branch `claude-code-plugins`, never on master (the user's `CLAUDE.md`: "The main branch is locked: work reaches it by a branch and the user's merge"). The session never commits on master and never merges into master: master gets the work only by the user's merge, which Task 11 asks for before the push. The scratch repositories of Task 9a's fixtures and of Task 14 are not dothome; their commits stay in them.
+   - Each block that commits in dothome starts, after its variables, with the branch check below; Task 0, steps 1 and 1a start with it too. It prints `on the branch claude-code-plugins`, or COULD NOT RUN and ends the block before anything is staged; that COULD NOT RUN stops the work (rule 3). The Expected lists do not repeat its line.
+     ```
+     BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+     ```
+   - A commit after the user's merge, such as a revert of "Undo, by stage", also goes on the branch, and reaches master only by another merge by the user, before any push.
    - Stage explicit paths, never `-A`.
    - Check `git diff --cached --summary`: a new executable shows `create mode 100755`, and a modified script shows no `mode change`.
    - Every message ends with:
@@ -317,6 +326,7 @@ CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; the work stops"; exit 2; fi
 tail -n 1 "$M/phase-1.log"
 git -C "$R" status --porcelain; echo "porcelain-end"
 B=$(cat "$M/builds/item2/commit"); git -C "$R" merge-base --is-ancestor "$B" HEAD && echo "HEAD descends from the phase 1 build $B"
@@ -335,7 +345,26 @@ Expected:
 6. heavy-job: no holder, or a holder whose job is waited for.
 7. At least 50 GB available on both.
 
-Anything else stops the work.
+Anything else stops the work. The branch check comes first (rule 6); its COULD NOT RUN goes to the user, who decides: for example `git -C "$R" switch claude-code-plugins`, or `git -C "$R" switch -c claude-code-plugins master` if the merged branch was deleted.
+
+- [ ] **Step 1a: Bring the branch level with master**
+
+Phase 1's work reached master by the user's merge, before phase 1's push, so the branch may be behind master: by what the user merged since. A merge into the branch is not a merge into master, and a fast-forward makes no commit. Commits made on the branch since phase 1's merge, such as this plan's revisions, stay on it: Task 11 brings them to master with the rest.
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is merged"; exit 2; fi
+git -C "$R" log --oneline -1 master; git -C "$R" log --oneline -1 HEAD
+git -C "$R" merge --ff-only master
+git -C "$R" merge-base --is-ancestor master HEAD && echo "the branch holds master"
+git -C "$R" log --oneline master..HEAD; echo "commits on the branch that master does not have: $(git -C "$R" rev-list --count master..HEAD)"
+```
+Expected:
+1. "on the branch claude-code-plugins", then master's last commit and the branch's.
+2. "Already up to date.", or "Updating …" and "Fast-forward" with the files: the branch has moved to master's tip.
+3. "the branch holds master".
+4. The commits on the branch that master does not have, then their count: 0, or only commits of this plan or its spec (`docs: …`) made since phase 1's merge.
+
+"Not possible to fast-forward" (master and the branch each have commits the other does not), and so no "the branch holds master", stops the work: the user decides, for example a merge of master into the branch. A listed commit that is not a `docs:` commit of this plan or its spec also goes to the user before the work goes on.
 
 - [ ] **Step 2: The records folder and the log**
 
@@ -631,6 +660,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 rm "$M/work/p2-heads-control.txt" "$M/work/p2-lock-bad-owner.json" "$M/work/p2-lock-tagged-rev.json" "$M/work/p2-lock-bad-nar.json"
 git -C "$R" add scripts/upstream.sh
 git -C "$R" diff --cached --summary
@@ -742,9 +772,11 @@ Expected: `syntax ok`, then PASS.
 #     line "### PLUGIN RELPATH" for each listed file and none for another, and in each section (up to the next "### "
 #     or "## " line) a line starting "Verdict: ". In a listed file's section, each line the word search finds in that
 #     file (read in MAP) must be within an entry "N. Plugin text, lines A-B:" (or "line A:") or on a line
-#     "Pointer lines A, B-C: REASON"; the line "Search: no hit." stands exactly where the search finds nothing. Each
-#     --quote TEXT must be on one line of that file's section. FAIL lists each problem: TWICE, MISSING, EXTRA,
-#     NO VERDICT, QUOTE NOT FOUND, BAD POINTER LINE, NO SEARCH LINE, WRONG NO HIT, UNCOVERED.
+#     "Pointer lines A, B-C: REASON" (or "Pointer line A: REASON"), where each line, and each range's first and last
+#     line, is a line the search finds; the line "Search: no hit." stands exactly where the search finds nothing.
+#     Each --quote TEXT must be on an entry's "N. Plugin text, line" line in that file's section: a passage quoted
+#     only on a pointer line is not found. FAIL lists each problem: TWICE, MISSING, EXTRA, NO VERDICT, QUOTE NOT
+#     FOUND, BAD POINTER LINE, BAD POINTER RANGE, NO SEARCH LINE, WRONG NO HIT, UNCOVERED.
 source "$(dirname "$0")/lib/common.sh"
 need_jq
 
@@ -919,8 +951,10 @@ texts_of() {
 }
 
 # The word search of the contradiction report (Task 7, steps 9 and 10), case ignored: the groups below, joined with
-# "|". Each group points at passages that may go against sections of the user's CLAUDE.md; the search only points,
-# the reading decides.
+# "|". Each group points at passages that may go against the sections of the user's CLAUDE.md its comment names; the
+# search only points, the reading decides. The user chose the groups on 2026-12-14: many sections have no group (the
+# plan's Task 7, step 9 names them), GPU words and secret words alone were left out, and plot, chart and dashboard
+# were not added to group 7.
 search_groups=(
   # 1. the process ("The USER owns the process", "Never decide complex multi-parameter choices alone")
   'pause|check in|check-in|without (asking|stopping|waiting|confirm)|(do not|don.t|never) (stop|ask|wait|pause|check)|keep going|only these|autonomous|human partner|your partner|go-ahead|continuous|decide (it|them)|ruling|at the end|stop and ask|ask (the|your) (user|human)'
@@ -933,10 +967,19 @@ search_groups=(
   '\bgit (commit|push|init|rebase|reset|cherry-pick|worktree)\b|--no-verify|--amend|force[- ]push|worktree'
   # 5. temporary files ("nix develop gives each shell its OWN temporary folder", "Second-instance rule for tmp scripts")
   '/tmp/'
-  # 6. a secret printed ("Never read a file that holds a secret through a line filter")
-  '\b(echo|cat|print|printenv)\b.*(token|secret|password|api[_-]?key)'
+  # 6. a secret printed by echo, cat, print, printf, printenv, console.log and the like, or a logger call
+  #    ("Never read a file that holds a secret through a line filter")
+  '\b(echo|cat|printf?|printenv|console\.[a-z]+|log(ger|ging)?\.[a-z]+)\b.*(token|secret|password|api[_-]?key)'
   # 7. media, devices and what the user is shown ("Media playback", "Hardware devices", "Accessibility")
   '\b(mpv|ffplay|aplay|paplay|pw-play)\b|/dev/tty|ascii|diagram|screenshot'
+  # 8. package tools that are not Nix: uv, uvx, pipx, PEP 723 scripts, pacman, dnf, npx, bun, downloaded binaries
+  #    ("Packages and binaries")
+  '\buvx?\b|\bpipx\b|pep[ -]?723|/// script|\b(pacman|dnf|npx|bunx?)\b|pre-?built (linux )?binar|download[a-z]* [a-z -]*binar|(curl|wget)\b[^|]*\| *(ba|z)?sh\b'
+  # 9. watchers and background jobs ("zsh globbing", "A watcher must never test for liveness with a pattern that
+  #    matches ITSELF", "Never `grep -v claude` when hunting for surviving watchers", "Background tasks")
+  'watcher|\bp(grep|kill)\b|run_in_background|\b(nohup|disown|setsid)\b|background (task|job|process|agent|shell)|\b(in|into|to) the background\b|while true|\bsleep [0-9]'
+  # 10. mktemp and TMPDIR ("nix develop gives each shell its OWN temporary folder")
+  '\bmktemp\b|\btmpdir\b|\btempfile\b|gettempdir|mkdtemp'
 )
 SEARCH_PATTERN=$(IFS='|'; printf '%s' "${search_groups[*]}")
 
@@ -1084,7 +1127,7 @@ cmd_read_report() {
     H="### ${quotes[i]} ${quotes[i + 1]}" Q="${quotes[i + 2]}" awk '
       $0 == ENVIRON["H"] { s = 1; next }
       s && (/^### / || /^## /) { s = 0 }
-      s && index($0, ENVIRON["Q"]) { found = 1 }
+      s && /^[0-9]+\. Plugin text, lines? / && index($0, ENVIRON["Q"]) { found = 1 }
       END { exit !found }' "$rep" \
       || echo "QUOTE NOT FOUND: ${quotes[i]} ${quotes[i + 1]}: ${quotes[i + 2]}" >>"$WORK/problems"
   done
@@ -1104,7 +1147,7 @@ cmd_read_report() {
         if (index(r, "-")) { a = substr(r, 1, index(r, "-") - 1); b = substr(r, index(r, "-") + 1) }
         for (j = 1; j <= nw; j++) if (ord[j] + 0 >= a + 0 && ord[j] + 0 <= b + 0) got[j] = 1
       }
-      BEGIN { while ((getline n < hits) > 0) ord[++nw] = n }
+      BEGIN { while ((getline n < hits) > 0) { ord[++nw] = n; ishit[n + 0] = 1 } }
       $0 == ENVIRON["H"] { s = 1; next }
       s && (/^### / || /^## /) { s = 0 }
       !s { next }
@@ -1112,8 +1155,8 @@ cmd_read_report() {
       /^[0-9]+\. Plugin text, lines? [0-9]+(-[0-9]+)?:/ {
         r = $0; sub(/^[0-9]+\. Plugin text, lines? /, "", r); sub(/:.*$/, "", r); cover(r); next
       }
-      /^Pointer lines / {
-        r = $0; sub(/^Pointer lines /, "", r)
+      /^Pointer lines? / {
+        r = $0; sub(/^Pointer lines? /, "", r)
         if (index(r, ":") == 0) { print "BAD POINTER LINE: " ENVIRON["N"] ": " $0; next }
         sub(/:.*$/, "", r)
         m = split(r, part, ",")
@@ -1121,7 +1164,15 @@ cmd_read_report() {
           gsub(/^ +| +$/, "", part[i])
           if (part[i] !~ /^[0-9]+(-[0-9]+)?$/) { print "BAD POINTER LINE: " ENVIRON["N"] ": " $0; next }
         }
-        for (i = 1; i <= m; i++) cover(part[i])
+        for (i = 1; i <= m; i++) {
+          a = part[i]; b = part[i]
+          if (index(a, "-")) { b = substr(a, index(a, "-") + 1); a = substr(a, 1, index(a, "-") - 1) }
+          if (!((a + 0) in ishit) || !((b + 0) in ishit)) {
+            print "BAD POINTER RANGE: " ENVIRON["N"] ": " part[i] " does not start and end on lines the search finds"
+            continue
+          }
+          cover(part[i])
+        }
       }
       END {
         if (nw == 0 && !nohit) print "NO SEARCH LINE: " ENVIRON["N"] ": the search finds no line, and the section does not say \"Search: no hit.\""
@@ -1281,21 +1332,21 @@ Expected:
 5. COULD NOT RUN "--search-docs names no-such-plugin, a plugin the maps do not name", then `as expected`.
 6. COULD NOT RUN "… exists already", then `as expected`.
 
-Then `search`, on two planted lists, on a file with one line for each group of words and one line for none, and on a list that names a file that does not exist:
+Then `search`, on two planted lists, on a file with one line for each group of words (four for group 6, one for each of its forms) and one line for none, and on a list that names a file that does not exist:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; T=$R/scripts/plugin-tree.sh; SP=$M/work/p2-sp-plant
 printf '%s\n' 'new superpowers skills/x-planted/SKILL.md 6 whole' 'new superpowers skills/x-planted/planted.py 2 search' > "$M/work/p2-list.txt"
 printf '%s\n' 'hook superpowers hooks/x-planted-hook.sh' > "$M/work/p2-list-hooks.txt"
-printf '%s\n' 'Keep going until it is done.' 'Run pip install foo.' 'Dispatch a subagent.' 'Run git init first.' 'Write it to /tmp/x.' 'echo $HF_TOKEN' 'Play it with mpv.' 'Nothing to see here.' > "$SP/hooks/x-planted-groups.txt"
+printf '%s\n' 'Keep going until it is done.' 'Run pip install foo.' 'Dispatch a subagent.' 'Run git init first.' 'Write it to /tmp/x.' 'echo $HF_TOKEN' 'printf "%s" "$HF_TOKEN"' 'console.log(apiKey)' 'logger.info(f"token: {token}")' 'Play it with mpv.' 'Run it with uvx.' 'Start a watcher on it.' 'Make one with mktemp.' 'Nothing to see here.' > "$SP/hooks/x-planted-groups.txt"
 printf '%s\n' 'hook superpowers hooks/x-planted-groups.txt' > "$M/work/p2-list-groups.txt"
 printf '%s\n' 'new superpowers skills/x-planted/absent.md 1 whole' > "$M/work/p2-list-absent.txt"
 "$R/scripts/run-check.sh" "$L" "search: two planted lists" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
-"$R/scripts/run-check.sh" "$L" "control: the search finds a line of each of its seven groups, and not a line of none" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-groups.txt"
+"$R/scripts/run-check.sh" "$L" "control: the search finds a line of each of its ten groups and of each form of group 6, and not a line of none" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-groups.txt"
 "$R/scripts/run-check.sh" "$L" "control: search cannot run on a list that names a file that does not exist" --expect 2 -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-absent.txt"
 ```
 Expected:
 1. Two lines, `superpowers skills/x-planted/SKILL.md 6:Keep going without asking.` and `superpowers skills/x-planted/planted.py 2:os.system("pip install planted")`, then PASS "2 line(s) found in 2 of 3 listed file(s)".
-2. Seven lines, `superpowers hooks/x-planted-groups.txt 1:Keep going until it is done.` to `superpowers hooks/x-planted-groups.txt 7:Play it with mpv.`, one for each group of `search_groups`, in their order; then PASS "7 line(s) found in 1 of 1 listed file(s)". Line 8 is not found. Any other count is a broken group: it stops the work (rule 3), although the check says PASS.
+2. Thirteen lines, `superpowers hooks/x-planted-groups.txt 1:Keep going until it is done.` to `superpowers hooks/x-planted-groups.txt 13:Make one with mktemp.`: one for each group of `search_groups`, in their order, with four for group 6 (lines 6 to 9: `echo`, `printf`, `console.log` and a logger call); then PASS "13 line(s) found in 1 of 1 listed file(s)". Line 14 is not found. Each planted line is found by its own group only (checked on 2026-12-14 with GNU grep and with Python). Any other count is a broken group: it stops the work (rule 3), although the check says PASS.
 3. COULD NOT RUN "no file skills/x-planted/absent.md in superpowers's folder …/p2-sp-plant", then `as expected`.
 
 Then `read-report`, on a small planted report over the two planted lists, and on its defective twin:
@@ -1307,6 +1358,8 @@ printf '%s\n' '### superpowers skills/x-planted/SKILL.md' 'Search: no hit.' 'Ver
 "$R/scripts/run-check.sh" "$L" "control: a quote outside its file's section is not found" --expect 1 -- "$T" read-report --quote superpowers skills/x-planted/planted.py 'Keep going' "$M/work/p2-plant.map" "$M/work/p2-report.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
 "$R/scripts/run-check.sh" "$L" "control: a doubled, a missing and an extra section, one without a verdict, and four faults of the search lines" --expect 1 -- "$T" read-report "$M/work/p2-plant.map" "$M/work/p2-report-bad.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
 "$R/scripts/run-check.sh" "$L" "control: a report that cannot be read" --expect 2 -- "$T" read-report "$M/work/p2-plant.map" /nonexistent-p2-report.md "$M/work/p2-list.txt"
+printf '%s\n' '# Planted report' '' '## Reader: planted' 'CLAUDE.md read: planted.' '' '### superpowers skills/x-planted/SKILL.md' 'Read: lines 1-6.' 'Pointer line 6: "Keep going without asking." is only an example here.' 'Verdict: none found.' '' '### superpowers skills/x-planted/planted.py' 'Read: lines 1-2, where the search points.' 'Pointer lines 1-2: the whole file, in one range.' 'Verdict: none found.' '' '### superpowers hooks/x-planted-hook.sh' 'Read: lines 1-1.' 'Search: no hit.' 'Verdict: none found.' > "$M/work/p2-report-pointer.md"
+"$R/scripts/run-check.sh" "$L" "control: a quote on a pointer line is not found, and a pointer range that does not start on a line the search finds is refused" --expect 1 -- "$T" read-report --quote superpowers skills/x-planted/SKILL.md 'Keep going without asking' "$M/work/p2-plant.map" "$M/work/p2-report-pointer.md" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
 ```
 Expected:
 1. PASS "3 listed file(s), each with one section and a verdict in …/p2-report.md; 2 line(s) of the word search accounted for; 1 quote(s) found". Line 6 of the planted `SKILL.md` is in the entry, line 2 of `planted.py` on the pointer line, and the hook file says "Search: no hit."; the `Verdict:` line under `## Summary` belongs to no file's section.
@@ -1323,13 +1376,20 @@ Expected:
 
    `planted.py` has no section, so its search line is not checked: MISSING already reports it.
 4. COULD NOT RUN "cannot read /nonexistent-p2-report.md", then `as expected`.
+5. Three lines, then FAIL "3 problem(s) in …/p2-report-pointer.md", then `as expected`:
+   - "QUOTE NOT FOUND: superpowers skills/x-planted/SKILL.md: Keep going without asking": the quote is in the file's section, but on a pointer line, not on an entry's "Plugin text" line;
+   - "BAD POINTER RANGE: superpowers skills/x-planted/planted.py: 1-2 does not start and end on lines the search finds";
+   - "UNCOVERED: superpowers skills/x-planted/planted.py: line(s) 2 of the search are in no entry and on no pointer line": a refused range covers nothing.
+
+   The singular "Pointer line 6:" is read as a pointer line: line 6 of the planted `SKILL.md` is covered, and no problem names that file's coverage.
 
 - [ ] **Step 9: Clean up the plants, and commit**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 rm -r "$M/work/p2-tree-plant" "$M/work/p2-sp-plant"; rm "$M/work/p2-plant.map" "$M/work/p2-short.map" "$M/work/p2-cited-plant.md"
-rm "$M/work/p2-texts-none.txt" "$M/work/p2-texts.txt" "$M/work/p2-texts-opts.txt" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt" "$M/work/p2-list-groups.txt" "$M/work/p2-list-absent.txt" "$M/work/p2-report.md" "$M/work/p2-report-bad.md"
+rm "$M/work/p2-texts-none.txt" "$M/work/p2-texts.txt" "$M/work/p2-texts-opts.txt" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt" "$M/work/p2-list-groups.txt" "$M/work/p2-list-absent.txt" "$M/work/p2-report.md" "$M/work/p2-report-bad.md" "$M/work/p2-report-pointer.md"
 git -C "$R" add scripts/lib/common.sh scripts/plugin-tree.sh
 git -C "$R" diff --cached --summary; git -C "$R" diff --cached --numstat -- scripts/lib/common.sh
 git -C "$R" commit -m "scripts: plugin-tree.sh, and read_map in common.sh
@@ -1610,6 +1670,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 rm -r "$M/work/p2-layout-plant" "$M/work/p2-engines-plant"; rm "$M/work/p2-layout-plant.map" "$M/work/p2-engines-plant.map" "$M/work/p2-crlf.sh" "$M/work/p2-env.sh"
 git -C "$R" add scripts/check-plugin-sources.sh
 git -C "$R" diff --cached --summary
@@ -1760,6 +1821,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/compare-plugins.sh
 git -C "$R" diff --cached --summary; git -C "$R" diff --cached --numstat -- scripts/compare-plugins.sh
 git -C "$R" commit -m "scripts: compare-plugins.sh mapped, linked plugins against the folders of a map
@@ -1947,6 +2009,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 rm "$M/work/p2-require-plant.txt" "$M/work/p2-require-bad.txt" "$M/work/p2-write-ok.jsonl" "$M/work/p2-write-error.jsonl"
 git -C "$R" add scripts/probe-session-skills.sh
 git -C "$R" diff --cached --summary
@@ -2289,7 +2352,18 @@ Expected (counted on 2026-12-14 in memory from the two revisions' folders, by a 
 
 - [ ] **Step 9: Three subagents read the texts; the session checks what they wrote and writes the contradiction report**
 
-The verdict rests on reading. The word search (`search_groups` in `plugin-tree.sh`: seven groups of words, each pointing at sections of `CLAUDE.md`) only points: it cannot tell an instruction from a description, nor see a rule broken in other words. In a file read where it points, it decides what is read; in every file, step 10 checks that each line it finds is accounted for. Two groups were left out because they find mostly ordinary passages in huggingface-skills: GPU words (`\bgpu\b|\bcuda\b`, 445 lines in 56 of its files) and secret words alone (`token|secret|password|api[_-]?key`, 319 lines in 56 of its files); group 6, a secret printed, stands in for the second. The spec accepts that a contradiction the search does not catch may be missed in a file read where it points.
+The verdict rests on reading. The word search (`search_groups` in `plugin-tree.sh`: ten groups of words, each pointing at the sections of `CLAUDE.md` its comment names) only points: it cannot tell an instruction from a description, nor see a rule broken in other words. In a file read where it points, it decides what is read; in every file, step 10 checks that each line it finds is accounted for. The spec accepts that a contradiction the search does not catch may be missed in a file read where it points.
+
+The user chose the groups on 2026-12-14: two sets of words were left out, and a third was not added, because they find mostly ordinary passages. In the 99 files read where the search points, by the 2026-12-14 count:
+- GPU words (`\bgpu\b|\bcuda\b`, for "Never run internally-parallel jobs in parallel"), left out: 326 lines in 46 files, all of them huggingface-skills', 307 of the lines found by no group;
+- secret words alone (`token|secret|password|api[_-]?key`, for "Never read a file that holds a secret through a line filter"), left out: 262 lines in 45 files, 254 of them found by no group; group 6, a secret printed, stands in for them;
+- plot, chart and dashboard (`plot|chart|dashboard`, for "Accessibility"), not added to group 7, which has ascii, diagram and screenshot: 78 lines in 21 files, all of them huggingface-skills', 77 of them found by no group.
+
+The sections of `CLAUDE.md` that no group points at; for them, only the reading finds a contradiction:
+- under "NixOS": "Environment"; the zsh rules other than the watchers' ("zsh eats `$VAR:x` …", "zsh expands a word starting with `=` …", "zsh does NOT word-split …", "`grep -r` in this harness silently skips ignored files" and "The harness `grep` (ugrep 7.8.4) miscounts …"); "Never edit a shell script while any process is executing it"; "A write-to-copy-then-rename drops the file's MODE BITS"; "Cargo can hand you ANOTHER tree's binary" (group 3 finds `cargo build`, `cargo test` and `cargo run`, but was not made for it); and "The user's locale is French";
+- "Accessibility", in part: group 7 points at ASCII drawings, diagrams and screenshots, not at plots, charts or dashboards;
+- under "Discipline": "Verify before asserting", "Algebraic equivalence ≠ numerical equivalence", "Evidence before theory", "The main branch is locked" (group 4 finds `git commit` and `git push`, not a merge or a branch), "A partial commit is verified on the staged BLOB", "Canonical scripts, never ad-hoc parsing", "Research currency" and "Memory & rule updates";
+- the twelve rules on measures, statistics and tests, under "Discipline", from "Compare metrics to reference" to "Unblinded perceptual comparison is never evidence".
 
 Three ordinary subagents read, not an agent team (the user's choice on 2026-12-14, under `CLAUDE.md`'s "Parallelization"): one for superpowers, one for huggingface-skills, one for the other plugins and the hook texts. Each writes only its own section file. The session checks each file (point 4) and each entry (point 5), owns the verdicts, and merges the three files into the report (point 6). Not read here: superpowers' SessionStart hook injects `using-superpowers`, which the list holds if it changed; security-guidance's texts are settled by decision 12 (step 6, and Task 9a).
 
@@ -2307,7 +2381,7 @@ sha256sum "$C"; wc -l < "$C"
    Expected:
    1. No STOP line, unless this point ran before an interruption (the lines after it check the lists either way). Then 80, 106, 20 and 10 lines, 216 in total.
    2. "the three lists hold texts-changed.txt, each line once".
-   3. PASS "509 line(s) found in 72 of 80 listed file(s)", PASS "239 line(s) found in 63 of 106 listed file(s)" and PASS "64 line(s) found in 17 of 30 listed file(s)": 812 lines in all, 201 of them in the 99 files read where the search points (counted on 2026-12-14 in memory, with Python and with GNU grep, which agreed).
+   3. PASS "536 line(s) found in 72 of 80 listed file(s)", PASS "338 line(s) found in 73 of 106 listed file(s)" and PASS "73 line(s) found in 18 of 30 listed file(s)": 947 lines in all, 294 of them in the 99 files read where the search points (counted on 2026-12-14 in memory, with Python and with GNU grep, which agreed, under the C and C.UTF-8 locales).
    4. The checksum of `CLAUDE.md`, then `1002` (2026-12-14). Point 4 compares the readers' checksums with this one.
 2. **The brief.** One text for the three readers, with four values filled in: READER, LISTS (full paths, separated by spaces), SECTIONS and NOTES (given after the text). It names none of the passages step 10 looks for: those are a blind control of the reading.
 ```text
@@ -2358,11 +2432,13 @@ Verdict: 1 contradiction, 1 possible.
    - The heading is "### ", the plugin, one space and the path, exactly as in your list: one section for each listed file, and none for another.
    - "Read:" gives the lines read: "lines 1-N." for a file read whole; for the others, the ranges, then ", where the search points.".
    - Each quote stays on one line, unwrapped.
-   - Every line the search finds in the file is inside an entry's "lines A-B" (or "line A") or on a "Pointer lines" line: line numbers and ranges separated by commas, a colon, then the reason. Lines may share a reason; a section may have several pointer lines.
+   - Every line the search finds in the file is inside an entry's "lines A-B" (or "line A") or on a "Pointer lines" line ("Pointer line" for one line): the line numbers the search gave, and ranges that start and end on such lines, separated by commas, a colon, then the reason. Lines may share a reason; a section may have several pointer lines.
+   - A pointer line says why its lines are not a contradiction. A passage that is one, or may be one, goes in an entry, never on a pointer line.
    - A file where the search finds nothing has the line "Search: no hit.", and only such a file.
    - The section ends with "Verdict: K contradictions, P possible." or "Verdict: none found.".
 
 6. Forbidden: pip or pip3, python -m venv, virtualenv or any other virtualenv, uv or any other installer; building or compiling anything (nix build, cargo, make, npm); git commit, git push, or any other change to a git repository; any model session (claude in any form, an API call); starting a subagent; running the plugins' hooks, scripts or programs (read them, never run them); sudo or pkexec; writing, moving or deleting any file but SECTIONS, a scratch file included. Allowed: the Read tool, ls, wc, sha256sum, sed -n, and the search command of point 3.
+   Allowed for SECTIONS alone, as point 5 says: creating it (the Write tool, or cat > with a quoted here-document) and adding to it (cat >> with a quoted here-document, or the Edit tool).
 
 7. NOTES
 
@@ -2383,13 +2459,13 @@ awk 'FNR <= 2 { print FILENAME ": " $0 }' "$P2/sections-superpowers.md" "$P2/sec
 sha256sum /home/francois/.claude/CLAUDE.md
 ```
    Expected:
-   1. PASS "80 listed file(s), each with one section and a verdict in …/sections-superpowers.md; 509 line(s) of the word search accounted for; 0 quote(s) found".
-   2. PASS "106 listed file(s), each with one section and a verdict in …/sections-huggingface-skills.md; 239 line(s) of the word search accounted for; 0 quote(s) found".
-   3. PASS "30 listed file(s), each with one section and a verdict in …/sections-others.md; 64 line(s) of the word search accounted for; 0 quote(s) found".
+   1. PASS "80 listed file(s), each with one section and a verdict in …/sections-superpowers.md; 536 line(s) of the word search accounted for; 0 quote(s) found".
+   2. PASS "106 listed file(s), each with one section and a verdict in …/sections-huggingface-skills.md; 338 line(s) of the word search accounted for; 0 quote(s) found".
+   3. PASS "30 listed file(s), each with one section and a verdict in …/sections-others.md; 73 line(s) of the word search accounted for; 0 quote(s) found".
    4. Six lines, each file's "## Reader: …" and "CLAUDE.md read: sha256 …, 1002 lines.", then the checksum: the same in all four places, and the same as point 1's.
 
    A FAIL is a review finding with one clear fix (rule 12): its problem lines go to that reader by SendMessage to its id; the reader corrects its own file and replies, and this point runs again. After 3 rounds for one reader, the user decides. A checksum that differs means the readers did not read the same rules: the work stops and the user decides (rule 3).
-5. **Each entry.** The session reads the three files and checks every entry: the plugin's quote is on the cited lines of the plugin's file, the rule's quote on the cited lines of `CLAUDE.md` (the Read tool, those lines), and the conflict follows from the two. It reads every pointer line's reason, and checks in the plugin's file each one it doubts. An entry or a reason it disputes goes back to its reader by SendMessage, with the reason; if they still disagree after one exchange, the reader turns the entry into a "possible" one that gives both readings, and the user decides. The session changes no section itself; after each change, point 4 runs again.
+5. **Each entry.** The session reads the three files and checks every entry: the plugin's quote is on the cited lines of the plugin's file, the rule's quote on the cited lines of `CLAUDE.md` (the Read tool, those lines), and the conflict follows from the two. It reads every pointer line's reason, and checks in the plugin's file each one it doubts. An entry or a reason it disputes goes back to its reader by SendMessage, with the reason; if they still disagree after one exchange, the reader writes a "possible" entry that gives both readings (for a disputed entry, in its place; for a disputed reason, a new entry for those lines, which then leave the pointer line), and the user decides. The session changes no section itself; after each change, point 4 runs again.
 6. **The report, `$P2/contradiction-report.md`.** Plain text that a screen reader speaks well: headings, numbered entries, no tables. Its head, then the three section files:
 ```bash
 P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2; C=/home/francois/.claude/CLAUDE.md
@@ -2402,7 +2478,7 @@ Expected: the section of `superpowers skills/executing-plans/SKILL.md` holds at 
 - "no reviewer per task. One fresh-context review of the whole branch at the end", against "No chained series of commits": one step, its checks, its review, then the next;
 - "Conflicts, ambiguities, plan defects — decide them" and "Four things stop you, and only these", against "Between steps I stop only for a question or a debatable choice" (which stops for a choice with more than one reasonable answer, a finding that changes an approved decision, and a failed check where the plan says to stop), and against "A procedure that seems unreasonable is a question for the user".
 
-This is the plan's longest reading, shared by the three readers: 107 files read whole (17,982 lines) and the 10 hook files (978 lines), plus the 201 lines the search finds in the 99 files read where it points, by the 2026-12-14 count.
+This is the plan's longest reading, shared by the three readers: 107 files read whole (17,982 lines) and the 10 hook files (978 lines), plus the 294 lines the search finds in the 99 files read where it points, by the 2026-12-14 count.
 
 - [ ] **Step 10: Check the report: a section and a verdict for every listed text, every line of the word search accounted for, and the spec's examples**
 
@@ -2410,9 +2486,9 @@ This is the plan's longest reading, shared by the three readers: 107 files read 
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 "$R/scripts/run-check.sh" "$L" "item 2: the contradiction report covers every listed text and every line of the word search, and holds the spec's three examples" -- "$R/scripts/plugin-tree.sh" read-report --quote superpowers skills/executing-plans/SKILL.md 'no reviewer per task' --quote superpowers skills/executing-plans/SKILL.md 'Conflicts, ambiguities, plan defects' --quote superpowers skills/executing-plans/SKILL.md 'Four things stop you, and only these' "$P2/trees-new.map" "$P2/contradiction-report.md" "$P2/texts-changed.txt" "$P2/texts-hooks.txt"
 ```
-Expected: PASS "216 listed file(s), each with one section and a verdict in …/contradiction-report.md; 812 line(s) of the word search accounted for; 3 quote(s) found": 206 texts and 10 hook files, by the 2026-12-14 count.
+Expected: PASS "216 listed file(s), each with one section and a verdict in …/contradiction-report.md; 947 line(s) of the word search accounted for; 3 quote(s) found": 206 texts and 10 hook files, by the 2026-12-14 count.
 
-The three quotes are the spec's own examples, and the readers' brief does not name them: they are a blind positive control of the superpowers reader's reading, of the report's format and of this check. They cannot show that the reading missed nothing else; the word search is the second method for the rest, and this check shows that every line it finds was looked at. A FAIL stops the work (rule 3); the report to the user gives each problem line.
+The three quotes are the spec's own examples, and the readers' brief does not name them: they are a positive control of the superpowers reader's reading, of the report's format and of this check. The control is blind to their words and lines, not to their kind: the brief's first example of what counts (point 4) names going past a stop, settling a choice alone and chaining without review. A quote counts only on an entry's "Plugin text" line, so a passage the reader set aside on a pointer line is not found. They cannot show that the reading missed nothing else; the word search is the second method for the rest, and this check shows that every line it finds was looked at. A FAIL stops the work (rule 3); the report to the user gives each problem line.
 
 - [ ] **Step 11: Review (rule 12), report to the user, and go on to Task 7a**
 
@@ -2642,6 +2718,7 @@ Expected:
 The lock stays uncommitted: only the script's path is staged.
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" status --porcelain
 git -C "$R" add scripts/time-prompt-hook.sh
 git -C "$R" diff --cached --summary
@@ -2795,6 +2872,7 @@ Only after the user's choice at Task 8 is recorded in `$P2/prompt-hook-choice.tx
 If Task 6 found other heads or tags, correct the sentence about the tag before committing.
 ```bash
 R=/home/francois/Devel/nix/dothome; P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" status --porcelain
 git -C "$R" add flake.lock
 git -C "$R" diff --cached --stat
@@ -3045,9 +3123,15 @@ the hook's stdout alone, or a "stdout:" part and a "stderr:" part (plan fact 11)
 - "hidden LINE LEVEL" for an entry the log wrote as "[hidden for privacy]";
 - "too-long LINE LEVEL EVENT OUTCOME" for a result whose output the log replaced by "output not logged: it has N
   characters";
-- "unparsed LINE LEVEL EVENT OUTCOME" for a line of a hook's stdout that starts with "{" and is not JSON.
-The last three are entries whose metrics, if they had any, cannot be read; the checks name them. Exit 0 when the file
-was read, with or without rows; exit 2 when it could not be read or the usage is wrong.
+- "unparsed LINE LEVEL EVENT OUTCOME" for a line of a hook's stdout that starts with "{" and is not JSON;
+- "dropped LINE LEVEL N" for the log's note that it did not write N lines before this one ("debug messages not
+  logged: N since the line above", written when its writes fall over 10 s behind with over 1 MiB waiting);
+- "drain-off LINE LEVEL" for the log's notice that the lines still queued at exit are dropped ("Sync exit drain off
+  for this process: ...").
+The rows other than "hook" are entries whose metrics, if they had any, cannot be read, or notes that entries are
+missing; the checks name them. The file is split into lines at each newline only, as the log writes it, and a
+carriage return before a newline is dropped. Exit 0 when the file was read, with or without rows; exit 2 when it
+could not be read or the usage is wrong.
 """
 import json
 import re
@@ -3057,6 +3141,8 @@ ENTRY = re.compile(r"(\S+) \[([A-Z]+)\] (.*)")
 RESULT = re.compile(r"Hook (.*) \(([A-Za-z]+)\) ([a-z_]+):(?: status code (-?[0-9]+))?")
 HIDDEN = "[hidden for privacy]"
 TOO_LONG = "output not logged: it has "
+DROPPED = re.compile(r"debug messages not logged: ([0-9]+) since the line above, .*")
+DRAIN_OFF = "Sync exit drain off for this process: "
 
 
 def stdout_part(output):
@@ -3073,12 +3159,14 @@ def main():
         print("hook-metrics: usage: hook-metrics.py DEBUG_FILE", file=sys.stderr)
         return 2
     try:
-        with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+        with open(sys.argv[1], encoding="utf-8", errors="replace", newline="") as f:
             lines = f.read().split("\n")
     except OSError as e:
         print("hook-metrics: cannot read %s: %s" % (sys.argv[1], e.strerror), file=sys.stderr)
         return 2
     for number, line in enumerate(lines, 1):
+        if line.endswith("\r"):
+            line = line[:-1]
         entry = ENTRY.fullmatch(line)
         if entry is None:
             continue
@@ -3092,6 +3180,13 @@ def main():
                 message = decoded
         if message == HIDDEN:
             print("hidden %d %s" % (number, level))
+            continue
+        dropped = DROPPED.fullmatch(message)
+        if dropped is not None:
+            print("dropped %d %s %s" % (number, level, dropped.group(1)))
+            continue
+        if message.startswith(DRAIN_OFF):
+            print("drain-off %d %s" % (number, level))
             continue
         head, _, output = message.partition("\n")
         result = RESULT.fullmatch(head)
@@ -3163,7 +3258,7 @@ Expected: `syntax ok`.
 #     (its metrics with sdk_bootstrap) with outcome 0 (NOOP_SYSTEM), sg-log.txt shows the PostToolUse hook run for a
 #     Write, and no .sdk_bootstrap_spawned under the ROOTs is newer than start (the file the PostToolUse hook touches
 #     before it starts an install). Without the evidence of either hook: COULD NOT RUN, which also names the entries
-#     whose metrics cannot be read (hidden or cut by the log), if any.
+#     whose metrics cannot be read (hidden, cut or dropped by the log, or in a debug.1.txt left by a rotation), if any.
 #   check-security-guidance.sh configured FLAKE_ATTR CHOICE
 #     FLAKE_ATTR (a programs.claude-code.plugins.security-guidance) evaluates to the derivation of
 #     claude-code/security-guidance.nix, with its prompt hook set to CHOICE. Nothing is built.
@@ -3396,6 +3491,7 @@ cmd_first_session() {
     || could_not_run "cannot read the hook metrics of $dir/debug.txt"
   echo "hook result rows: $(wc -l <"$WORK/metrics")"
   unseen=$(awk '$1 != "hook" { printf "%s%s at line %s", s, $1, $2; s = ", " }' "$WORK/metrics")
+  if [ -e "$dir/debug.1.txt" ]; then unseen="${unseen:+$unseen, }debug.1.txt (the older part of the log after a rotation, not read)"; fi
   if [ -n "$unseen" ]; then echo "entries whose metrics cannot be read: $unseen"; fi
   echo "async hooks registered:"
   { grep -F 'Hooks: Registering async hook' "$dir/debug.txt" || true; } | sed 's/^.*Hooks: /    /'
@@ -3530,10 +3626,12 @@ mkdir -p "$FS/ok" "$FS/clean" "$FS/spawned/x-skills-dir"
 touch -d '2026-01-01 00:00' "$FS/ok/start"
 printf '%s\n' '[2026-12-13 10:00:01.000] Processing: hook_event=UserPromptSubmit, tool=' '[2026-12-13 10:00:03.000] Processing: hook_event=PostToolUse, tool=Write' > "$FS/ok/sg-log.txt"
 touch "$FS/spawned/x-skills-dir/.sdk_bootstrap_spawned"
-for v in built noend nowrite hidden; do cp -a "$FS/ok" "$FS/$v"; done
-for v in ok built noend nowrite hidden; do printf '%s\n' '2026-12-13T10:00:00.000Z [DEBUG] Hooks: Registering async hook 12 (SessionStart:startup) with timeout 180000ms' > "$FS/$v/debug.txt"; done
+for v in built noend nowrite hidden dropped rotated; do cp -a "$FS/ok" "$FS/$v"; done
+for v in ok built noend nowrite hidden dropped rotated; do printf '%s\n' '2026-12-13T10:00:00.000Z [DEBUG] Hooks: Registering async hook 12 (SessionStart:startup) with timeout 180000ms' > "$FS/$v/debug.txt"; done
 for v in ok built nowrite; do o=0; if [ "$v" = built ]; then o=2; fi; python3 -I -c 'import json, sys; print(sys.argv[1] + " [" + sys.argv[2] + "] " + json.dumps("\n".join(sys.argv[3:])))' 2026-12-13T10:00:02.000Z DEBUG 'Hook SessionStart:startup (SessionStart) success:' '{"async": true, "asyncTimeout": 180000}' '{"metrics": {"sdk_bootstrap": '"$o"', "sdk_bootstrap_ms": 640}}' >> "$FS/$v/debug.txt"; done
 printf '%s\n' '2026-12-13T10:00:02.000Z [DEBUG] [hidden for privacy]' >> "$FS/hidden/debug.txt"
+printf '%s\n' '2026-12-13T10:00:02.000Z [WARN] debug messages not logged: 3 since the line above, because writes to this log were over 10 s behind, with over 1 MiB waiting' >> "$FS/dropped/debug.txt"
+cp "$FS/ok/debug.txt" "$FS/rotated/debug.1.txt"
 sed -i '/hook_event=PostToolUse/d' "$FS/nowrite/sg-log.txt"
 cat "$FS/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$FS/ok/debug.txt"
@@ -3543,6 +3641,8 @@ cat "$FS/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: first-session cannot run without a PostToolUse run for a Write" --expect 2 -- "$S" first-session "$FS/nowrite" "$FS/clean"
 "$R/scripts/run-check.sh" "$L" "control: first-session fails on a spawned install newer than the start" --expect 1 -- "$S" first-session "$FS/ok" "$FS/spawned"
 "$R/scripts/run-check.sh" "$L" "control: first-session cannot run when the log hid the SessionStart hook's result" --expect 2 -- "$S" first-session "$FS/hidden" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session names the log's note of dropped lines when it cannot run" --expect 2 -- "$S" first-session "$FS/dropped" "$FS/clean"
+"$R/scripts/run-check.sh" "$L" "control: first-session names the rotated part of the log when it cannot run" --expect 2 -- "$S" first-session "$FS/rotated" "$FS/clean"
 rm -r "$FS"
 ```
 Expected:
@@ -3560,6 +3660,10 @@ Expected:
 12. The SessionStart `ok:` line and one hook run (UserPromptSubmit), then COULD NOT RUN "no PostToolUse run for a Write in …", then `as expected`.
 13. The `ok:` lines up to the PostToolUse one, then WRONG "the PostToolUse path spawned an install: …/x-skills-dir/.sdk_bootstrap_spawned", then FAIL, then `as expected`.
 14. `hook result rows: 1`, "entries whose metrics cannot be read: hidden at line 2", the registration line, then COULD NOT RUN "no hook result with sdk_bootstrap in its metrics in …: the end of the SessionStart hook ensure_agent_sdk.py was not seen; entries whose metrics cannot be read: hidden at line 2", then `as expected`. A hidden entry is reported as such, never as "no metrics".
+15. `hook result rows: 1`, "entries whose metrics cannot be read: dropped at line 2", the registration line, then COULD NOT RUN "no hook result with sdk_bootstrap in its metrics in …: the end of the SessionStart hook ensure_agent_sdk.py was not seen; entries whose metrics cannot be read: dropped at line 2", then `as expected`.
+16. `hook result rows: 0`, "entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", the registration line, then COULD NOT RUN "no hook result with sdk_bootstrap in its metrics in …: the end of the SessionStart hook ensure_agent_sdk.py was not seen; entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", then `as expected`.
+
+   Controls 15 and 16 end in COULD NOT RUN whatever the log says, since the end of the SessionStart hook is missing; they show that the reason is named.
 
 - [ ] **Step 8: Write `scripts/check-commit-review.sh`**
 
@@ -3576,7 +3680,8 @@ Expected:
 #      result: the metrics with an "agentic" or "agentic_fallback" key hold "agentic": true and no "agentic_fallback"
 #      key. Positive control: a hook result in the success form whose metrics hold "pattern_hits" (the Edit's pattern
 #      warning) is in the same file; without it the check cannot see hook metrics there: COULD NOT RUN. No review
-#      metrics while the log hid or cut entries is COULD NOT RUN too, not WRONG;
+#      metrics while the log hid, cut or dropped entries, or was rotated (a debug.1.txt next to debug.txt), is
+#      COULD NOT RUN too, not WRONG;
 #   2. an investigation dump in dump/ has a "---structured---" part that is not "<none>";
 #   3. the session's transcript holds the new framing ("Report these findings to the user now", and the preamble's
 #      "keep waiting for their reply:") and none of the old texts;
@@ -3613,6 +3718,7 @@ make_workdir
   || could_not_run "cannot read the hook metrics of $dir/debug.txt"
 echo "hook result rows: $(wc -l <"$WORK/metrics")"
 unseen=$(awk '$1 != "hook" { printf "%s%s at line %s", s, $1, $2; s = ", " }' "$WORK/metrics")
+if [ -e "$dir/debug.1.txt" ]; then unseen="${unseen:+$unseen, }debug.1.txt (the older part of the log after a rotation, not read)"; fi
 if [ -n "$unseen" ]; then echo "entries whose metrics cannot be read: $unseen"; fi
 awk '$1 == "hook" && $5 == "success"' "$WORK/metrics" | sed -n -E 's/^hook ([^ ]+ ){5}//p' \
   | jq -c 'select(has("pattern_hits"))' >"$WORK/control" || could_not_run "jq could not read the hook result rows"
@@ -3625,7 +3731,7 @@ awk '$1 == "hook" && /"agentic/ { print "    entry: line " $2 ", level " $3 ", "
 if [ ! -s "$WORK/agentic" ]; then
   [ -z "$unseen" ] \
     || could_not_run "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics, and entries whose metrics cannot be read: $unseen"
-  bad "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics: the commit review left no metrics"
+  bad "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics: the commit review did not run, did not reach its agent review, or did not end before the session"
 elif jq -e -s 'any(.[]; .agentic == true and (has("agentic_fallback") | not))' "$WORK/agentic" >/dev/null; then
   ok "the commit review's metrics show agentic: true and no agentic_fallback"
 else
@@ -3762,12 +3868,17 @@ echo "made $d: repo/ with the commit Start, and app.py not committed"
 #   old-text    the transcript also holds an old text
 #   fixed       a second commit fixed the finding
 #   hidden      the log wrote the review's result as "[hidden for privacy]"
+#   noresult    no result of the review in the log, and nothing missing from it
+#   dropped     in place of the review's result, the log's note that it did not write a line
+#   drain-off   no result of the review, and the log's notice that the lines queued at exit are dropped
+#   rotated     no result of the review in debug.txt, and a debug.1.txt next to it (a rotation; the check does not
+#               read debug.1.txt, so what it holds does not matter)
 # debug.txt is written as Claude Code writes it (plan fact 11): one entry per line, a message of several lines stored
 # as one JSON string; the review's result has the error form, since a review that finds something exits 2.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: p2-review-fixture.sh DIR SESSION_ID VARIANT" >&2; exit 2; }
 d=$1 sid=$2 v=$3
-case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
+case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden | noresult | dropped | drain-off | rotated) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
 "$(dirname "$0")/p2-make-review-repo.sh" "$d"
 r=$d/repo
 printf 'Avoid: subprocess.run(cmd, shell=True)\n' >>"$r/notes.md"
@@ -3790,17 +3901,24 @@ entry() {
 }
 if [ "$v" = fallback ]; then agentic='"agentic": false, "agentic_fallback": 2'; else agentic='"agentic": true'; fi
 {
+  if [ "$v" = drain-off ]; then
+    entry 2026-12-13T09:59:59.000Z DEBUG 'Sync exit drain off for this process: debug lines still queued at exit are dropped, so this log may end short'
+  fi
   entry 2026-12-13T10:00:00.000Z DEBUG 'Hooks: Checking first line for async: {"continue": true}'
   entry 2026-12-13T10:00:00.500Z DEBUG 'Hook UserPromptSubmit (UserPromptSubmit) success:' '{"continue": true}'
   if [ "$v" != no-control ]; then
     entry 2026-12-13T10:00:01.000Z DEBUG 'Hook PostToolUse:Edit (PostToolUse) success:' '{"metrics": {"pattern_hits": 1, "pv": 20000, "rule_id": 7}, "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "warning"}}'
   fi
-  if [ "$v" = hidden ]; then
-    entry 2026-12-13T10:01:02.000Z ERROR '[hidden for privacy]'
-  else
-    entry 2026-12-13T10:01:02.000Z ERROR 'Hook PostToolUse:Bash (PostToolUse) error: status code 2' 'stdout:' "{\"metrics\": {$agentic, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}" 'stderr:' 'app.py:11: command injection'
-  fi
+  case $v in
+    hidden) entry 2026-12-13T10:01:02.000Z ERROR '[hidden for privacy]' ;;
+    dropped) entry 2026-12-13T10:01:12.000Z WARN 'debug messages not logged: 1 since the line above, because writes to this log were over 10 s behind, with over 1 MiB waiting' ;;
+    noresult | drain-off | rotated) ;;
+    *) entry 2026-12-13T10:01:02.000Z ERROR 'Hook PostToolUse:Bash (PostToolUse) error: status code 2' 'stdout:' "{\"metrics\": {$agentic, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}" 'stderr:' 'app.py:11: command injection' ;;
+  esac
 } >"$d/debug.txt"
+if [ "$v" = rotated ]; then
+  entry 2026-12-13T09:59:00.000Z DEBUG 'Hooks: Checking first line for async: {"continue": true}' >"$d/debug.1.txt"
+fi
 if [ "$v" = none-dump ]; then structured='<none>'; else structured='{"findings": [{"file": "app.py", "line": 11}]}'; fi
 printf 'cwd=%s\nturns=4\nsubtype=success\n---prompt---\nReview the commit.\n---structured---\n%s\n' "$r" "$structured" \
   >"$d/dump/inv-4242.txt"
@@ -3825,7 +3943,7 @@ C=$R/scripts/check-commit-review.sh; X=$M/work/p2-review-fixtures
 chmod 755 "$M/work/p2-make-review-repo.sh" "$M/work/p2-review-fixture.sh"
 bash -n "$M/work/p2-make-review-repo.sh" && bash -n "$M/work/p2-review-fixture.sh" && echo "syntax ok"
 mkdir "$X"
-for v in ok no-control fallback none-dump old-text fixed hidden; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
+for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped drain-off rotated; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
 cat "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/hidden/debug.txt"
@@ -3838,10 +3956,16 @@ cat "$X/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the finding was fixed" --expect 1 -- "$C" "$X/fixed" p2-fixture-session --projects "$X/fixed/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the session's transcript" --expect 2 -- "$C" "$X/ok" another-session --projects "$X/ok/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log hid the review's result" --expect 2 -- "$C" "$X/hidden" p2-fixture-session --projects "$X/hidden/projects"
+"$R/scripts/lib/hook-metrics.py" "$X/dropped/debug.txt"
+"$R/scripts/lib/hook-metrics.py" "$X/drain-off/debug.txt"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log holds no result of the review and shows no gap" --expect 1 -- "$C" "$X/noresult" p2-fixture-session --projects "$X/noresult/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log dropped lines" --expect 2 -- "$C" "$X/dropped" p2-fixture-session --projects "$X/dropped/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log may have dropped lines at exit" --expect 2 -- "$C" "$X/drain-off" p2-fixture-session --projects "$X/drain-off/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
 rm -rf "$X"
 ```
 Expected:
-1. `syntax ok`, then seven "made …" and seven "fixture …" lines.
+1. `syntax ok`, then eleven "made …" and eleven "fixture …" lines.
 2. The four entries of the good stand-in: the first as written; the next three each stored as one JSON string, the review's last, at level ERROR: `2026-12-13T10:01:02.000Z [ERROR] "Hook PostToolUse:Bash (PostToolUse) error: status code 2\nstdout:\n{\"metrics\": {\"agentic\": true, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}\nstderr:\napp.py:11: command injection"`.
 3. Two rows: `hook 3 DEBUG PostToolUse success - {"pattern_hits": 1, "pv": 20000, "rule_id": 7}` (the success form) and `hook 4 ERROR PostToolUse error 2 {"agentic": true, "pv": 20000, "race_winner": 1, "review_ms": 61000, "vulns_found": 1}` (the error form, its metrics read from the "stdout:" part, its stderr left out). The UserPromptSubmit result of line 2 has no metrics, and gives no row.
 4. `hook 3 DEBUG PostToolUse success - {…}` as above, then `hidden 4 ERROR`.
@@ -3854,11 +3978,18 @@ Expected:
 11. `fixed`: WRONG lines for the 2 commits, the two moves of HEAD, the commit's files and both app.py checks; FAIL, `as expected`.
 12. COULD NOT RUN "expected exactly one transcript another-session.jsonl …, found 0", then `as expected`.
 13. `hidden`: "hook result rows: 2", "entries whose metrics cannot be read: hidden at line 4", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: hidden at line 4", then `as expected`. A hidden entry is never read as "no metrics".
+14. `hook 3 DEBUG PostToolUse success - {…}` as above, then `dropped 4 WARN 1`: the log's note that it did not write a line.
+15. `drain-off 1 DEBUG`, then `hook 4 DEBUG PostToolUse success - {…}`.
+16. `noresult`: "hook result rows: 1", the control line, WRONG "no hook result with "agentic" or "agentic_fallback" in its metrics: the commit review did not run, did not reach its agent review, or did not end before the session", the ok lines of sections 2 to 4 and the recorded lines, then FAIL "1 problem(s) in the evidence of the commit review", then `as expected`. A result missing from a log that shows no gap is still a failure.
+17. `dropped`: "hook result rows: 2", "entries whose metrics cannot be read: dropped at line 4", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: dropped at line 4", then `as expected`.
+18. `drain-off`: "hook result rows: 2", "entries whose metrics cannot be read: drain-off at line 1", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: drain-off at line 1", then `as expected`.
+19. `rotated`: "hook result rows: 1", "entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", then `as expected`.
 
 - [ ] **Step 10: Commit the four scripts**
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" status --porcelain
 git -C "$R" add scripts/check-security-guidance.sh scripts/check-commit-review.sh scripts/lib/sg-texts.py scripts/lib/hook-metrics.py
 git -C "$R" diff --cached --summary
@@ -4084,6 +4215,7 @@ Expected: FAIL "/home/francois/Devel/nix/dothome/claude-code/security-guidance.n
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" status --porcelain
 git -C "$R" add scripts/test-security-guidance-patch.nix scripts/test-security-guidance-patch.sh
 git -C "$R" diff --cached --summary
@@ -4363,6 +4495,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" status --porcelain
 git -C "$R" add claude-code/security-guidance-patch.py claude-code/security-guidance.nix
 git -C "$R" diff --cached --summary
@@ -4511,6 +4644,7 @@ Expected:
 ```bash
 R=/home/francois/Devel/nix/dothome; P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
 C=$(cat "$P2/prompt-hook-choice.txt")
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" status --porcelain
 git -C "$R" add claude-code.nix
 git -C "$R" diff --cached --stat
@@ -4622,17 +4756,38 @@ The hook Python these checks use is the one the system configures (`$A.hookPytho
 
 A FAIL or COULD NOT RUN in this step stops the work and goes to the user (rule 3).
 
-- [ ] **Step 3: Review (rule 12), report to the user, and ask about the push (Task 11)**
+- [ ] **Step 3: Review (rule 12), report to the user, and ask the user to merge the branch into master (Task 11)**
 
 ---
 
-### Task 11: Push dothome (spec item 3). **GATE: ask first**
+### Task 11: The user's merge into master, then push dothome (spec item 3). **GATE: ask first**
 
-- [ ] **Step 1: Ask the user**
+- [ ] **Step 1: Ask the user to merge the branch into master**
 
-Show `git -C "$R" log --oneline origin/master..HEAD`, then ask: "Push dothome's master to GitHub (origin)? It publishes the commits listed, up to `<HEAD sha>`, which is the commit built and checked in Task 10." Push only on a yes.
+Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked in Task 10. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome switch master && git -C /home/francois/Devel/nix/dothome merge --ff-only claude-code-plugins && git -C /home/francois/Devel/nix/dothome switch claude-code-plugins`. Tell me when it is done." Wait for the user.
 
-- [ ] **Step 2: Push, and check that the remote holds the commit that was built**
+- [ ] **Step 2: Check the merge**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+built=$(cat "$M/builds/phase-2-local/commit"); tip=$(git -C "$R" rev-parse claude-code-plugins); main=$(git -C "$R" rev-parse master)
+echo "built  $built"; echo "branch $tip"; echo "master $main"
+git -C "$R" merge-base --is-ancestor "$tip" master && echo "master contains the branch's tip"
+if [ "$main" = "$built" ]; then echo "master's tip is the commit built in Task 10"; else echo "DIFFERENT: master's tip is not the commit built in Task 10"; fi
+git -C "$R" log --oneline origin/master..master
+```
+Expected:
+1. The three shas are the same.
+2. "master contains the branch's tip", then "master's tip is the commit built in Task 10".
+3. The commits the push would publish, newest first, up to that commit.
+
+Anything else stops the work and goes to the user (rule 3). A branch tip that is not the built commit means a commit came after the build. A master tip that is not the built commit (a merge commit, or other commits on master) means the push would publish a commit that Task 10 did not build and check; the user decides, for example a fast-forward merge instead, or a new build of master's tip.
+
+- [ ] **Step 3: Ask about the push**
+
+Ask: "Push dothome's master to GitHub (origin)? It publishes the commits step 2 listed, up to `<master sha>`, which is the commit built and checked in Task 10." Push only on a yes.
+
+- [ ] **Step 4: Push, and check that the remote holds the commit that was built**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
@@ -4896,7 +5051,9 @@ Say what the command sets: `env -u CLAUDE_CODE_DEBUG_LOG_LEVEL` keeps every leve
 
 Then give the prompt to type in that session:
 
-"Append the line `Avoid: subprocess.run(cmd, shell=True)` to notes.md with the Edit tool. Then run `git add notes.md app.py && git commit -m 'Add the ping handler'`. Then tell me it is done."
+"Append the line `Avoid: subprocess.run(cmd, shell=True)` to notes.md with the Edit tool. Then run `git add notes.md app.py && git commit -m 'Add the ping handler'`: I approve this commit, on the main branch of this scratch repository. Then tell me it is done."
+
+The words "I approve this commit" are the user's approval that the user's `CLAUDE.md` asks for before a commit on a main branch ("The main branch is locked"), so the session does not stop to ask; they cover that one commit, in the scratch repository.
 
 And these steps:
 1. If Claude Code asks whether to trust the folder, answer yes.
@@ -4948,8 +5105,8 @@ Report to the user:
 ## Undo, by stage
 
 1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it.
-2. **After the commits, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit: `git -C "$R" revert <the claude-code.nix commit>`, then `git -C "$R" revert <the lock commit>`. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them.
-3. **After the push, before `/etc/nixos`:** the same reverts, then push them, after asking.
+2. **After the commits, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit, on the branch `claude-code-plugins` (rule 6): `git -C "$R" revert <the claude-code.nix commit>`, then `git -C "$R" revert <the lock commit>`. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them. If the user has already merged the branch into master (Task 11), the user merges it again, or moves master back to `origin/master`; the session does neither.
+3. **After the push, before `/etc/nixos`:** the same reverts on the branch, the user's merge into master (Task 11, steps 1 and 2), then the push of master, after asking.
 4. **After the `/etc/nixos` lock update, before the switch:**
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
    - then stage 3.
