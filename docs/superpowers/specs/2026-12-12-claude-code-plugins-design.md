@@ -419,9 +419,9 @@ soon after the switch keeps that window short.
        - The metrics exist only in the hook's output (`emit_metrics`, then `write_hook_output` in `hooks/_base.py`),
          not in the plugin's `log.txt`. They are read from Claude Code's debug output (its `--debug-file` option).
          Read in Claude Code 2.1.337's program, not run:
-         - Each command hook's result is logged as a message "Hook <name> (<event>) <outcome>:", then a newline and
-           the hook's output. It is logged whether the hook ran in the foreground, in the background, or in the
-           background with a wake-up (`asyncRewake`), as the commit review does.
+         - Each command hook's result is logged as a message "Hook <name> (<event>) <outcome>:", then, when there is
+           output, a newline and the hook's output. It is logged whether the hook ran in the foreground, in the
+           background, or in the background with a wake-up (`asyncRewake`), as the commit review does.
          - The output is the hook's stdout alone when the outcome is "success" and stderr is empty. Otherwise it is a
            "stdout:" part and a "stderr:" part, each present only when not empty. An outcome "error" adds " status
            code N" after the colon when the exit code is known, and is logged at level ERROR; other outcomes at level
@@ -438,10 +438,11 @@ soon after the switch keeps that window short.
          - The first form of this item named the "Hooks: Found sync response" lines; a hook with a wake-up never
            reaches them, so a working review would have been reported as failed. Corrected by the user's decision
            on 2026-12-14, after the third review of the phase 2 plan.
-         - As a positive control, the metrics of another hook, such as an Edit's, must appear in the same file, read
-           the same way. That control has the success form only, so the reader is also shown, before the paid run,
-           to find the metrics in a planted entry of the error form above, and to report none in an entry without
-           them.
+         - As a positive control, the metrics of another hook must appear in the same file, read the same way: for
+           example an Edit whose content matches one of the plugin's patterns (a clean edit prints no metrics,
+           `security_reminder_hook.py` lines 4060-4077). That control has the success form only, so the reader is
+           also shown, before the paid run, to find the metrics in a planted entry of the error form above, stored as
+           the file stores it (one JSON string), and to report none in an entry without them.
        - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
          run the inner Claude Code.
      - The finding reaches Claude with the new framing.
