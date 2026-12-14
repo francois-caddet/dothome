@@ -177,7 +177,7 @@ git -C "$R" log --oneline -3
 df -h /nix/store /home
 ```
 Expected:
-- nothing printed before `porcelain-end`, and the saved plan already committed;
+- nothing printed between the porcelain command and `porcelain-end`, and the saved plan already committed;
 - "HEAD descends from eac837d", then "the branch holds master": the user's merge in Task 11 can then be a fast-forward;
 - at least 50 GB available. Today 1.1 TB is free.
 
@@ -433,7 +433,7 @@ Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
-Expected: `create mode 100755` for the two scripts and `100644` for `common.sh`. Nothing before `porcelain-end`.
+Expected: `create mode 100755` for the two scripts and `100644` for `common.sh`. Nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 6: Control that needs a clean tree: an existing output folder is refused**
 
@@ -2021,7 +2021,7 @@ Summarise each outcome line of Tasks 9 and 10 from the log. This report leads in
 
 - [ ] **Step 1: Ask the user to merge the branch into master**
 
-Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked at item 2. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome switch master && git -C /home/francois/Devel/nix/dothome merge --ff-only claude-code-plugins && git -C /home/francois/Devel/nix/dothome switch claude-code-plugins`. Tell me when it is done." Wait for the user.
+Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked at item 2. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome fetch . claude-code-plugins:master`, which moves master to the branch's tip without switching your checkout, and refuses anything that is not a fast-forward. Tell me when it is done." Wait for the user.
 
 - [ ] **Step 2: Check the merge**
 
@@ -2402,9 +2402,40 @@ Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's 
 1. **Before the disable (Tasks 12 to 14):**
    - The user runs `sudo nixos-rebuild switch --rollback`.
    - In `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec.
-   - In dothome, `git revert` the commits, on the branch `claude-code-plugins` (rule 6). The user merges the reverts into master, as in Task 11, steps 1 and 2; they are pushed only after asking.
+   - In dothome, `git revert` the commits, on the branch `claude-code-plugins`, after the branch check of rule 6. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The disable (Task 15):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`.
 3. **The uninstall (Task 16):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`.
+
+**The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
+
+**Ask for the merge.** Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The reverts are on the branch `claude-code-plugins`, up to `<the branch's tip>`, the last revert. Please merge it into master: the session never merges into master itself (rule 6). For example: `git -C /home/francois/Devel/nix/dothome fetch . claude-code-plugins:master`, which moves master to the branch's tip without switching your checkout, and refuses anything that is not a fast-forward. Tell me when it is done." Wait for the user.
+
+**Check the merge.**
+```bash
+R=/home/francois/Devel/nix/dothome
+tip=$(git -C "$R" rev-parse claude-code-plugins); main=$(git -C "$R" rev-parse master)
+echo "branch $tip"; echo "master $main"; git -C "$R" log --oneline -1 claude-code-plugins
+if [ "$main" = "$tip" ]; then echo "master's tip is the branch's tip"; else echo "DIFFERENT: master's tip is not the branch's tip"; fi
+git -C "$R" log --oneline origin/master..master
+```
+Expected:
+1. The two shas are the same; then the branch's last commit, the last revert (`Revert "…"`).
+2. "master's tip is the branch's tip".
+3. The commits the push would publish, newest first, up to the last revert.
+
+Anything else stops the undo and goes to the user (rule 3): a master tip that is not the branch's tip (a merge commit, or other commits on master) would publish a commit this check did not see.
+
+**Ask about the push:** "Push dothome's master to GitHub (origin)? It publishes the commits listed above, up to `<the branch's tip>`, the last revert." Push only on a yes.
+
+**Push, and check that the remote holds the last revert.**
+```bash
+R=/home/francois/Devel/nix/dothome
+tip=$(git -C "$R" rev-parse claude-code-plugins)
+git -C "$R" push origin master
+remote=$(git -C "$R" ls-remote origin refs/heads/master | cut -f1)
+echo "remote $remote"; echo "branch $tip"; [ "$remote" = "$tip" ] && echo "SAME" || echo "DIFFERENT"
+```
+Expected: SAME. DIFFERENT stops the undo and goes to the user.
 
 ## Outline of phases 2 and 3
 
