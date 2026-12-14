@@ -683,8 +683,9 @@ Phase 2 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
-Expected: `create mode 100755 scripts/upstream.sh`, then the commit line.
+Expected: `create mode 100755 scripts/upstream.sh`, then the commit line, then nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 7: Review (rule 12), report to the user, and go on to Task 2**
 
@@ -1417,10 +1418,12 @@ read_map reads the map files upstream.sh writes. Phase 2 of the Claude Code plug
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. `create mode 100755 scripts/plugin-tree.sh`, and no `mode change` line.
 2. For `common.sh`, only added lines: `16	0	scripts/lib/common.sh`.
+3. Nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 10: Review (rule 12), report to the user, and go on to Task 3**
 
@@ -1696,8 +1699,9 @@ plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
-Expected: `create mode 100755 scripts/check-plugin-sources.sh`, then the commit line.
+Expected: `create mode 100755 scripts/check-plugin-sources.sh`, then the commit line, then nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 7: Review (rule 12), report to the user, and go on to Task 4**
 
@@ -1844,10 +1848,12 @@ tree mode does. Phase 2 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. No `mode change` line.
 2. One removed line (the old usage line); the rest are added lines.
+3. Nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 5**
 
@@ -2035,8 +2041,9 @@ of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
-Expected: no `mode change` line, then the commit line.
+Expected: no `mode change` line, then the commit line, then nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 6**
 
@@ -2263,6 +2270,8 @@ Expected:
 4. `python3.13` to `python3.10`: absent; `python3`: `/etc/profiles/per-user/francois/bin/python3`.
 5. `3.14.10 claude_agent_sdk present: False`.
 6. Three lines, each "not set in settings.json, not set here". Any "set" goes into finding 1.
+
+The two `nix eval` lines read the working tree (no `?rev=`), where the lock Task 6 updated is not committed yet (Task 9 commits it); what they print comes from the configuration's `pkgs` (nixpkgs and the nixvim and vscode-extensions overlays), none of them among the three inputs Task 6 moved, so no commit needs naming.
 
 Block 3: the README's lines on cost, log and usage numbers; its switch table; and the code lines facts 10 cites.
 ```bash
@@ -2743,12 +2752,12 @@ command there as Claude Code would, without a model call (spec step 2, item 2; d
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
-git -C "$R" status --porcelain
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. ` M flake.lock` and `?? scripts/time-prompt-hook.sh`.
 2. `create mode 100755 scripts/time-prompt-hook.sh`.
-3. After the commit: ` M flake.lock` only.
+3. Between the porcelain command after the commit and `porcelain-end`: ` M flake.lock` only.
 
 - [ ] **Step 5: The census of the user's repositories**
 
@@ -2903,19 +2912,23 @@ configuration is built.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
 git -C "$R" log -1 --format=%B
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. ` M flake.lock` only.
 2. The stat names `flake.lock` only.
 3. The message, with the three `INPUT REV` lines.
+4. Nothing between the porcelain command after the commit and `porcelain-end`.
 
 - [ ] **Step 2: Both standalone configurations evaluate, with the same 14 plugins**
 
+Both evaluations name the commit step 1 made (`?rev=` of `HEAD`, read once), so they read the committed lock whatever the working tree holds.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; D=$M/reference/declared-plugins.txt
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
-"$R/scripts/run-check.sh" "$L" "item 3: fcaddet evaluates with the updated plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/work/p2-declared-fcaddet.txt"
-"$R/scripts/run-check.sh" "$L" "item 3: f_caddet evaluates with the updated plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.f_caddet.config" "$CC" --names-out "$M/work/p2-declared-f_caddet.txt"
+REV=$(git -C "$R" rev-parse --verify HEAD) || { echo "COULD NOT RUN: git rev-parse HEAD failed in $R"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "item 3: fcaddet evaluates with the updated plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R?rev=$REV#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/work/p2-declared-fcaddet.txt"
+"$R/scripts/run-check.sh" "$L" "item 3: f_caddet evaluates with the updated plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R?rev=$REV#homeConfigurations.f_caddet.config" "$CC" --names-out "$M/work/p2-declared-f_caddet.txt"
 cmp "$D" "$M/work/p2-declared-fcaddet.txt" && cmp "$D" "$M/work/p2-declared-f_caddet.txt" && echo "the same 14 names"
 ```
 Expected: PASS, PASS, then "the same 14 names".
@@ -2968,6 +2981,8 @@ PYENV=$(readlink -f "$M/work/p2-hook-python"); echo "$PYENV"
 env -i "$PYENV/bin/python3" -c 'import sys, importlib.metadata as m; import claude_agent_sdk; print(sys.version.split()[0], m.version("claude-agent-sdk"))'
 ```
 Expected: `heavy-job: done, status 0`; a `/nix/store/…-python3-3.14.10-env` path; then `3.14.10 0.2.180`.
+
+It reads the working tree (no `?rev=`); no commit is named because this Python serves only the red runs and controls of steps 6 and 7.
 
 - [ ] **Step 3: Write `scripts/lib/sg-texts.py`**
 
@@ -3611,6 +3626,8 @@ Expected:
    - The dummy key is what gets the hook past skip reason 3 (no credentials, line 3364), which comes before the switch; without it, upstream and the patched copy would both stop at 3. The absent network and the closed API port are there for safety only.
 5. FAIL "… is /nix/store/…-source/plugins/security-guidance, not the derivation of claude-code/security-guidance.nix", then `as expected`.
 
+Run 5 reads the working tree on purpose (no `?rev=`): it is the red of the configuration before Task 9c, which runs it again on the working tree right before its change and turns it green there before its commit.
+
 - [ ] **Step 7: Controls of check-security-guidance.sh**
 
 Two stand-in plugins give the `sdk-noop` red run and its COULD NOT RUN, without upstream's install: `fail` reports outcome 2 (BUILT) and leaves an `agent-sdk-venv`; `silent` reports nothing and has no modules. A stand-in Python that ignores `PYTHONPATH` (`-E`) makes the positive control of `hooks` fail. Then `installs` on an empty folder, a planted entry three levels down, and a folder it cannot read. Last, `first-session` on stand-ins of a session's records, their SessionStart result written as the debug file stores it (one JSON string, fact 11): a good one, one whose SessionStart hook reports an install, one where that hook has no end, one with no PostToolUse run for a Write, a spawned install, and one whose SessionStart result the log hid ("[hidden for privacy]").
@@ -4062,12 +4079,12 @@ Each was run red on the upstream folder or against stand-ins before this commit.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
-git -C "$R" status --porcelain
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. `?? scripts/check-commit-review.sh`, `?? scripts/check-security-guidance.sh` and `?? scripts/lib/hook-metrics.py`, `?? scripts/lib/sg-texts.py` (git may show the two under `scripts/lib/` one by one), and nothing else.
 2. `create mode 100755` for the two `.sh` and `hook-metrics.py`; `create mode 100644 scripts/lib/sg-texts.py`.
-3. After the commit, nothing.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
 
 - [ ] **Step 11: Review (rule 12), report to the user, and go on to Task 9b**
 
@@ -4285,12 +4302,12 @@ evaluation time (design decision 12). It was run red, before claude-code/securit
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
-git -C "$R" status --porcelain
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. `?? scripts/test-security-guidance-patch.nix` and `?? scripts/test-security-guidance-patch.sh`, and nothing else.
 2. `create mode 100644 scripts/test-security-guidance-patch.nix` and `create mode 100755 scripts/test-security-guidance-patch.sh`.
-3. After the commit, nothing.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
 
 - [ ] **Step 4a: Review the test commit (rule 12), before step 5**
 
@@ -4567,12 +4584,12 @@ yet; scripts/test-security-guidance-patch.sh passes.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
-git -C "$R" status --porcelain
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. `?? claude-code/security-guidance-patch.py` and `?? claude-code/security-guidance.nix`, and nothing else.
 2. `create mode 100755 claude-code/security-guidance-patch.py` and `create mode 100644 claude-code/security-guidance.nix`.
-3. After the commit, nothing.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
 
 - [ ] **Step 9: Two TEMPORARY mutations of the patch (heavy, in the background)**
 
@@ -4642,6 +4659,8 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 ```
 Expected: FAIL "… not the derivation of claude-code/security-guidance.nix", then `as expected`.
 
+It reads the working tree on purpose (no `?rev=`), as step 3's green does, so that step 2's edits are the only difference between the red and the green.
+
 - [ ] **Step 2: Edit `claude-code.nix`, with the Edit tool, in this order**
 
 1. Take security-guidance out of the plugins linked as they are. old_string:
@@ -4697,6 +4716,8 @@ Expected:
 1. Twice: "ok: … is the derivation /nix/store/…-claude-plugin-security-guidance", then PASS "… is the patched derivation, with the prompt hook …" and the choice (`"keep"`, `"drop"` or the number).
 2. PASS, PASS, then "the same 14 names".
 
+These evaluations read the working tree on purpose (no `?rev=`): `claude-code.nix` is evaluated before its commit (step 4).
+
 - [ ] **Step 4: Commit `claude-code.nix`**
 
 ```bash
@@ -4715,12 +4736,12 @@ The prompt hook is set to $C, as the user chose (phase 2 plan, Task 8).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
-git -C "$R" status --porcelain
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. ` M claude-code.nix` only.
 2. The stat names `claude-code.nix` only.
-3. After the commit, nothing.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
 
 - [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 10**
 
