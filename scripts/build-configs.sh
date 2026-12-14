@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build every configuration that imports homeModules.fcaddet, from the COMMITTED state of this repository.
+# Build every configuration that imports homeModules.fcaddet, from the COMMITTED state of this repository: the commit
+# HEAD names when it starts, which every nix call then names too (git+file://...?rev=), so an edit or a commit made
+# during the build cannot change what is built.
 # Usage: build-configs.sh OUT_DIR [--system FLAKE NIXOS_CONFIGURATION HM_USER [--with-this-repo]]
 #   Always builds homeConfigurations.fcaddet and homeConfigurations.f_caddet (their activation packages).
 #   --system also builds FLAKE#nixosConfigurations.NIXOS_CONFIGURATION: with its lock file as it is (any lock change
@@ -24,11 +26,13 @@ if [ $# -gt 0 ]; then
 fi
 command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
 [ ! -e "$out" ] || could_not_run "$out exists already; every build gets a new folder"
-[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || could_not_run "the working tree of $REPO_ROOT is not clean; only a commit is built"
+st=$(git -C "$REPO_ROOT" status --porcelain) || could_not_run "git status failed in $REPO_ROOT"
+[ -z "$st" ] || could_not_run "the working tree of $REPO_ROOT is not clean; only a commit is built"
+rev=$(git -C "$REPO_ROOT" rev-parse --verify HEAD) || could_not_run "git rev-parse HEAD failed in $REPO_ROOT"
 mkdir -p "$out"
-git -C "$REPO_ROOT" rev-parse HEAD >"$out/commit"
-echo "commit: $(cat "$out/commit")"
-repo="git+file://$REPO_ROOT"
+echo "$rev" >"$out/commit"
+echo "commit: $rev"
+repo="git+file://$REPO_ROOT?rev=$rev"
 failed=()
 build() {  # NAME INSTALLABLE [NIX_ARGUMENT]...
   local name=$1
