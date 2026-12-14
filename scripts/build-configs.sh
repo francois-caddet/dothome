@@ -7,7 +7,7 @@
 # Writes into OUT_DIR, which must not exist: commit (the built commit), NAME.path and NAME.log for each build, and for
 # a system build system-hm.path, the home-manager generation of HM_USER inside that system.
 # Heavy: run it through heavy-job (--uses cpu).
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 [ $# -ge 1 ] || could_not_run "usage: build-configs.sh OUT_DIR [--system FLAKE NIXOS_CONFIGURATION HM_USER [--with-this-repo]]"
 out=$1
