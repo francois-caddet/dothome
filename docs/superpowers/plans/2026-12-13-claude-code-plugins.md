@@ -97,10 +97,11 @@ Most new scripts are checks with three outcomes. Three are tools: `run-check.sh`
 
 | File | Role |
 |---|---|
-| `scripts/lib/common.sh` | Shared helpers, sourced and not executable: three outcomes, scratch folder, `@FILE` name lists, jq from the locked nixpkgs. |
-| `scripts/run-check.sh` | Runs one check, appends it and its outcome to the log, keeps its status, and handles `--expect` for red runs and controls. |
+| `scripts/lib/common.sh` | Shared helpers, sourced and not executable: three outcomes (a stop before a verdict, by an error or by HUP, INT or TERM, is COULD NOT RUN, and a verdict counts only in the script's own shell), scratch folder, `@FILE` name lists (an empty list is COULD NOT RUN), jq from the locked nixpkgs. |
+| `scripts/run-check.sh` | Runs one check, appends it and its outcome to the log, keeps its status, and handles `--expect` with `--expect-text` for red runs and controls. |
 | `scripts/build-configs.sh` | Builds `fcaddet`, `f_caddet` and optionally the system, from the commit `HEAD` names when it starts, which every nix call names. |
 | `scripts/test-build-configs.sh` | The test of `build-configs.sh`, on scratch repositories with a stand-in `nix`: a tree changed during a build, a dirty tree, a failing `git status`. |
+| `scripts/test-check-tools.sh` | The test of `run-check.sh` and `common.sh`, on copies in a scratch folder: the expected text, the log, a process left running, signals, verdicts in a subshell, and the source line of every script of `scripts/`. |
 | `scripts/check-lock-pins.sh` | Checks pinned revisions, unpinned originals, follows, absences, and what stayed unchanged since an older lock. |
 | `scripts/compare-plugins.sh` | The byte and mode comparison (open point 5). |
 | `scripts/plugin-details.sh` | Captures and compares `claude plugin details` inventories. |
@@ -122,14 +123,15 @@ Outside dothome, in Task 12 only: `/etc/nixos/configuration.nix` line 191, `/etc
    - Start each block with the variables it uses, quote every expansion, and pass lists as `@FILE` to the scripts. Never use `$(cat file)` unquoted.
    - Never use `path` as a variable name: in zsh it is the `PATH` array. This was measured while writing this plan.
    - Write `"${REV}:path"` with the braces.
-2. **Logging.** Every check runs through `scripts/run-check.sh "$L" "<label>" [--expect N] -- <check>`.
-   - A red run or a control gives the status it must produce with `--expect`: 1 for FAIL, 2 for COULD NOT RUN.
-   - `run-check` then exits 0 when the outcome is as expected, and 1 with `NOT AS EXPECTED` otherwise.
+2. **Logging.** Every check runs through `scripts/run-check.sh "$L" "<label>" [--expect N --expect-text TEXT] -- <check>`.
+   - A red run or a control gives the status it must produce with `--expect`: 1 for FAIL, 2 for COULD NOT RUN. With `--expect-text` it gives a text that only the intended path prints, matched as a fixed string: the reason in that path's own message, never a bare `FAIL` or `COULD NOT RUN`. A check that stops before that point, or for another reason (a usage error, a missing tool, a crash), then fails the control even with the same status.
+   - `run-check` then exits 0 when the status is N and the output holds TEXT, and 1 with `NOT AS EXPECTED (…)` otherwise, naming what differed.
+   - The check's output goes to a file first; `run-check` prints it, and adds it to the log, when the check ends. So a process the check leaves running cannot hold `run-check`, and a job's log gets the check's output only at its end.
 3. **Stopping.** These outcomes stop the work and go to the user, with the log's last block: FAIL where PASS was expected, COULD NOT RUN, NOT AS EXPECTED, or a missing outcome line. Nothing is retried until it turns green.
 4. **Heavy jobs.** Every `nix build` other than a fetch runs under `/home/francois/.claude/skills/heavy-jobs/heavy-job run …` with `--uses cpu`, the wrapper outermost.
    - First run `heavy-job status` and `ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15`.
    - Jobs with an ETA under 30 minutes: Bash `run_in_background: true`.
-   - Longer jobs: `--detach --log <file>`. Then a background watcher on the wrapper's PID, `while kill -0 <PID> 2>/dev/null; do sleep 60; done; tail -n 5 <log>`. Also read the log directly about every 10 minutes; a watcher's silence is not a result.
+   - Longer jobs: `--detach --log <file>`. Then a background watcher on the wrapper's PID, `while kill -0 <PID> 2>/dev/null; do sleep 60; done; tail -n 5 <log>`. Also look at the job directly about every 10 minutes, with `heavy-job status` and the logs the job writes as it goes (`build-configs.sh` writes one per build in its output folder, `<name>.log`); a watcher's silence is not a result. The job's own log gets the check's output only when the check ends (rule 2).
    - The job's outcome is the wrapper's last line, `heavy-job: done, status N`, plus run-check's `outcome:` line.
    - Add `--session <name>` if the running session has a name; otherwise the session ID is used.
 5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file other than the three lines this plan removes. Compare copies with `cmp` or `sha256sum` only.
@@ -215,17 +217,31 @@ Expected: `drwx------` for `$M`. If `$M` already exists, stop and ask: the folde
 ### Task 1: Shared helpers, the logging runner, the build script, and the baseline build
 
 **Files:**
-- Create: `scripts/lib/common.sh`
-- Create: `scripts/run-check.sh`
-- Create: `scripts/build-configs.sh`
-- Create: `scripts/test-build-configs.sh` (step 9)
-- Modify: `scripts/build-configs.sh` (step 10)
+- Create: `scripts/lib/common.sh` (step 1; its new version in step 10)
+- Create: `scripts/run-check.sh` (step 2; its new version in step 10)
+- Create: `scripts/build-configs.sh` (step 3; its source line in step 10, its fix in step 13)
+- Create: `scripts/test-check-tools.sh` (step 9)
+- Create: `scripts/test-build-configs.sh` (step 12)
 
 **What has run.** Steps 1 to 8 ran on 2026-12-14. Step 5's commit is `2cbe5d5`, with the three files exactly as steps 1 to 3 give them. Step 7's baseline PASSed, `fcaddet` `/nix/store/s6d97zmmwcp001hsbzgrm7vawq65achl-home-manager-generation` and `f_caddet` `/nix/store/55n3zb23gp58wn4kzfscrq419s8mqj2z-home-manager-generation`, and its logs hold no "Git tree … is dirty" warning. Step 8's control FAILed as expected. The code review of `2cbe5d5` then found two defects in `build-configs.sh`:
 1. Every nix call named the repository without a revision, so each one read the working tree as it was at that moment, not the commit recorded at the start. A file edited, or a commit made, while `fcaddet` built changed what `f_caddet`, the system and the home-manager evaluation got, and the script still printed PASS "built from commit <the recorded sha>". Nix 2.36 reads a `git+file` URL without `?rev=` from the working tree, dirty or not (it only warns "Git tree … is dirty"), and one with `?rev=` from that commit; `--override-input` behaves the same.
 2. The clean-tree check `[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ]` passed when `git status` failed: `set -e` does not see a command substitution inside `[ ]`.
 
-Steps 9 to 12 fix both on the branch, test first: step 9 writes the test and runs it red against `2cbe5d5`, step 10 fixes the script and runs the test green, step 11 commits both, and step 12 builds the fix commit and compares it with the baseline. Steps 1 to 3 below keep the files as `2cbe5d5` holds them.
+It also found, in `run-check.sh` and `lib/common.sh`:
+3. `--expect` checked the status alone. A control whose check stopped early for another reason with the same status, such as a crash under `set -u` before the intended check, or a usage error, still read as `as expected`.
+4. Eight smaller defects:
+   - `--expect` took any value, a word or nothing;
+   - the outcome line could follow the check's last line on the same line, when that line had no newline;
+   - a failed write of the check's output or of the outcome to the log was not reported (one of the header was);
+   - a process the check left running held `run-check` until it ended, through the pipe to `tee`;
+   - a verdict given in a subshell or a pipeline ended that part alone, and the script went on;
+   - HUP, INT and TERM ended a script with the signal's status (129, 130, 143), and its message said "status 0";
+   - the traps came after `set -euo pipefail`, so a failure between the two ended a script with no message, and a script whose `source` of `common.sh` failed went on;
+   - each caller of `expand_names` checked for an empty list itself, so a caller that forgot would run on no name.
+
+Steps 9 to 15 fix them on the branch, test first, the tools first: every later script sources `common.sh`, and every check runs through `run-check.sh`, so both are final before Task 2. Step 9 writes the test of the two tools and runs it red, step 10 changes them and runs it green, and step 11 commits them and runs step 4's controls of `run-check.sh` again in the new form. Step 12 writes the test of `build-configs.sh` and runs it red, step 13 fixes the script and runs the test green, with step 4's dirty-tree control, and step 14 commits both and runs step 6's control. Step 15 builds that commit pinned, compares it with the baseline, and runs step 8's control.
+
+Steps 1 to 8 below are kept as they ran. Steps 1 to 3 give the files as `2cbe5d5` holds them. The controls of steps 4, 6 and 8 used `2cbe5d5`'s `run-check.sh`, whose `--expect` takes no text: with step 10's `run-check.sh`, those lines stop at its usage check, and steps 11, 13, 14 and 15 give them in the new form.
 
 - [ ] **Step 1: Write `scripts/lib/common.sh`**
 
@@ -475,7 +491,564 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 ```
 Run in the background. Expected: `FAILED system`, `FAIL: did not build: system`, then `as expected`.
 
-- [ ] **Step 9: The test of `build-configs.sh`, red against `2cbe5d5`**
+- [ ] **Step 9: The test of `run-check.sh` and `common.sh`, red against `HEAD`**
+
+`scripts/test-check-tools.sh` takes `run-check.sh` and `lib/common.sh` from a revision of this repository or from its working tree, copies them into its own scratch folder, and runs each case there: `run-check.sh` on small commands, with a log in the case's folder, and small scripts that source the copied `common.sh`. It changes nothing in dothome and takes a few seconds, so it runs without heavy-job. Its head lists the 27 cases and their expected results. Each control case gives `--expect-text` the message of its intended path, never a bare verdict, and a case's wrong path cannot print that message: `subshell-verdict`, for one, expects the whole refusal, because its "went on" message also holds the words "verdict in a subshell". The `source-lint` case reads every script of `scripts/` at the same revision and checks that each one that sources `lib/common.sh` does it with the checked line, so it checks the scripts of later tasks too whenever it runs.
+
+Write `scripts/test-check-tools.sh`:
+```bash
+#!/usr/bin/env bash
+# Test of run-check.sh and lib/common.sh. It changes nothing in this repository: each case runs on copies of the two
+# files, in its own scratch folder.
+# Usage: test-check-tools.sh REVISION|worktree
+#   run-check.sh and lib/common.sh are taken from REVISION of this repository, or from its working tree; the source-line
+#   case reads the scripts of scripts/ at the same place.
+# Cases of run-check.sh and their expected results:
+#   pass, unexpected-status, usage, log-folder-missing: the status mapped as before; a call without -- and a command, or a
+#                 log it cannot write, is COULD NOT RUN, and the check is not run
+#   text-missing  --expect 2 with the text of the intended path, which a crash before it never printed: NOT AS EXPECTED
+#   text-found    the same, the intended path reached: as expected
+#   status-differs  the text printed, another status: NOT AS EXPECTED
+#   no-text, empty-status, word-status: --expect without --expect-text, or with no number, is a usage error
+#   no-final-newline  output without a final newline: the outcome still starts a line, on the screen and in the log
+#   log-unwritable  the log made read-only by the check: COULD NOT RUN, whatever the check's status
+#   leftover-child  the check leaves a process holding its output: run-check returns without waiting for it
+#   run-check-signal  TERM while the check runs: the outcome line says so, COULD NOT RUN
+# Cases of common.sh:
+#   verdicts, stop-before-verdict, names, source-missing: pass, fail and could_not_run end in 0, 1 and 2; a stop before
+#                 a verdict is COULD NOT RUN; expand_names reads names and @FILEs; the source line below stops a script
+#                 whose common.sh is missing
+#   signal-hup, signal-int, signal-term  the signal ends the script in COULD NOT RUN, naming it
+#   subshell-verdict, pipeline-verdict  a verdict there is COULD NOT RUN, and the script does not go on
+#   trap-first    a command that fails right after common.sh's "set -euo pipefail" (planted in a copy) is COULD NOT RUN
+#   source-lint   every script of scripts/ that sources lib/common.sh does it with the source line below
+#   empty-names, empty-names-file  expand_names with no name at all is COULD NOT RUN
+# PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up.
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
+
+# shellcheck disable=SC2016
+SOURCE_LINE='source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }'
+
+[ $# -eq 1 ] || could_not_run "usage: test-check-tools.sh REVISION|worktree"
+src=$1
+make_workdir
+T=$WORK/tools
+mkdir -p "$T/lib"
+for f in run-check.sh lib/common.sh; do
+  if [ "$src" = worktree ]; then
+    cp "$REPO_ROOT/scripts/$f" "$T/$f" || could_not_run "cannot copy scripts/$f from the working tree"
+  else
+    git -C "$REPO_ROOT" show "${src}:scripts/$f" >"$T/$f" || could_not_run "no scripts/$f at $src"
+  fi
+done
+chmod 755 "$T/run-check.sh"
+RC=$T/run-check.sh
+CM=$T/lib/common.sh
+echo "under test, at $src: run-check.sh (sha256 $(sha256sum "$RC" | cut -c1-16)), lib/common.sh (sha256 $(sha256sum "$CM" | cut -c1-16))"
+
+problems=()
+cases=0
+d=""
+st=0
+wrong=""
+begin() {  # NAME: a new case folder $d
+  d=$WORK/case-$1
+  mkdir -p "$d"
+  st=0
+  wrong=""
+  cases=$((cases + 1))
+  echo "case $1:"
+}
+show() { sed 's/^/    /' "$d/out"; }
+want() {  # STATUS TEXT: the case's status, and a text its output must hold
+  [ "$st" = "$1" ] || wrong+="; status $st, not $1"
+  grep -qF -- "$2" "$d/out" || wrong+="; no \"$2\""
+}
+end() {  # NAME
+  if [ -z "$wrong" ]; then
+    echo "case $1: as expected"
+  else
+    echo "WRONG: case $1: ${wrong#; }"
+    problems+=("$1")
+  fi
+}
+rc() {  # RUN-CHECK ARGUMENT AFTER THE LABEL...: run-check with the log $d/log
+  "$RC" "$d/log" "a test case" "$@" >"$d/out" 2>&1 </dev/null || st=$?
+  show
+}
+script() {  # BODY: $d/x.sh, a script that sources the common.sh under test, then runs BODY
+  printf '#!/usr/bin/env bash\nsource "%s" || exit 3\n%s\n' "$CM" "$1" >"$d/x.sh"
+  chmod 755 "$d/x.sh"
+}
+run_script() { "$d/x.sh" "$@" >"$d/out" 2>&1 </dev/null || st=$?; show; }
+signal_case() {  # NAME SIGNAL [RUN-CHECK]: a script (or run-check running it) stopped by SIGNAL sent to its process group
+  local name=$1 sig=$2 how=${3:-} pid i ready=no
+  begin "$name"
+  script 'echo "started"; sleep 30; pass "not stopped"'
+  set -m
+  if [ "$how" = run-check ]; then
+    "$RC" "$d/log" "a test case" -- "$d/x.sh" >"$d/out" 2>&1 </dev/null &
+  else
+    "$d/x.sh" >"$d/out" 2>&1 </dev/null &
+  fi
+  pid=$!
+  set +m
+  for i in $(seq 50); do
+    if pgrep -g "$pid" -x sleep >/dev/null; then ready=yes; break; fi
+    sleep 0.1
+  done
+  if [ "$ready" = no ]; then
+    kill -s KILL -- "-$pid" 2>/dev/null || true
+    could_not_run "case $name: the script did not reach its sleep within 5 s"
+  fi
+  kill -s "$sig" -- "-$pid" 2>/dev/null || could_not_run "case $name: cannot send SIG$sig to process group $pid"
+  { wait "$pid"; } 2>/dev/null || st=$?
+  show
+}
+
+begin pass
+rc -- bash -c 'echo "PASS: fine"'
+want 0 "outcome: status 0, PASS"
+end pass
+
+begin unexpected-status
+rc -- bash -c 'exit 7'
+want 2 "outcome: status 7, COULD NOT RUN (unexpected status)"
+end unexpected-status
+
+begin usage
+"$RC" "$d/log" "a test case" >"$d/out" 2>&1 </dev/null || st=$?
+show
+want 2 "COULD NOT RUN: usage: run-check.sh LOG LABEL"
+[ ! -e "$d/log" ] || wrong+="; the log was written"
+end usage
+
+begin log-folder-missing
+"$RC" "$d/missing/log" "a test case" -- touch "$d/ran" >"$d/out" 2>&1 </dev/null || st=$?
+show
+want 2 "cannot write to $d/missing/log (the check was not run)"
+[ ! -e "$d/ran" ] || wrong+="; the check ran without a log"
+end log-folder-missing
+
+begin text-missing
+rc --expect 2 --expect-text "cannot read the names file /nonexistent" -- bash -c 'set -u; source "$1"; echo "$undefined_var"; expand_names @/nonexistent' _ "$CM"
+want 1 "NOT AS EXPECTED (the output does not hold the expected text: cannot read the names file /nonexistent)"
+end text-missing
+
+begin text-found
+rc --expect 2 --expect-text "cannot read the names file /nonexistent" -- bash -c 'set -u; source "$1"; expand_names @/nonexistent' _ "$CM"
+want 0 "outcome: status 2, COULD NOT RUN, as expected"
+end text-found
+
+begin status-differs
+rc --expect 1 --expect-text "FAIL: planted" -- bash -c 'echo "FAIL: planted"; exit 2'
+want 1 "NOT AS EXPECTED (expected status 1)"
+end status-differs
+
+begin no-text
+rc --expect 1 -- false
+want 2 "(--expect needs --expect-text)"
+end no-text
+
+begin empty-status
+rc --expect "" -- false
+want 2 "(--expect needs a status number, got '')"
+end empty-status
+
+begin word-status
+rc --expect 1x -- false
+want 2 "(--expect needs a status number, got '1x')"
+end word-status
+
+begin no-final-newline
+rc -- printf 'last words'
+want 0 "outcome: status 0, PASS"
+grep -qx 'last words' "$d/out" || wrong+="; on the screen, the outcome does not start its own line"
+grep -qx 'last words' "$d/log" || wrong+="; in the log, the outcome does not start its own line"
+end no-final-newline
+
+begin log-unwritable
+rc -- bash -c 'chmod 444 "$1"; echo "PASS: checked"' _ "$d/log"
+want 2 "cannot write to $d/log (the output above is not in it)"
+chmod 644 "$d/log"
+end log-unwritable
+
+begin leftover-child
+t0=$(date +%s%N)
+rc -- bash -c 'sleep 6 & echo "$!" >"$1"; echo "PASS: started"' _ "$d/leftover.pid"
+ms=$((($(date +%s%N) - t0) / 1000000))
+left=$(cat "$d/leftover.pid" 2>/dev/null) || could_not_run "case leftover-child: the check did not start its leftover process"
+kill "$left" 2>/dev/null || true
+echo "    run-check returned after $ms ms"
+want 0 "outcome: status 0, PASS"
+[ "$ms" -lt 3000 ] || wrong+="; run-check waited $ms ms for the process left behind"
+end leftover-child
+
+signal_case run-check-signal TERM run-check
+want 2 "COULD NOT RUN (run-check got SIGTERM)"
+grep -qF "COULD NOT RUN (run-check got SIGTERM)" "$d/log" 2>/dev/null || wrong+="; the log has no outcome naming SIGTERM"
+end run-check-signal
+
+begin verdicts
+for v in "pass ok:0" "fail wrong:1" "could_not_run missing:2"; do
+  script "${v%:*}"
+  st=0
+  run_script
+  [ "$st" = "${v##*:}" ] || wrong+="; ${v%:*} gave status $st, not ${v##*:}"
+done
+end verdicts
+
+begin stop-before-verdict
+script 'false; pass "not reached"'
+run_script
+want 2 "COULD NOT RUN: x.sh stopped before reaching a verdict (status 1)"
+end stop-before-verdict
+
+begin names
+printf 'b\n\nc' >"$d/two"
+script 'expand_names a "@$1"; pass "names: ${NAMES[*]}"'
+run_script "$d/two"
+want 0 "PASS: names: a b c"
+end names
+
+begin source-missing
+mkdir -p "$d/s"
+printf '#!/usr/bin/env bash\n%s\npass "loaded"\n' "$SOURCE_LINE" >"$d/s/x.sh"
+chmod 755 "$d/s/x.sh"
+"$d/s/x.sh" >"$d/out" 2>&1 </dev/null || st=$?
+show
+want 2 "COULD NOT RUN: cannot load $d/s/lib/common.sh"
+end source-missing
+
+for sig in HUP INT TERM; do
+  signal_case "signal-${sig,,}" "$sig"
+  want 2 "COULD NOT RUN: x.sh stopped by SIG$sig before reaching a verdict"
+  end "signal-${sig,,}"
+done
+
+begin subshell-verdict
+script '( pass "inside a subshell" ); fail "the script went on after a verdict in a subshell"'
+run_script
+want 2 "COULD NOT RUN: verdict in a subshell or a pipeline, which cannot end x.sh: PASS: inside a subshell"
+! grep -qF "went on" "$d/out" || wrong+="; the script went on"
+end subshell-verdict
+
+begin pipeline-verdict
+script 'pass "inside a pipeline" | cat; fail "the script went on after a verdict in a pipeline"'
+run_script
+want 2 "COULD NOT RUN: verdict in a subshell or a pipeline, which cannot end x.sh: PASS: inside a pipeline"
+! grep -qF "went on" "$d/out" || wrong+="; the script went on"
+end pipeline-verdict
+
+begin trap-first
+mkdir -p "$d/lib"
+sed 's/^set -euo pipefail$/&\nfalse # planted/' "$CM" >"$d/lib/common.sh"
+[ "$(grep -c '^false # planted$' "$d/lib/common.sh")" = 1 ] || could_not_run "case trap-first: the failing command was not planted"
+bash -c 'source "$1"; pass "loaded"' x.sh "$d/lib/common.sh" >"$d/out" 2>&1 </dev/null || st=$?
+show
+want 2 "COULD NOT RUN: x.sh stopped before reaching a verdict (status 1)"
+end trap-first
+
+begin source-lint
+if [ "$src" = worktree ]; then
+  find "$REPO_ROOT/scripts" -maxdepth 1 -type f -name '*.sh' -printf '%f\n' | sort >"$d/list"
+else
+  git -C "$REPO_ROOT" ls-tree --name-only "${src}:scripts/" | grep '\.sh$' >"$d/list" || true
+fi
+n=0
+while IFS= read -r f; do
+  if [ "$src" = worktree ]; then cp "$REPO_ROOT/scripts/$f" "$d/f"; else git -C "$REPO_ROOT" show "${src}:scripts/$f" >"$d/f"; fi
+  grep -q '^source .*lib/common\.sh' "$d/f" || continue
+  n=$((n + 1))
+  if grep '^source .*lib/common\.sh' "$d/f" | grep -qvxF -- "$SOURCE_LINE"; then
+    echo "    $f: $(grep -m1 '^source .*lib/common\.sh' "$d/f")"
+    wrong+="; $f sources lib/common.sh without the checked line"
+  else
+    echo "    $f: checked"
+  fi
+done <"$d/list"
+[ "$n" -gt 0 ] || could_not_run "case source-lint: no script of scripts/ at $src sources lib/common.sh"
+end source-lint
+
+begin empty-names
+script 'expand_names; pass "expand_names gave ${#NAMES[@]} names"'
+run_script
+want 2 "COULD NOT RUN: no name given"
+end empty-names
+
+begin empty-names-file
+printf '\n\n' >"$d/empty"
+script 'expand_names "@$1"; pass "expand_names gave ${#NAMES[@]} names"'
+run_script "$d/empty"
+want 2 "COULD NOT RUN: no name given"
+end empty-names-file
+
+if [ "${#problems[@]}" -eq 0 ]; then pass "$cases cases as expected for run-check.sh and common.sh at $src"; fi
+fail "${#problems[@]} of $cases cases not as expected for run-check.sh and common.sh at $src: ${problems[*]}"
+```
+
+Then run it red, against the two files as `HEAD` holds them, before any change. The first check confirms that `scripts/` at `HEAD` and in the working tree is still `2cbe5d5`'s. This is the last run of `2cbe5d5`'s `run-check.sh`, whose `--expect` takes no text, so this one line has none.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; FIRST=2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8
+chmod 755 "$R/scripts/test-check-tools.sh"
+git -C "$R" diff --quiet "$FIRST" HEAD -- scripts/ && git -C "$R" diff --quiet HEAD -- scripts/ && echo "scripts/ at HEAD and in the working tree are those of $FIRST"
+"$R/scripts/run-check.sh" "$L" "red: run-check and common.sh at HEAD: no --expect-text, no signal traps, no check of where a verdict is given" --expect 1 -- "$R/scripts/test-check-tools.sh" HEAD
+```
+Expected:
+1. "scripts/ at HEAD and in the working tree are those of 2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8". Without it, stop (rule 3): the red run would not test the committed version. The new test file is untracked, so `git diff` does not see it.
+2. A line naming the two files under test with their sha256, then each case's output, indented, then its verdict:
+   - `as expected` for `pass`, `unexpected-status`, `usage`, `verdicts`, `stop-before-verdict`, `names` and `source-missing`: what `2cbe5d5` already does, kept;
+   - `WRONG` for the 20 others:
+     - `log-folder-missing` and `log-unwritable`: no message saying what the log lacks ("(the check was not run)", "(the output above is not in it)"), and `log-unwritable` ends in status 0;
+     - `text-missing`, `text-found`, `status-differs` and `no-text`: this `run-check.sh` does not know `--expect-text`, so the first three end in its usage error and `no-text` is accepted; `empty-status` and `word-status`: any value after `--expect` is accepted;
+     - `no-final-newline`: the outcome follows `last words` on the same line, on the screen and in the log;
+     - `leftover-child`: "run-check waited 6… ms for the process left behind";
+     - `run-check-signal`, `signal-hup`, `signal-int` and `signal-term`: statuses 143, 129, 130 and 143, and no message naming the signal;
+     - `subshell-verdict` and `pipeline-verdict`: status 1, "the script went on";
+     - `trap-first`: status 1, and no message;
+     - `source-lint`: "build-configs.sh sources lib/common.sh without the checked line";
+     - `empty-names` and `empty-names-file`: status 0, the scripts ran on no name.
+3. FAIL "20 of 27 cases not as expected for run-check.sh and common.sh at HEAD: log-folder-missing text-missing text-found status-differs no-text empty-status word-status no-final-newline log-unwritable leftover-child run-check-signal signal-hup signal-int signal-term subshell-verdict pipeline-verdict trap-first source-lint empty-names empty-names-file", then `outcome: status 1, FAIL, as expected`.
+
+A COULD NOT RUN (`status 2`, NOT AS EXPECTED) means that a case could not be set up, for example a script that did not reach its `sleep` within 5 seconds: stop and report it (rule 3).
+
+- [ ] **Step 10: The new `common.sh` and `run-check.sh`, and the checked source line; the test passes**
+
+Replace `scripts/lib/common.sh` with:
+```bash
+# shellcheck shell=bash
+# Sourced by the scripts of scripts/, each with this line, so that a missing or unreadable file stops it too:
+#   source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
+# Each script ends in exactly one of three outcomes, never silently:
+#   exit 0  PASS           the checked state is the expected one
+#   exit 1  FAIL           the checked state is wrong or absent
+#   exit 2  COULD NOT RUN  a tool or an input is missing, the usage is wrong, or the script stopped before a verdict
+# The traps come first, so that a stop anywhere after them, in this file too, ends in COULD NOT RUN.
+WORK=""
+_verdict=""
+_signal=""
+
+_on_exit() {
+  local status=$?
+  if [ -n "$WORK" ] && [ -d "$WORK" ]; then
+    chmod -R u+w "$WORK" 2>/dev/null || true
+    rm -rf -- "$WORK" || true
+  fi
+  if [ -n "$_signal" ]; then
+    echo "COULD NOT RUN: $(basename "$0") stopped by SIG$_signal before reaching a verdict" >&2
+    exit 2
+  fi
+  if [ -z "$_verdict" ]; then
+    echo "COULD NOT RUN: $(basename "$0") stopped before reaching a verdict (status $status)" >&2
+    exit 2
+  fi
+}
+# HUP, INT and TERM end the script in COULD NOT RUN, through the exit trap, which names the signal.
+_on_signal() { _signal=$1; exit 2; }
+trap _on_exit EXIT
+trap '_on_signal HUP' HUP
+trap '_on_signal INT' INT
+trap '_on_signal TERM' TERM
+set -euo pipefail
+
+SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# A verdict counts only in the script's own shell. In a subshell or a pipeline its exit would end that part alone and
+# the script would go on, so there it is COULD NOT RUN, which names the verdict it would have given.
+_verdict_here() {
+  if [ "$BASHPID" != "$$" ]; then
+    echo "COULD NOT RUN: verdict in a subshell or a pipeline, which cannot end $(basename "$0"): $*" >&2
+    exit 2
+  fi
+}
+pass() { _verdict_here "PASS: $*"; _verdict=pass; echo "PASS: $*"; exit 0; }
+fail() { _verdict_here "FAIL: $*"; _verdict=fail; echo "FAIL: $*"; exit 1; }
+could_not_run() { _verdict_here "COULD NOT RUN: $*"; _verdict=could-not-run; echo "COULD NOT RUN: $*" >&2; exit 2; }
+
+# A private scratch folder, removed on exit.
+make_workdir() { if [ -z "$WORK" ]; then WORK="$(mktemp -d)"; fi; }
+
+# Names from the arguments; an argument "@FILE" stands for the names in FILE, one per line. Sets NAMES, which is never
+# empty: no name at all is COULD NOT RUN.
+expand_names() {
+  NAMES=()
+  local a line
+  for a in "$@"; do
+    if [ "${a#@}" != "$a" ]; then
+      [ -r "${a#@}" ] || could_not_run "cannot read the names file ${a#@}"
+      while IFS= read -r line || [ -n "$line" ]; do
+        if [ -n "$line" ]; then NAMES+=("$line"); fi
+      done <"${a#@}"
+    else
+      NAMES+=("$a")
+    fi
+  done
+  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no name given: the arguments, and the files they name with @, hold none"
+}
+
+# jq from the nixpkgs this flake locks, when jq is not on PATH: nix shell gives its path, and its folder goes first on
+# PATH. Failing to get it is COULD NOT RUN, never FAIL, so a red run (--expect 1) cannot pass because a tool is missing.
+need_jq() {
+  if command -v jq >/dev/null 2>&1; then return 0; fi
+  make_workdir
+  local jq_bin
+  jq_bin=$(nix shell --inputs-from "$REPO_ROOT" nixpkgs#jq -c sh -c 'command -v jq' 2>"$WORK/need_jq.err") \
+    || { sed 's/^/    /' "$WORK/need_jq.err" >&2; could_not_run "cannot get jq with nix shell --inputs-from $REPO_ROOT nixpkgs#jq"; }
+  [ -x "$jq_bin" ] || could_not_run "nix shell gave no usable jq (got: $jq_bin)"
+  PATH="$(dirname "$jq_bin"):$PATH"
+  export PATH
+  command -v jq >/dev/null 2>&1 || could_not_run "jq is still not on PATH after adding $(dirname "$jq_bin")"
+}
+```
+
+Against `2cbe5d5`: the traps come first, then `set -euo pipefail` (defect 4, the traps); `_on_signal` ends a stop by HUP, INT or TERM in COULD NOT RUN naming the signal; `_verdict_here` refuses a verdict outside the script's own shell (a subshell or a pipeline, where `$BASHPID` is not `$$`), naming the verdict, so a control's text still finds the reason; `expand_names` refuses an empty list. `need_jq` is unchanged and stays the file's last function: phase 2 adds `read_map` after it.
+
+Replace `scripts/run-check.sh` with:
+```bash
+#!/usr/bin/env bash
+# Run one check, append a header, its whole output and its outcome to a log, and keep its status.
+# Usage: run-check.sh LOG LABEL [--expect STATUS --expect-text TEXT] -- COMMAND [ARGUMENT]...
+#   Without --expect it exits with the command's status: 0 PASS, 1 FAIL, 2 COULD NOT RUN (any other status: 2).
+#   --expect N is for a red run before a change, or a control. It needs --expect-text TEXT: a fixed string that only
+#   the intended path prints, such as the reason in its message. run-check then exits 0 when the status is N and the
+#   output holds TEXT, else 1 with NOT AS EXPECTED, which names what differed.
+#   The command's output (stdout and stderr) goes to a file, printed and added to the log when the command ends, so a
+#   process the command leaves running cannot hold run-check by keeping that output open.
+#   A log that cannot be written, and HUP, INT or TERM, end in COULD NOT RUN (exit 2).
+set -uo pipefail
+usage() {
+  echo "COULD NOT RUN: usage: run-check.sh LOG LABEL [--expect STATUS --expect-text TEXT] -- COMMAND [ARGUMENT]...${1:+ ($1)}" >&2
+  exit 2
+}
+[ $# -ge 4 ] || usage
+log=$1 label=$2
+shift 2
+expect="" text=""
+if [ "$1" = --expect ]; then
+  expect=$2
+  case $expect in '' | *[!0-9]*) usage "--expect needs a status number, got '$expect'" ;; esac
+  [ "${3:-}" = --expect-text ] || usage "--expect needs --expect-text"
+  text=${4:-}
+  [ -n "$text" ] || usage "--expect-text needs a text"
+  shift 4
+fi
+[ "${1:-}" = -- ] || usage
+shift
+[ $# -ge 1 ] || usage
+
+signal=""
+trap 'signal=HUP' HUP
+trap 'signal=INT' INT
+trap 'signal=TERM' TERM
+out=$(mktemp) || { echo "COULD NOT RUN: cannot make a temporary file for the output" >&2; exit 2; }
+trap 'rm -f -- "$out"' EXIT
+cannot_log() { echo "COULD NOT RUN: cannot write to $log$1" >&2; exit 2; }
+# Lines for the log, each starting on a line of its own whatever the log ended with.
+to_log() {
+  if [ -s "$log" ] && [ -n "$(tail -c 1 "$log")" ]; then printf '\n' >>"$log" || return 1; fi
+  printf '%s\n' "$@" >>"$log"
+}
+header=("---" "$(date -Is) $label" "command:$(printf ' %q' "$@")")
+if [ -n "$expect" ]; then header+=("expected status: $expect" "expected text: $text"); fi
+to_log "${header[@]}" || cannot_log " (the check was not run)"
+"$@" >"$out" 2>&1
+status=$?
+cat "$out"
+if [ -s "$out" ] && [ -n "$(tail -c 1 "$out")" ]; then echo; fi
+cat "$out" >>"$log" || cannot_log " (the output above is not in it)"
+case $status in
+  0) word=PASS ;;
+  1) word=FAIL ;;
+  2) word="COULD NOT RUN" ;;
+  *) word="COULD NOT RUN (unexpected status)" ;;
+esac
+if [ -n "$signal" ]; then
+  line="outcome: status $status, COULD NOT RUN (run-check got SIG$signal)" code=2
+elif [ -z "$expect" ]; then
+  line="outcome: status $status, $word" code=2
+  case $status in 0 | 1 | 2) code=$status ;; esac
+elif [ "$status" = "$expect" ] && grep -qF -- "$text" "$out"; then
+  line="outcome: status $status, $word, as expected" code=0
+else
+  why=""
+  [ "$status" = "$expect" ] || why="expected status $expect"
+  grep -qF -- "$text" "$out" || why="${why:+$why; }the output does not hold the expected text: $text"
+  line="outcome: status $status, $word, NOT AS EXPECTED ($why)" code=1
+fi
+echo "$line"
+to_log "$line" || cannot_log " (the outcome above is not in it)"
+exit "$code"
+```
+
+Against `2cbe5d5`: `--expect` takes a number and needs `--expect-text`, each refusal naming its reason; the command's output goes to a file, printed and added to the log when the command ends, so a process it leaves running cannot hold `run-check`; each log write that fails is COULD NOT RUN, naming what the log lacks; each block written to the log starts on a line of its own; HUP, INT and TERM end in COULD NOT RUN; `NOT AS EXPECTED (…)` names the status expected, the text missing, or both.
+
+In `scripts/build-configs.sh`, replace its source line:
+```bash
+source "$(dirname "$0")/lib/common.sh"
+```
+with:
+```bash
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
+```
+
+Every later script of this plan starts with this line, so that a `common.sh` that cannot be read stops the script in COULD NOT RUN.
+
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+for f in scripts/lib/common.sh scripts/run-check.sh scripts/build-configs.sh; do bash -n "$R/$f" && echo "syntax ok: $f"; done
+git -C "$R" diff --stat -- scripts/lib/common.sh scripts/run-check.sh scripts/build-configs.sh
+"$R/scripts/run-check.sh" "$L" "run-check and common.sh (working tree): the expected text, the log, a process left running, signals, verdicts in a subshell, the source lines" -- "$R/scripts/test-check-tools.sh" worktree
+```
+Expected:
+1. Three `syntax ok` lines; then `scripts/build-configs.sh | 2 +-`, `scripts/lib/common.sh | 41 ++…--`, `scripts/run-check.sh | 80 ++…--` and `3 files changed, 87 insertions(+), 36 deletions(-)`.
+2. The 27 cases `as expected`, then PASS "27 cases as expected for run-check.sh and common.sh at worktree", then `outcome: status 0, PASS`. From here on every check runs through the new `run-check.sh`.
+
+- [ ] **Step 11: Commit the tools and their test; the committed version passes; step 4's controls of `run-check.sh` in the new form**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/lib/common.sh scripts/run-check.sh scripts/build-configs.sh scripts/test-check-tools.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+fix(scripts): run-check checks the expected text; common.sh stops on signals and misplaced verdicts
+
+run-check.sh: --expect takes a number and needs --expect-text, a text only
+the intended path prints, so a check that stops early for another reason with
+the same status is NOT AS EXPECTED. The outcome starts a line of its own, a
+log it cannot write is COULD NOT RUN, and HUP, INT and TERM are COULD NOT RUN.
+The check's output goes to a file first, so a process the check leaves running
+cannot hold run-check.
+
+lib/common.sh: the traps come first; HUP, INT and TERM end a script in COULD
+NOT RUN, naming the signal; a verdict given in a subshell or a pipeline is
+COULD NOT RUN instead of ending that part alone; expand_names refuses an empty
+list. build-configs.sh checks its source of common.sh.
+
+scripts/test-check-tools.sh shows each of these on copies; it failed against
+2cbe5d5 before this change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+"$R/scripts/run-check.sh" "$L" "run-check and common.sh as committed: the test passes" -- "$R/scripts/test-check-tools.sh" HEAD
+"$R/scripts/run-check.sh" "$L" "control: run-check maps an expected FAIL, with its text" --expect 1 --expect-text "a planted failure" -- bash -c 'echo "FAIL: a planted failure"; exit 1'
+"$R/scripts/run-check.sh" "$L" "control: run-check refuses a call without -- and a command"; echo "status $?"
+"$R/scripts/run-check.sh" "$L" "control: run-check maps status 7 to COULD NOT RUN" -- bash -c 'exit 7'; echo "status $?"
+```
+Expected:
+1. `create mode 100755 scripts/test-check-tools.sh`, and no mode line for the three other files. Nothing between the porcelain command and `porcelain-end`.
+2. PASS "27 cases as expected for run-check.sh and common.sh at HEAD".
+3. `FAIL: a planted failure`, then `outcome: status 1, FAIL, as expected`. Step 4's `false` printed nothing, so it has no text to expect; this command prints the reason it fails.
+4. `COULD NOT RUN: usage: run-check.sh LOG LABEL [--expect STATUS --expect-text TEXT] -- COMMAND [ARGUMENT]...`, then `status 2`; nothing is written to the log.
+5. `outcome: status 7, COULD NOT RUN (unexpected status)`, then `status 2`.
+
+Step 4's fourth control, the dirty tree, runs again in step 13, while the fix of `build-configs.sh` leaves the tree dirty.
+
+- [ ] **Step 12: The test of `build-configs.sh`, red against `HEAD`**
 
 `scripts/test-build-configs.sh` runs `build-configs.sh` and `lib/common.sh`, taken from a revision of this repository or from its working tree, in new scratch repositories under its own scratch folder, with a stand-in `nix` first on `PATH`. It never edits, commits or damages anything in dothome: its planted cases (a tree changed during a build, a dirty tree, a damaged index) all happen in those scratch repositories. The stand-in runs each build as the real `nix eval --raw` of the same installable, on a flake whose outputs are the text of its `f.txt`, so each output shows which state of the tree nix read; nothing of dothome is evaluated or built. Each evaluation copies its small scratch repository into the Nix store, as any flake evaluation does, and the whole test takes about a second, so it runs without heavy-job. Its head lists the six cases and their expected results.
 
@@ -502,7 +1075,7 @@ Write `scripts/test-build-configs.sh`:
 #                 nix never called, no OUT_DIR
 # PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up, or
 # when its change or its damage did not happen, since the case would then test nothing.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 [ $# -eq 1 ] || could_not_run "usage: test-build-configs.sh REVISION|worktree"
 src=$1
@@ -645,27 +1218,28 @@ if [ "${#problems[@]}" -eq 0 ]; then pass "$cases cases as expected for build-co
 fail "${#problems[@]} of $cases cases not as expected for build-configs.sh at $src: ${problems[*]}"
 ```
 
-Then run it red, against the build script as `2cbe5d5` holds it, before any fix exists. The first check confirms that the working tree still has that version.
+Then run it red, against the build script as `HEAD` holds it, before its fix. The first check confirms that the working tree has `HEAD`'s `build-configs.sh` and `common.sh`, and that `HEAD`'s `build-configs.sh` differs from `2cbe5d5`'s by step 10's source line alone.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; FIRST=2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8
 chmod 755 "$R/scripts/test-build-configs.sh"
-git -C "$R" diff --quiet "$FIRST" -- scripts/build-configs.sh scripts/lib/common.sh && echo "build-configs.sh and common.sh are still those of $FIRST"
-"$R/scripts/run-check.sh" "$L" "red: build-configs at 2cbe5d5 builds a changed tree and passes a failing git status" --expect 1 -- "$R/scripts/test-build-configs.sh" "$FIRST"
+git -C "$R" diff --quiet HEAD -- scripts/build-configs.sh scripts/lib/common.sh && echo "build-configs.sh and common.sh in the working tree are those of HEAD"
+git -C "$R" diff "$FIRST" HEAD -- scripts/build-configs.sh | grep '^[-+]'
+"$R/scripts/run-check.sh" "$L" "red: build-configs at HEAD builds a changed tree and passes a failing git status" --expect 1 --expect-text "4 of 6 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails" -- "$R/scripts/test-build-configs.sh" HEAD
 ```
 Expected:
-1. "build-configs.sh and common.sh are still those of 2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8". Without it, stop (rule 3): the red run would not test the committed version.
+1. "build-configs.sh and common.sh in the working tree are those of HEAD", then four lines: `--- a/scripts/build-configs.sh`, `+++ b/scripts/build-configs.sh`, the old source line after a `-`, and the checked one after a `+`. Anything else stops the work (rule 3): the red run would not test the code the fix changes.
 2. Each case's `build-configs.sh` output, indented, then its verdict:
-   - `case clean: as expected` and `case dirty: as expected`, the test's positive controls, which `2cbe5d5` already gets right;
+   - `case clean: as expected` and `case dirty: as expected`, the test's positive controls, which `HEAD`'s version already gets right;
    - `WRONG: case edit: f_caddet gives 'edited', not 'committed'`;
    - `WRONG: case commit: f_caddet gives 'committed-later', not 'committed'`;
    - `WRONG: case system-edit: f_caddet gives 'edited', not 'committed'; system gives 'edited', not 'committed'; system-hm gives 'edited', not 'committed'`;
    - each of these three cases still printed PASS "built from commit <the scratch commit>";
    - `WRONG: case status-fails: status 1, not 2; no "git status failed"; nix was called 2 time(s); …/out was created`. There `git status` printed "fatal: .git/index: index file smaller than expected", the check let it through, and the real nix then failed on the same index, so the script reported a build failure (`FAIL: did not build: fcaddet f_caddet`) where the repository was the problem.
-3. FAIL "4 of 6 cases not as expected for build-configs.sh at 2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8: edit commit system-edit status-fails", then `as expected`.
+3. FAIL "4 of 6 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails", then `as expected`.
 
 A COULD NOT RUN (`status 2`, NOT AS EXPECTED) means that the test could not set up a case, or that a case's change or damage did not happen: stop and report it (rule 3).
 
-- [ ] **Step 10: Fix `build-configs.sh`; the test passes**
+- [ ] **Step 13: Fix `build-configs.sh`; the test passes; step 4's dirty-tree control**
 
 Two edits of `scripts/build-configs.sh`.
 
@@ -707,12 +1281,16 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 bash -n "$R/scripts/build-configs.sh" && echo "syntax ok"
 git -C "$R" diff --stat -- scripts/build-configs.sh
 "$R/scripts/run-check.sh" "$L" "build-configs (working tree): every nix call builds the recorded commit; a failing git status is COULD NOT RUN" -- "$R/scripts/test-build-configs.sh" worktree
+"$R/scripts/run-check.sh" "$L" "control: build-configs refuses a dirty tree" --expect 2 --expect-text "is not clean; only a commit is built" -- "$R/scripts/build-configs.sh" "$M/builds/control-dirty"
+if [ -e "$M/builds/control-dirty" ]; then echo "WRONG: $M/builds/control-dirty was created"; else echo "no folder control-dirty: nothing was created"; fi
 ```
 Expected:
 1. `syntax ok`, then `scripts/build-configs.sh | 14 +++++++++-----` and `1 file changed, 9 insertions(+), 5 deletions(-)`.
 2. The six cases `as expected`. Each build line's URL now ends in `?rev=<the scratch commit>#…`. In `status-fails`, "COULD NOT RUN: git status failed in …" follows git's "fatal: …" line, with no build. Then PASS "6 cases as expected for build-configs.sh at worktree".
+3. `COULD NOT RUN: the working tree of /home/francois/Devel/nix/dothome is not clean; only a commit is built`, then `as expected`: the tree holds the uncommitted fix and the new test.
+4. "no folder control-dirty: nothing was created". A WRONG line stops the work (rule 3).
 
-- [ ] **Step 11: Commit the fix and its test; the committed version passes too**
+- [ ] **Step 14: Commit the fix and its test; the committed version passes; step 6's control**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
@@ -726,24 +1304,28 @@ Every nix call of build-configs.sh now names the commit it records at the
 start (git+file://...?rev=<sha>), so an edit or a commit made while it builds
 can no longer change what is built. A git status that fails is now COULD NOT
 RUN instead of passing the clean-tree check. scripts/test-build-configs.sh
-shows both on scratch repositories; it failed against 2cbe5d5 before this fix.
+shows both on scratch repositories; it failed before this fix.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 "$R/scripts/run-check.sh" "$L" "build-configs as committed: the test passes" -- "$R/scripts/test-build-configs.sh" HEAD
+"$R/scripts/run-check.sh" "$L" "control: build-configs refuses an existing folder" --expect 2 --expect-text "exists already; every build gets a new folder" -- "$R/scripts/build-configs.sh" "$M/builds"
 ```
-Expected: `create mode 100755 scripts/test-build-configs.sh`, and no mode line for `build-configs.sh`, which stays `100755`. Nothing between the porcelain command and `porcelain-end`. Then PASS "6 cases as expected for build-configs.sh at HEAD".
+Expected:
+1. `create mode 100755 scripts/test-build-configs.sh`, and no mode line for `build-configs.sh`, which stays `100755`. Nothing between the porcelain command and `porcelain-end`.
+2. PASS "6 cases as expected for build-configs.sh at HEAD".
+3. `COULD NOT RUN: /home/francois/.local/state/claude-code-plugins-migration/builds exists already; every build gets a new folder`, then `as expected`.
 
-- [ ] **Step 12: The fix commit, built pinned, gives the baseline's two paths (heavy, quick once cached)**
+- [ ] **Step 15: The last commit, built pinned, gives the baseline's two paths; step 8's control (heavy, quick once cached)**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 /home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
-/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs pinned to the fix commit, compared with the baseline" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 1: the standalone configurations built pinned to the fix commit" -- "$R/scripts/build-configs.sh" "$M/builds/baseline-pinned"
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs pinned to the commit of step 14, compared with the baseline" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 1: the standalone configurations built pinned to the commit of step 14" -- "$R/scripts/build-configs.sh" "$M/builds/baseline-pinned"
 ```
-Run in the background (rule 4). Expected: `building fcaddet: git+file:///home/francois/Devel/nix/dothome?rev=<the fix commit>#homeConfigurations.fcaddet.activationPackage` and the same for `f_caddet`, PASS "built from commit <the fix commit> into …/builds/baseline-pinned", then `heavy-job: done, status 0`.
+Run in the background (rule 4). Expected: `building fcaddet: git+file:///home/francois/Devel/nix/dothome?rev=<the commit of step 14>#homeConfigurations.fcaddet.activationPackage` and the same for `f_caddet`, PASS "built from commit <the commit of step 14> into …/builds/baseline-pinned", then `heavy-job: done, status 0`.
 
 Then compare it with the baseline:
 ```bash
@@ -752,9 +1334,17 @@ echo "baseline commit: $(cat "$M/builds/baseline/commit")"; echo "pinned commit:
 for n in fcaddet f_caddet; do a=$(cat "$M/builds/baseline/$n.path"); b=$(cat "$M/builds/baseline-pinned/$n.path"); echo "$n baseline $a"; echo "$n pinned   $b"; if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "$n: SAME"; else echo "$n: DIFFERENT"; fi; done
 cat "$M/builds/baseline/fcaddet.log" "$M/builds/baseline/f_caddet.log" | grep -c 'is dirty'
 ```
-Expected: the baseline commit `2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8` and the pinned one the fix commit; `fcaddet: SAME` and `f_caddet: SAME`, with the baseline's two paths given under "What has run"; then `0`.
+Expected: the baseline commit `2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8` and the pinned one the commit of step 14; `fcaddet: SAME` and `f_caddet: SAME`, with the baseline's two paths given under "What has run"; then `0`.
 
-The baseline is compared, not rebuilt. It was built from a clean tree (its logs hold no "is dirty" warning), so it is `2cbe5d5` as committed. The fix commit changes only `scripts/`, and no `.nix` file of dothome reads `scripts/` or names the flake's own source or revision. So the same two paths show that naming the revision changes no output, and the baseline stays the reference for the later builds. A DIFFERENT stops the work and goes to the user (rule 3): a pinned build of `2cbe5d5` itself would then tell whether the URL form or the commit's change moved the output.
+The baseline is compared, not rebuilt. It was built from a clean tree (its logs hold no "is dirty" warning), so it is `2cbe5d5` as committed. The commits since `2cbe5d5` change only `scripts/` and `docs/`, and no `.nix` file of dothome reads either folder or names the flake's own source or revision. So the same two paths show that naming the revision changes no output, and the baseline stays the reference for the later builds. A DIFFERENT stops the work and goes to the user (rule 3): a pinned build of `2cbe5d5` itself would then tell whether the URL form or the commit's change moved the output.
+
+Then, once that job has ended, step 8's control in the new form, into a new folder, since step 8's `control-fail` exists and every build gets a new folder:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: build-configs control (missing system configuration), with its expected text" --eta 5 --uses cpu -- "$R/scripts/run-check.sh" "$L" "control: build-configs reports a failed build" --expect 1 --expect-text "FAIL: did not build: system (logs in" -- "$R/scripts/build-configs.sh" "$M/builds/control-fail-2" --system /etc/nixos no-such-configuration francois
+```
+Run in the background. Expected: `FAILED system`, `FAIL: did not build: system (logs in …/builds/control-fail-2)`, then `as expected`.
 
 ---
 
@@ -778,7 +1368,7 @@ The baseline is compared, not rebuilt. It was built from a clean tree (its logs 
 #                          PATH itself (--except) or PATH and all under it (--except-under). Added inputs are allowed.
 #                          Node names are ignored: nix renames nodes when it rewrites a lock.
 # PATH is an input path from the root, its segments separated by "/": home-fcaddet/claude-code/nixpkgs.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
 [ $# -ge 2 ] || could_not_run "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)"
@@ -920,20 +1510,20 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 chmod 755 "$R/scripts/check-lock-pins.sh"
 K="$R/scripts/check-lock-pins.sh"
 "$R/scripts/run-check.sh" "$L" "control: lock check passes on known facts" -- "$K" "$R/flake.lock" --rev nixpkgs=c555305170f8bdcc9d420912c04cdf3d6d61d08c --rev home-manager=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e --same home-manager/nixpkgs=nixpkgs --same vscode-extensions/nixpkgs=nixpkgs --unpinned home-manager --not-flake nixvim/systems --absent superpowers --unchanged-since "$R/flake.lock"
-"$R/scripts/run-check.sh" "$L" "control: wrong rev" --expect 1 -- "$K" "$R/flake.lock" --rev nixpkgs=0000000000000000000000000000000000000000
-"$R/scripts/run-check.sh" "$L" "control: nixvim does not follow nixpkgs" --expect 1 -- "$K" "$R/flake.lock" --same nixvim/nixpkgs=nixpkgs
-"$R/scripts/run-check.sh" "$L" "control: nixpkgs is a flake" --expect 1 -- "$K" "$R/flake.lock" --not-flake nixpkgs
-"$R/scripts/run-check.sh" "$L" "control: not a lock file" --expect 2 -- "$K" /etc/hostname --absent x
-"$R/scripts/run-check.sh" "$L" "control: no expectation" --expect 2 -- "$K" "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "control: wrong rev" --expect 1 --expect-text "WRONG: nixpkgs is locked at" -- "$K" "$R/flake.lock" --rev nixpkgs=0000000000000000000000000000000000000000
+"$R/scripts/run-check.sh" "$L" "control: nixvim does not follow nixpkgs" --expect 1 --expect-text "WRONG: nixvim/nixpkgs is node" -- "$K" "$R/flake.lock" --same nixvim/nixpkgs=nixpkgs
+"$R/scripts/run-check.sh" "$L" "control: nixpkgs is a flake" --expect 1 --expect-text "WRONG: nixpkgs is locked as a flake" -- "$K" "$R/flake.lock" --not-flake nixpkgs
+"$R/scripts/run-check.sh" "$L" "control: not a lock file" --expect 2 --expect-text "is not a flake lock file" -- "$K" /etc/hostname --absent x
+"$R/scripts/run-check.sh" "$L" "control: no expectation" --expect 2 --expect-text "no expectation given" -- "$K" "$R/flake.lock"
 mkdir "$M/work/bin-without-nix"
 for t in bash dirname basename mktemp sed chmod rm; do ln -s "/run/current-system/sw/bin/$t" "$M/work/bin-without-nix/$t"; done
-"$R/scripts/run-check.sh" "$L" "control: without jq and nix, a check that would FAIL says COULD NOT RUN" --expect 2 -- env PATH="$M/work/bin-without-nix" "$K" "$R/flake.lock" --rev nixpkgs=0000000000000000000000000000000000000000
+"$R/scripts/run-check.sh" "$L" "control: without jq and nix, a check that would FAIL says COULD NOT RUN" --expect 2 --expect-text "cannot get jq with nix shell" -- env PATH="$M/work/bin-without-nix" "$K" "$R/flake.lock" --rev nixpkgs=0000000000000000000000000000000000000000
 rm -r "$M/work/bin-without-nix"
 ```
 Expected:
 1. The first: PASS, 8 expectations.
 2. The next three: FAIL, `as expected`.
-3. The next two: COULD NOT RUN, `as expected`.
+3. The next two: COULD NOT RUN "/etc/hostname is not a flake lock file", then COULD NOT RUN "no expectation given", each then `as expected`.
 4. The last control: an indented line ending in `nix: command not found`, then `COULD NOT RUN: cannot get jq with nix shell …`, then `as expected`. With nix on PATH the same arguments give the `wrong rev` FAIL of item 2: a missing tool is never read as FAIL.
 
 - [ ] **Step 3: Planted locks for `--unchanged-since` and `--unpinned`**
@@ -942,9 +1532,9 @@ Expected:
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 K="$R/scripts/check-lock-pins.sh"
 nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x"' "$R/flake.lock" > "$M/work/planted.lock"
-"$R/scripts/run-check.sh" "$L" "control: unchanged-since sees a changed rev" --expect 1 -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock"
-"$R/scripts/run-check.sh" "$L" "control: unpinned sees a pinned original" --expect 1 -- "$K" "$M/work/planted.lock" --unpinned home-manager
-"$R/scripts/run-check.sh" "$L" "control: except-under hides only what it names" --expect 1 -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock" --except nixpkgs
+"$R/scripts/run-check.sh" "$L" "control: unchanged-since sees a changed rev" --expect 1 --expect-text "WRONG: since" -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "control: unpinned sees a pinned original" --expect 1 --expect-text "is pinned to a rev" -- "$K" "$M/work/planted.lock" --unpinned home-manager
+"$R/scripts/run-check.sh" "$L" "control: except-under hides only what it names" --expect 1 --expect-text "WRONG: since" -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock" --except nixpkgs
 rm "$M/work/planted.lock"
 ```
 Expected:
@@ -989,7 +1579,7 @@ EOF
 #                             [--patched NAME RELPATH UPSTREAM_FILE]... NAME|@FILE...
 #     Each NAME: DIR/NAME (a linked plugin) against the single version folder under the cache's NAME/. The NAMEs
 #     (taken from the configuration) must be exactly the cache's plugins minus the --exclude-cache ones.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 list_files() {
   find -L "$1" \( -name .in_use -o -name __pycache__ \) -prune -o -type f -printf '%P\n' | LC_ALL=C sort
@@ -1083,7 +1673,6 @@ cmd_linked() {
   [ -d "$root" ] || could_not_run "no folder at $root"
   [ -d "$cache" ] || could_not_run "no folder at $cache"
   expand_names "${args[@]}"
-  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
   make_workdir
   printf '%s\n' "${NAMES[@]}" | LC_ALL=C sort -u >"$WORK/declared"
   find "$cache" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort >"$WORK/cache-all"
@@ -1150,30 +1739,30 @@ C=/home/francois/.claude/plugins/cache/claude-plugins-official
 chmod 755 "$R/scripts/compare-plugins.sh"; P="$R/scripts/compare-plugins.sh"
 SP8=<path from step 2, first line>; SPE=<second>; OFF=<third>
 "$R/scripts/run-check.sh" "$L" "control: cache superpowers equals the GitHub tree at 8ea39819 (spec fact 4)" -- "$P" tree "$C/superpowers/5.0.5" "$SP8"
-"$R/scripts/run-check.sh" "$L" "control: cache superpowers differs from eccd4530 by five .github files" --expect 1 -- "$P" tree "$C/superpowers/5.0.5" "$SPE"
-"$R/scripts/run-check.sh" "$L" "control: the hand-edited cache ralph-loop is not the patched form" --expect 1 -- "$P" tree "$C/ralph-loop/d53f6ca4cdb0" "$OFF/plugins/ralph-loop" --patched hooks/stop-hook.sh "$OFF/plugins/ralph-loop/hooks/stop-hook.sh" --patched scripts/setup-ralph-loop.sh "$OFF/plugins/ralph-loop/scripts/setup-ralph-loop.sh"
-"$R/scripts/run-check.sh" "$L" "control: two different plugins differ" --expect 1 -- "$P" tree "$C/hookify/d53f6ca4cdb0" "$C/ralph-loop/d53f6ca4cdb0"
+"$R/scripts/run-check.sh" "$L" "control: cache superpowers differs from eccd4530 by five .github files" --expect 1 --expect-text "5 difference(s) between" -- "$P" tree "$C/superpowers/5.0.5" "$SPE"
+"$R/scripts/run-check.sh" "$L" "control: the hand-edited cache ralph-loop is not the patched form" --expect 1 --expect-text 'line 1 of hooks/stop-hook.sh is not exactly #!/usr/bin/env bash' -- "$P" tree "$C/ralph-loop/d53f6ca4cdb0" "$OFF/plugins/ralph-loop" --patched hooks/stop-hook.sh "$OFF/plugins/ralph-loop/hooks/stop-hook.sh" --patched scripts/setup-ralph-loop.sh "$OFF/plugins/ralph-loop/scripts/setup-ralph-loop.sh"
+"$R/scripts/run-check.sh" "$L" "control: two different plugins differ" --expect 1 --expect-text "only in linked: " -- "$P" tree "$C/hookify/d53f6ca4cdb0" "$C/ralph-loop/d53f6ca4cdb0"
 cp -r "$C/ralph-loop/d53f6ca4cdb0" "$M/work/ralph-exec-plant"; chmod -x "$M/work/ralph-exec-plant/hooks/stop-hook.sh"
-"$R/scripts/run-check.sh" "$L" "control: a lost executable bit is seen" --expect 1 -- "$P" tree "$M/work/ralph-exec-plant" "$C/ralph-loop/d53f6ca4cdb0"
+"$R/scripts/run-check.sh" "$L" "control: a lost executable bit is seen" --expect 1 --expect-text "executable bit differs: hooks/stop-hook.sh (linked no, reference yes)" -- "$P" tree "$M/work/ralph-exec-plant" "$C/ralph-loop/d53f6ca4cdb0"
 rm -rf "$M/work/ralph-exec-plant"
-"$R/scripts/run-check.sh" "$L" "control: missing folder" --expect 2 -- "$P" tree /nonexistent "$C/hookify/d53f6ca4cdb0"
-"$R/scripts/run-check.sh" "$L" "control: an upstream file without #!/bin/bash cannot serve" --expect 2 -- "$P" tree "$C/ralph-loop/d53f6ca4cdb0" "$C/ralph-loop/d53f6ca4cdb0" --patched hooks/stop-hook.sh "$C/ralph-loop/d53f6ca4cdb0/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: missing folder" --expect 2 --expect-text "no folder at /nonexistent" -- "$P" tree /nonexistent "$C/hookify/d53f6ca4cdb0"
+"$R/scripts/run-check.sh" "$L" "control: an upstream file without #!/bin/bash cannot serve" --expect 2 --expect-text "line 1 of the upstream file" -- "$P" tree "$C/ralph-loop/d53f6ca4cdb0" "$C/ralph-loop/d53f6ca4cdb0" --patched hooks/stop-hook.sh "$C/ralph-loop/d53f6ca4cdb0/hooks/stop-hook.sh"
 mkdir "$M/work/empty-root"
-"$R/scripts/run-check.sh" "$L" "control: linked mode sees missing folders and a wrong name set" --expect 1 -- "$P" linked --linked-root "$M/work/empty-root" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp superpowers
+"$R/scripts/run-check.sh" "$L" "control: linked mode sees missing folders and a wrong name set" --expect 1 --expect-text "superpowers: FAIL, no linked folder at" -- "$P" linked --linked-root "$M/work/empty-root" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp superpowers
 rmdir "$M/work/empty-root"
 cp -r "$C/ralph-loop/d53f6ca4cdb0" "$M/work/ralph-unreadable-plant"; chmod 000 "$M/work/ralph-unreadable-plant/hooks/stop-hook.sh"
-"$R/scripts/run-check.sh" "$L" "control: a file cmp cannot read is COULD NOT RUN, never a difference" --expect 2 -- "$P" tree "$M/work/ralph-unreadable-plant" "$C/ralph-loop/d53f6ca4cdb0"
-"$R/scripts/run-check.sh" "$L" "control: an unreadable patched file is COULD NOT RUN, never a difference" --expect 2 -- "$P" tree "$M/work/ralph-unreadable-plant" "$OFF/plugins/ralph-loop" --patched hooks/stop-hook.sh "$OFF/plugins/ralph-loop/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a file cmp cannot read is COULD NOT RUN, never a difference" --expect 2 --expect-text "cmp could not compare" -- "$P" tree "$M/work/ralph-unreadable-plant" "$C/ralph-loop/d53f6ca4cdb0"
+"$R/scripts/run-check.sh" "$L" "control: an unreadable patched file is COULD NOT RUN, never a difference" --expect 2 --expect-text "cannot read the linked file" -- "$P" tree "$M/work/ralph-unreadable-plant" "$OFF/plugins/ralph-loop" --patched hooks/stop-hook.sh "$OFF/plugins/ralph-loop/hooks/stop-hook.sh"
 rm -rf "$M/work/ralph-unreadable-plant"
 ```
 Expected:
 1. PASS. If it fails, the GitHub tarball differs from the cache, and fact 4 does not hold for the flake input: stop.
 2. FAIL with exactly five lines, all under `.github/` (`ISSUE_TEMPLATE/…` and `PULL_REQUEST_TEMPLATE.md`), and no other difference.
 3. FAIL: for both scripts, "line 1 … is not exactly #!/usr/bin/env bash" and "after line 1 … differs".
-4. FAIL.
+4. FAIL, with "only in linked: …" lines, then `as expected`.
 5. FAIL with exactly one line, `executable bit differs: hooks/stop-hook.sh (linked no, reference yes)`.
-6. COULD NOT RUN.
-7. COULD NOT RUN.
+6. `COULD NOT RUN: no folder at /nonexistent`, then `as expected`.
+7. `COULD NOT RUN: line 1 of the upstream file …/ralph-loop/d53f6ca4cdb0/hooks/stop-hook.sh is not exactly #!/bin/bash`, then `as expected`.
 8. FAIL: 13 "in the cache, not configured" lines, and `superpowers: FAIL, no linked folder`.
 9. `COULD NOT RUN: cmp could not compare …/ralph-unreadable-plant/hooks/stop-hook.sh with …/hooks/stop-hook.sh (status 2)`, then `as expected`. A bare `cmp -s` would read the same plant as the FAIL `content differs: hooks/stop-hook.sh`.
 10. `COULD NOT RUN: cannot read the linked file …/ralph-unreadable-plant/hooks/stop-hook.sh`, then `as expected`. The output also holds `content differs: scripts/setup-ralph-loop.sh`: that script is not under `--patched` in this control, and control 3 shows the cache copy differs from upstream. Without the readability check, the same plant would read as the FAIL `line 1 of hooks/stop-hook.sh is not exactly #!/usr/bin/env bash`.
@@ -1212,7 +1801,7 @@ EOF
 #     For each NAME the "Component inventory" sections of the two captures must list the same items (skill, agent,
 #     command, hook, MCP and LSP names), compared one item per line, so the terminal width that wrapped the output
 #     does not matter. Description, source and token estimates are not compared.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 clean() { sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\r$//' "$1"; }
 # The "Component inventory" section, one item per line ("Skills (17): brainstorming"), whatever the terminal width that
@@ -1244,7 +1833,6 @@ cmd_capture() {
   local out=$1 market=$2 n f status joined problems=0 unrunnable=0
   shift 2
   expand_names "$@"
-  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
   command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
   [ -d "$out" ] || could_not_run "no folder at $out"
   for n in "${NAMES[@]}"; do
@@ -1287,7 +1875,6 @@ cmd_compare() {
   local rdir=$1 rmarket=$2 ndir=$3 nmarket=$4 n r f s problems=0 unrunnable=0
   shift 4
   expand_names "$@"
-  [ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
   make_workdir
   for n in "${NAMES[@]}"; do
     r="$rdir/$n@$rmarket.txt"
@@ -1325,27 +1912,27 @@ esac
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 chmod 755 "$R/scripts/plugin-details.sh"; D="$R/scripts/plugin-details.sh"
 mkdir "$M/work/details-control" "$M/work/details-swapped" "$M/work/details-rewrapped" "$M/work/details-changed" "$M/work/details-fake" "$M/work/fake-claude"
-"$R/scripts/run-check.sh" "$L" "control: a missing plugin gives no inventory" --expect 1 -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop superpowers no-such-plugin
-"$R/scripts/run-check.sh" "$L" "control: a capture is never overwritten" --expect 2 -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop
+"$R/scripts/run-check.sh" "$L" "control: a missing plugin gives no inventory" --expect 1 --expect-text "no-such-plugin@claude-plugins-official: not installed (claude plugin details says not found)" -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop superpowers no-such-plugin
+"$R/scripts/run-check.sh" "$L" "control: a capture is never overwritten" --expect 2 --expect-text "exists already; a capture is never overwritten" -- "$D" capture "$M/work/details-control" claude-plugins-official ralph-loop
 "$R/scripts/run-check.sh" "$L" "control: a capture equals itself" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-control" claude-plugins-official ralph-loop superpowers
 cp "$M/work/details-control/superpowers@claude-plugins-official.txt" "$M/work/details-swapped/ralph-loop@claude-plugins-official.txt"
-"$R/scripts/run-check.sh" "$L" "control: different inventories differ" --expect 1 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-swapped" claude-plugins-official ralph-loop
-"$R/scripts/run-check.sh" "$L" "control: an empty inventory cannot be compared" --expect 2 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-control" claude-plugins-official no-such-plugin
+"$R/scripts/run-check.sh" "$L" "control: different inventories differ" --expect 1 --expect-text "ralph-loop: DIFFERENT components" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-swapped" claude-plugins-official ralph-loop
+"$R/scripts/run-check.sh" "$L" "control: an empty inventory cannot be compared" --expect 2 --expect-text "no-such-plugin: COULD NOT RUN, an inventory is empty" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-control" claude-plugins-official no-such-plugin
 fold -s -w 40 "$M/work/details-control/superpowers@claude-plugins-official.txt" > "$M/work/details-rewrapped/superpowers@claude-plugins-official.txt"
 sed 's/^  Agents (1)  code-reviewer$/  Agents (1)  code-reviewer-x/' "$M/work/details-control/superpowers@claude-plugins-official.txt" > "$M/work/details-changed/superpowers@claude-plugins-official.txt"
 grep -c 'code-reviewer-x' "$M/work/details-changed/superpowers@claude-plugins-official.txt"
 "$R/scripts/run-check.sh" "$L" "control: the same inventory wrapped at 40 columns is the same" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-rewrapped" claude-plugins-official superpowers
-"$R/scripts/run-check.sh" "$L" "control: one changed agent name is seen" --expect 1 -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-changed" claude-plugins-official superpowers
+"$R/scripts/run-check.sh" "$L" "control: one changed agent name is seen" --expect 1 --expect-text "superpowers: DIFFERENT components" -- "$D" compare "$M/work/details-control" claude-plugins-official "$M/work/details-changed" claude-plugins-official superpowers
 printf '#!/usr/bin/env bash\necho "a simulated failure" >&2\nexit 3\n' > "$M/work/fake-claude/claude"; chmod 755 "$M/work/fake-claude/claude"
-"$R/scripts/run-check.sh" "$L" "control: a capture that fails for another reason than not found is COULD NOT RUN" --expect 2 -- env PATH="$M/work/fake-claude:$PATH" "$D" capture "$M/work/details-fake" claude-plugins-official ralph-loop
+"$R/scripts/run-check.sh" "$L" "control: a capture that fails for another reason than not found is COULD NOT RUN" --expect 2 --expect-text "no component inventory and no not-found message" -- env PATH="$M/work/fake-claude:$PATH" "$D" capture "$M/work/details-fake" claude-plugins-official ralph-loop
 rm -r "$M/work/details-control" "$M/work/details-swapped" "$M/work/details-rewrapped" "$M/work/details-changed" "$M/work/details-fake" "$M/work/fake-claude"
 ```
 Expected:
 1. FAIL: `ralph-loop` and `superpowers` captured, and their lines show `Skills (3)` and `Skills (17)`; `no-such-plugin@claude-plugins-official: not installed`.
-2. COULD NOT RUN.
+2. `COULD NOT RUN: …/details-control/ralph-loop@claude-plugins-official.txt exists already; a capture is never overwritten`, then `as expected`.
 3. PASS.
-4. FAIL, with a diff.
-5. COULD NOT RUN.
+4. FAIL, with a diff and `ralph-loop: DIFFERENT components`, then `as expected`.
+5. `no-such-plugin: COULD NOT RUN, an inventory is empty`, then `COULD NOT RUN: 1 plugin(s) could not be compared`, then `as expected`.
 6. `1`: the changed copy holds the one planted name.
 7. PASS: items are compared one per line, so wrapping the same output at 40 columns changes nothing.
 8. FAIL, with a one-line difference: `Agents (1): code-reviewer` against `Agents (1): code-reviewer-x`.
@@ -1388,7 +1975,7 @@ EOF
 #   check-claude-install.sh live EXPECTED_PATH VERSION
 #     On this PATH: exactly one claude, /etc/profiles/per-user/<this user>/bin/claude, from EXPECTED_PATH, and
 #     `claude --version` starting with VERSION.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
 problems=0
@@ -1491,20 +2078,20 @@ esac
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 chmod 755 "$R/scripts/check-claude-install.sh"; I="$R/scripts/check-claude-install.sh"
-"$R/scripts/run-check.sh" "$L" "red: the running system is not hm-only" --expect 1 -- "$I" toplevel /run/current-system "$CC" francois hm-only
-"$R/scripts/run-check.sh" "$L" "red: the running system has no per-user claude" --expect 1 -- "$I" toplevel /run/current-system "$CC" francois both
-"$R/scripts/run-check.sh" "$L" "red: live PATH runs the system claude" --expect 1 -- "$I" live "$CC" 2.1.337
-"$R/scripts/run-check.sh" "$L" "red: fcaddet does not enable programs.claude-code" --expect 1 -- "$I" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC"
-"$R/scripts/run-check.sh" "$L" "control: not a system" --expect 2 -- "$I" toplevel /nonexistent "$CC" francois hm-only
-"$R/scripts/run-check.sh" "$L" "control: a configuration that does not exist" --expect 2 -- "$I" hm-eval "git+file://$R#homeConfigurations.nobody.config" "$CC"
+"$R/scripts/run-check.sh" "$L" "red: the running system is not hm-only" --expect 1 --expect-text "WRONG: the system profile still has claude" -- "$I" toplevel /run/current-system "$CC" francois hm-only
+"$R/scripts/run-check.sh" "$L" "red: the running system has no per-user claude" --expect 1 --expect-text "WRONG: the per-user profile of francois has no claude" -- "$I" toplevel /run/current-system "$CC" francois both
+"$R/scripts/run-check.sh" "$L" "red: live PATH runs the system claude" --expect 1 --expect-text "WRONG: expected only /etc/profiles/per-user/francois/bin/claude on PATH" -- "$I" live "$CC" 2.1.337
+"$R/scripts/run-check.sh" "$L" "red: fcaddet does not enable programs.claude-code" --expect 1 --expect-text "programs.claude-code.enable is false" -- "$I" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC"
+"$R/scripts/run-check.sh" "$L" "control: not a system" --expect 2 --expect-text "is not a built NixOS system" -- "$I" toplevel /nonexistent "$CC" francois hm-only
+"$R/scripts/run-check.sh" "$L" "control: a configuration that does not exist" --expect 2 --expect-text "COULD NOT RUN: cannot evaluate" -- "$I" hm-eval "git+file://$R#homeConfigurations.nobody.config" "$CC"
 ```
 Expected:
 1. FAIL: the per-user profile has no claude, and the system profile still has claude.
 2. FAIL: the per-user profile has no claude, while the system profile check is ok.
 3. FAIL: `on PATH: /run/current-system/sw/bin/claude`, "expected only /etc/profiles/per-user/francois/bin/claude"; the version check is ok.
 4. FAIL: `programs.claude-code.enable is false`.
-5. COULD NOT RUN.
-6. COULD NOT RUN.
+5. `COULD NOT RUN: /nonexistent is not a built NixOS system`, then `as expected`.
+6. nix's error, indented, then `COULD NOT RUN: cannot evaluate git+file://…#homeConfigurations.nobody.config.programs.claude-code.enable`, then `as expected`.
 
 - [ ] **Step 3: Commit**
 
@@ -1535,10 +2122,10 @@ Point 1 rests on nix 2.36.0's source, so the installed nix must be that version 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 "$R/scripts/run-check.sh" "$L" "Task 6: the installed nix is 2.36.0, the version whose source point 1 cites" -- bash -c 'v=$(nix --version) || exit 2; echo "$v"; [ "$v" = "nix (Nix) $1" ] && { echo "PASS: nix $1"; exit 0; }; echo "FAIL: expected nix (Nix) $1"; exit 1' _ 2.36.0
-"$R/scripts/run-check.sh" "$L" "control: the version check sees another version" --expect 1 -- bash -c 'v=$(nix --version) || exit 2; echo "$v"; [ "$v" = "nix (Nix) $1" ] && { echo "PASS: nix $1"; exit 0; }; echo "FAIL: expected nix (Nix) $1"; exit 1' _ 0.0.0
+"$R/scripts/run-check.sh" "$L" "control: the version check sees another version" --expect 1 --expect-text "FAIL: expected nix (Nix) " -- bash -c 'v=$(nix --version) || exit 2; echo "$v"; [ "$v" = "nix (Nix) $1" ] && { echo "PASS: nix $1"; exit 0; }; echo "FAIL: expected nix (Nix) $1"; exit 1' _ 0.0.0
 git -C "$R" show HEAD:flake.lock > "$M/reference/dothome-flake.lock.before-inputs"
 cmp "$M/reference/dothome-flake.lock.before-inputs" "$R/flake.lock" && echo "saved copy equals the working lock"
-"$R/scripts/run-check.sh" "$L" "red: the four inputs are not locked yet" --expect 1 -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 --rev claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3
+"$R/scripts/run-check.sh" "$L" "red: the four inputs are not locked yet" --expect 1 --expect-text "WRONG: claude-code is not in" -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 --rev claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3
 ```
 Expected:
 1. `nix (Nix) 2.36.0`, then PASS. Another version stops the work and goes to the user: point 1 was read in the 2.36.0 source.
@@ -1624,7 +2211,7 @@ EOF
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 git clone -q "$R" "$M/work/update-control"
 nix flake update superpowers --flake "$M/work/update-control"
-"$R/scripts/run-check.sh" "$L" "control: nix flake update superpowers moves superpowers" --expect 1 -- "$R/scripts/check-lock-pins.sh" "$M/work/update-control/flake.lock" --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041
+"$R/scripts/run-check.sh" "$L" "control: nix flake update superpowers moves superpowers" --expect 1 --expect-text "WRONG: superpowers is locked at" -- "$R/scripts/check-lock-pins.sh" "$M/work/update-control/flake.lock" --rev superpowers=8ea39819eed74fe2a0338e71789f06b30e953041
 "$R/scripts/run-check.sh" "$L" "control: and leaves the three others" -- "$R/scripts/check-lock-pins.sh" "$M/work/update-control/flake.lock" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3
 rm -rf "$M/work/update-control"
 git -C "$R" status --porcelain; echo "porcelain-end"
@@ -1684,7 +2271,7 @@ in
 # Test claude-code/ralph-loop.nix: it rewrites line 1 of ralph-loop's two scripts to #!/usr/bin/env bash, changes
 # nothing else, and refuses to build when a line 1 is not exactly #!/bin/bash or a script is missing.
 # It builds small derivations: run it through heavy-job (--uses cpu).
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 0 ] || could_not_run "usage: test-ralph-loop-patch.sh (no argument)"
 command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
 impl="$REPO_ROOT/claude-code/ralph-loop.nix"
@@ -1739,7 +2326,7 @@ fail "$problems problem(s) with the ralph-loop patch"
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 chmod 755 "$R/scripts/test-ralph-loop-patch.sh"; chmod 644 "$R/scripts/test-ralph-loop-patch.nix"
-"$R/scripts/run-check.sh" "$L" "red: the ralph-loop patch does not exist" --expect 1 -- "$R/scripts/test-ralph-loop-patch.sh"
+"$R/scripts/run-check.sh" "$L" "red: the ralph-loop patch does not exist" --expect 1 --expect-text "/home/francois/Devel/nix/dothome/claude-code/ralph-loop.nix does not exist" -- "$R/scripts/test-ralph-loop-patch.sh"
 ```
 Expected: `FAIL: …/claude-code/ralph-loop.nix does not exist`, then `as expected`.
 
@@ -1830,7 +2417,7 @@ new="    if false; then # TEMPORARY mutation"
 awk -v old="$old" -v new="$new" '$0 == old { print new; n++; next } { print } END { exit (n == 1 ? 0 : 3) }' "$bak" >"$M/work/ralph-loop.nix.mutated"
 cp "$M/work/ralph-loop.nix.mutated" "$f"
 echo "planted lines: $(grep -c 'TEMPORARY mutation' "$f")"
-"$R/scripts/run-check.sh" "$M/phase-1.log" "mutation: the ralph-loop test with the line-1 guard TEMPORARILY disabled" --expect 1 -- "$R/scripts/test-ralph-loop-patch.sh"
+"$R/scripts/run-check.sh" "$M/phase-1.log" "mutation: the ralph-loop test with the line-1 guard TEMPORARILY disabled" --expect 1 --expect-text "WRONG: plant-stop-hook-env built; the patch did not refuse it" -- "$R/scripts/test-ralph-loop-patch.sh"
 ```
 Run it:
 ```bash
@@ -1864,7 +2451,7 @@ If the mutation run reports PASS, the test cannot see the defect: stop.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
-"$R/scripts/run-check.sh" "$L" "red: fcaddet does not enable programs.claude-code (before the module)" --expect 1 -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC"
+"$R/scripts/run-check.sh" "$L" "red: fcaddet does not enable programs.claude-code (before the module)" --expect 1 --expect-text "programs.claude-code.enable is false" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC"
 ```
 Expected: FAIL `programs.claude-code.enable is false`, then `as expected`.
 
@@ -1926,13 +2513,13 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 "$R/scripts/run-check.sh" "$L" "Task 8: fcaddet installs Claude Code from home-manager" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "Task 8: f_caddet installs Claude Code from home-manager" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.f_caddet.config" "$CC"
-"$R/scripts/run-check.sh" "$L" "control: a wrong expected package is seen" --expect 1 -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" /nix/store/00000000000000000000000000000000-claude-code-0
+"$R/scripts/run-check.sh" "$L" "control: a wrong expected package is seen" --expect 1 --expect-text "WRONG: the package is" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" /nix/store/00000000000000000000000000000000-claude-code-0
 wc -l < "$M/reference/declared-plugins.txt"
 ```
 Expected:
 1. PASS. `package: /nix/store/5rdrzwnhs…-claude-code-2.1.337`, and 14 declared plugins in sorted order: `claude-code-setup claude-md-management code-review code-simplifier commit-commands explanatory-output-style hookify huggingface-skills plugin-dev pr-review-toolkit ralph-loop security-guidance skill-creator superpowers`.
 2. PASS.
-3. FAIL, then `as expected`.
+3. `WRONG: the package is /nix/store/5rdrzwnhs…-claude-code-2.1.337, expected /nix/store/00000000000000000000000000000000-claude-code-0`, then FAIL and `as expected`.
 4. `14`.
 
 A different package path means fact 3 does not hold through this input: stop.
@@ -1979,14 +2566,13 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 #     after-switch     all listed and enabled
 #     after-disable    all listed and disabled
 #     after-uninstall  none listed, at any scope
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
 [ $# -eq 2 ] || could_not_run "usage: check-plugin-list.sh after-switch|after-disable|after-uninstall DECLARED_NAMES_FILE"
 mode=$1
 case $mode in after-switch | after-disable | after-uninstall) ;; *) could_not_run "unknown mode $mode" ;; esac
 expand_names "@$2"
-[ "${#NAMES[@]}" -gt 0 ] || could_not_run "no name in $2"
 command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
 make_workdir
 claude plugin list --json >"$WORK/list" 2>"$WORK/err" </dev/null \
@@ -2035,7 +2621,7 @@ fail "$problems of $checked entries do not match $mode"
 # Positive control first: the unpatched upstream script, run the same way, must fail with "bad interpreter";
 # otherwise this check cannot tell, and says COULD NOT RUN.
 # Usage: test-ralph-stop-hook.sh HOOK UNPATCHED_UPSTREAM_HOOK
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 2 ] || could_not_run "usage: test-ralph-stop-hook.sh HOOK UNPATCHED_UPSTREAM_HOOK"
 hook=$1 upstream=$2
 [ -r "$upstream" ] || could_not_run "cannot read $upstream"
@@ -2074,7 +2660,7 @@ pass "$hook ran by its path and exited 0"
 #                  lists skills must show at least one skill or command "NAME:...", one listing agents at least one
 #                  agent "NAME:...".
 #   EXPECTED_ROOT  every folder NAME was loaded from must be under it (checked when the init message has folders).
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
 reuse=no
@@ -2083,7 +2669,6 @@ if [ "${1:-}" = --reuse ]; then reuse=yes; shift; fi
 out=$1 refdir=$2 refmarket=$3 root=$4
 shift 4
 expand_names "$@"
-[ "${#NAMES[@]}" -gt 0 ] || could_not_run "no plugin name given"
 make_workdir
 if [ "$reuse" = yes ]; then
   [ -s "$out" ] || could_not_run "--reuse: no output at $out"
@@ -2144,13 +2729,12 @@ fail "$problems problem(s)$note"
 # Run one `claude plugin` action on marketplace entries, one by one, at user scope; stop at the first failure.
 # Usage: plugin-action.sh disable|enable|uninstall NAME|@FILE...
 #   Acts on NAME@claude-plugins-official. Prints each entry acted on, so a partial run says how far it went.
-source "$(dirname "$0")/lib/common.sh"
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -ge 2 ] || could_not_run "usage: plugin-action.sh disable|enable|uninstall NAME|@FILE..."
 action=$1
 shift
 case $action in disable | enable | uninstall) ;; *) could_not_run "unknown action $action" ;; esac
 expand_names "$@"
-[ "${#NAMES[@]}" -gt 0 ] || could_not_run "no name given"
 command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
 count=0
 for n in "${NAMES[@]}"; do
@@ -2186,28 +2770,28 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
 chmod 755 "$R/scripts/check-plugin-list.sh" "$R/scripts/test-ralph-stop-hook.sh" "$R/scripts/probe-session-skills.sh" "$R/scripts/plugin-action.sh"
 UP="$M/reference/ralph-loop-upstream/stop-hook.sh"
-"$R/scripts/run-check.sh" "$L" "red: no @skills-dir plugin is listed before the switch" --expect 1 -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
-"$R/scripts/run-check.sh" "$L" "control: plugin list without names" --expect 2 -- "$R/scripts/check-plugin-list.sh" after-switch /nonexistent
-"$R/scripts/run-check.sh" "$L" "red: no linked ralph-loop hook before the switch" --expect 1 -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$UP"
+"$R/scripts/run-check.sh" "$L" "red: no @skills-dir plugin is listed before the switch" --expect 1 --expect-text "@skills-dir: absent, expected enabled" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "control: plugin list without names" --expect 2 --expect-text "cannot read the names file /nonexistent" -- "$R/scripts/check-plugin-list.sh" after-switch /nonexistent
+"$R/scripts/run-check.sh" "$L" "red: no linked ralph-loop hook before the switch" --expect 1 --expect-text "FAIL: no hook at" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$UP"
 { echo '#!/usr/bin/env bash'; tail -n +2 "$UP"; } > "$M/work/hook-ok.sh"; chmod 755 "$M/work/hook-ok.sh"
 "$R/scripts/run-check.sh" "$L" "control: a correctly patched hook passes" -- "$R/scripts/test-ralph-stop-hook.sh" "$M/work/hook-ok.sh" "$UP"
-"$R/scripts/run-check.sh" "$L" "control: a control that cannot fire makes the check unable to run" --expect 2 -- "$R/scripts/test-ralph-stop-hook.sh" "$M/work/hook-ok.sh" "$M/work/hook-ok.sh"
+"$R/scripts/run-check.sh" "$L" "control: a control that cannot fire makes the check unable to run" --expect 2 --expect-text "control: the unpatched hook did not fail with bad interpreter" -- "$R/scripts/test-ralph-stop-hook.sh" "$M/work/hook-ok.sh" "$M/work/hook-ok.sh"
 rm "$M/work/hook-ok.sh"
-"$R/scripts/run-check.sh" "$L" "red: the live skills folder has no linked plugin" --expect 1 -- "$R/scripts/compare-plugins.sh" linked --linked-root /home/francois/.claude/skills --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "red: the live skills folder has no linked plugin" --expect 1 --expect-text ": FAIL, no linked folder at" -- "$R/scripts/compare-plugins.sh" linked --linked-root /home/francois/.claude/skills --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
 mkdir "$M/work/details-red"
-"$R/scripts/run-check.sh" "$L" "red: no @skills-dir inventory before the switch" --expect 1 -- "$R/scripts/plugin-details.sh" capture "$M/work/details-red" skills-dir "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "red: no @skills-dir inventory before the switch" --expect 1 --expect-text "@skills-dir: not installed (claude plugin details says not found)" -- "$R/scripts/plugin-details.sh" capture "$M/work/details-red" skills-dir "@$M/reference/declared-plugins.txt"
 rm -r "$M/work/details-red"
-"$R/scripts/run-check.sh" "$L" "control: plugin-action refuses an unknown action" --expect 2 -- "$R/scripts/plugin-action.sh" frobnicate superpowers
+"$R/scripts/run-check.sh" "$L" "control: plugin-action refuses an unknown action" --expect 2 --expect-text "unknown action frobnicate" -- "$R/scripts/plugin-action.sh" frobnicate superpowers
 ```
 Expected:
 1. The first FAIL has 14 lines `…@skills-dir: absent, expected enabled`, while the 15 marketplace entries, rust-analyzer-lsp (user scope and 3 projects) and the builtin are `ok`.
-2. COULD NOT RUN.
+2. `COULD NOT RUN: cannot read the names file /nonexistent`, then `as expected`.
 3. The hook check prints the control line "fails as expected (status 126 or 127)…", then FAIL "no hook at …".
 4. PASS: the hook exits 0 with no output.
-5. COULD NOT RUN: the control did not fire.
+5. `COULD NOT RUN: control: the unpatched hook did not fail with bad interpreter (status 0)`: the control did not fire. Then `as expected`.
 6. FAIL: 14 "no linked folder" lines.
 7. FAIL: 14 "not installed" lines (claude plugin details says each NAME@skills-dir is not found).
-8. COULD NOT RUN.
+8. `COULD NOT RUN: unknown action frobnicate`, then `as expected`.
 
 - [ ] **Step 7: Commit**
 
@@ -2264,9 +2848,9 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
 LR="$(cat "$M/builds/item2/system-hm.path")/home-files/.claude/skills"; ls "$LR"
 "$R/scripts/run-check.sh" "$L" "item 2: the 14 linked plugins equal their cache copies, ralph-loop's two scripts patched" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp --patched ralph-loop hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh" --patched ralph-loop scripts/setup-ralph-loop.sh "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh" "@$M/reference/declared-plugins.txt"
-"$R/scripts/run-check.sh" "$L" "control: without the patch rule, exactly ralph-loop's two scripts differ" --expect 1 -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "control: without the patch rule, exactly ralph-loop's two scripts differ" --expect 1 --expect-text "content differs: hooks/stop-hook.sh" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
 SPE=$(nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "obra"; repo = "superpowers"; rev = "eccd45305a06aacccbd1d96f384b30e626a25ca0"; }).outPath')
-"$R/scripts/run-check.sh" "$L" "control: the linked superpowers differs from another revision" --expect 1 -- "$R/scripts/compare-plugins.sh" tree "$LR/superpowers" "$SPE"
+"$R/scripts/run-check.sh" "$L" "control: the linked superpowers differs from another revision" --expect 1 --expect-text "5 difference(s) between" -- "$R/scripts/compare-plugins.sh" tree "$LR/superpowers" "$SPE"
 ```
 Expected:
 1. `ls` shows the 14 names.
@@ -2288,10 +2872,10 @@ Expected: PASS, 14 captures, each line naming `Source: <name>@claude-plugins-off
 This step makes one short model call.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
-"$R/scripts/run-check.sh" "$L" "red: the plugins are loaded from the marketplace cache before the switch" --expect 1 -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-before-switch.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "red: the plugins are loaded from the marketplace cache before the switch" --expect 1 --expect-text "WRONG: loaded from" -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-before-switch.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "control: the same session passes against the cache folder" -- "$R/scripts/probe-session-skills.sh" --reuse "$M/work/probe-before-switch.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/plugins/cache/claude-plugins-official "@$M/reference/declared-plugins.txt"
 mkdir "$M/work/fake-ref"; printf 'Component inventory\n  Skills (1)  x\n  Agents (1)  y\nProjected token cost\n' > "$M/work/fake-ref/no-such-plugin@x.txt"
-"$R/scripts/run-check.sh" "$L" "control: a plugin with skills that is not loaded is seen" --expect 1 -- "$R/scripts/probe-session-skills.sh" --reuse "$M/work/probe-before-switch.jsonl" "$M/work/fake-ref" x /home/francois/.claude/plugins/cache no-such-plugin
+"$R/scripts/run-check.sh" "$L" "control: a plugin with skills that is not loaded is seen" --expect 1 --expect-text "WRONG: the reference lists skills" -- "$R/scripts/probe-session-skills.sh" --reuse "$M/work/probe-before-switch.jsonl" "$M/work/fake-ref" x /home/francois/.claude/plugins/cache no-such-plugin
 rm -r "$M/work/fake-ref"
 ```
 Expected:
@@ -2376,7 +2960,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 cd /etc/nixos && grep -n 'claude' flake.nix configuration.nix; ls configuration.nix.bak-claude10 flake.nix.bak-claude2 flake.lock.bak-claude 2>&1; stat -c '%n %U:%G %a' flake.nix flake.lock configuration.nix
 "$R/scripts/run-check.sh" "$L" "item 4: none of the 14 names is in the way under ~/.claude/skills" -- bash -c 'n=0; while IFS= read -r p; do if [ -e "$HOME/.claude/skills/$p" ] || [ -L "$HOME/.claude/skills/$p" ]; then echo "IN THE WAY: $HOME/.claude/skills/$p"; n=$((n + 1)); fi; done < "$1"; echo "$n in the way"; [ "$n" -eq 0 ] && echo "PASS: nothing in the way" && exit 0; echo "FAIL"; exit 1' _ "$M/reference/declared-plugins.txt"
 printf 'heavy-jobs\n' > "$M/work/names-control.txt"
-"$R/scripts/run-check.sh" "$L" "control: an existing skill is seen in the way" --expect 1 -- bash -c 'n=0; while IFS= read -r p; do if [ -e "$HOME/.claude/skills/$p" ] || [ -L "$HOME/.claude/skills/$p" ]; then echo "IN THE WAY: $HOME/.claude/skills/$p"; n=$((n + 1)); fi; done < "$1"; echo "$n in the way"; [ "$n" -eq 0 ] && echo "PASS: nothing in the way" && exit 0; echo "FAIL"; exit 1' _ "$M/work/names-control.txt"
+"$R/scripts/run-check.sh" "$L" "control: an existing skill is seen in the way" --expect 1 --expect-text "IN THE WAY: " -- bash -c 'n=0; while IFS= read -r p; do if [ -e "$HOME/.claude/skills/$p" ] || [ -L "$HOME/.claude/skills/$p" ]; then echo "IN THE WAY: $HOME/.claude/skills/$p"; n=$((n + 1)); fi; done < "$1"; echo "$n in the way"; [ "$n" -eq 0 ] && echo "PASS: nothing in the way" && exit 0; echo "FAIL"; exit 1' _ "$M/work/names-control.txt"
 rm "$M/work/names-control.txt"
 ```
 Expected:
@@ -2451,12 +3035,12 @@ echo '{}' > "$S/flake.lock"
 wc -l < "$S/configuration.nix"; wc -l < "$S/flake.nix"
 sed '/^export PATH=\/run\/current-system\/sw\/bin$/d' "$E" > "$M/work/etc-nixos-edit.no-path.sh"
 grep -c '^export PATH=' "$E"; grep -c '^export PATH=' "$M/work/etc-nixos-edit.no-path.sh"
-"$R/scripts/run-check.sh" "$L" "control: without its PATH line the edit script stops on the missing tool under pkexec's PATH" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$M/work/etc-nixos-edit.no-path.sh" "$S"
-"$R/scripts/run-check.sh" "$L" "control: a grep error is not read as a content mismatch" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$M/work/etc-nixos-empty"
+"$R/scripts/run-check.sh" "$L" "control: without its PATH line the edit script stops on the missing tool under pkexec's PATH" --expect 2 --expect-text "STOP: grep is not in PATH=" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$M/work/etc-nixos-edit.no-path.sh" "$S"
+"$R/scripts/run-check.sh" "$L" "control: a grep error is not read as a content mismatch" --expect 2 --expect-text "STOP: grep -xF failed on configuration.nix (status 2)" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$M/work/etc-nixos-empty"
 "$R/scripts/run-check.sh" "$L" "control: the edit script works on stand-ins under pkexec's PATH" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
 diff "$S/configuration.nix.bak-claude10" "$S/configuration.nix"; echo '---'
 diff "$S/flake.nix.bak-claude2" "$S/flake.nix"; echo '---'
-"$R/scripts/run-check.sh" "$L" "control: a second run refuses, the backups exist" --expect 2 -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
+"$R/scripts/run-check.sh" "$L" "control: a second run refuses, the backups exist" --expect 2 --expect-text "STOP: configuration.nix.bak-claude10 exists already" -- env -i PATH="$SAFE" /run/current-system/sw/bin/bash "$E" "$S"
 rm -r "$S" "$M/work/etc-nixos-empty" "$M/work/etc-nixos-edit.no-path.sh"
 ```
 Expected:
@@ -2495,7 +3079,7 @@ Expected:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 B=$(cat "$M/builds/item2/commit")
-"$R/scripts/run-check.sh" "$L" "red: the system lock still has the old home-fcaddet and its own claude-code" --expect 1 -- "$R/scripts/check-lock-pins.sh" /etc/nixos/flake.lock --rev home-fcaddet="$B" --rev home-fcaddet/claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev home-fcaddet/superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 --rev home-fcaddet/claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev home-fcaddet/huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3 --same home-fcaddet/claude-code/nixpkgs=nixpkgs --absent claude-code --unchanged-since /etc/nixos/flake.lock.bak-claude --except home-fcaddet --except-under claude-code
+"$R/scripts/run-check.sh" "$L" "red: the system lock still has the old home-fcaddet and its own claude-code" --expect 1 --expect-text "WRONG: home-fcaddet is locked at" -- "$R/scripts/check-lock-pins.sh" /etc/nixos/flake.lock --rev home-fcaddet="$B" --rev home-fcaddet/claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --rev home-fcaddet/superpowers=8ea39819eed74fe2a0338e71789f06b30e953041 --rev home-fcaddet/claude-plugins-official=d53f6ca4cdb000c671dfdc1c181b021e97c25505 --rev home-fcaddet/huggingface-skills=73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3 --same home-fcaddet/claude-code/nixpkgs=nixpkgs --absent claude-code --unchanged-since /etc/nixos/flake.lock.bak-claude --except home-fcaddet --except-under claude-code
 ```
 Expected: FAIL.
 - `home-fcaddet` is at `868311974f…`;
@@ -2517,7 +3101,7 @@ Expected:
 
 - [ ] **Step 7: Green: the same lock check**
 
-Run the exact command of step 5 without `--expect 1`, labelled `item 4: the system lock after the update`. Expected: PASS, 8 expectations: the five `--rev`, the `--same`, the `--absent` and the `--unchanged-since` (its `--except` and `--except-under` belong to it and are not counted).
+Run the exact command of step 5 without `--expect 1` and its `--expect-text`, labelled `item 4: the system lock after the update`. Expected: PASS, 8 expectations: the five `--rev`, the `--same`, the `--absent` and the `--unchanged-since` (its `--except` and `--except-under` belong to it and are not counted).
 
 - [ ] **Step 8: Build the system as its lock now says (heavy, detached)**
 
@@ -2729,7 +3313,7 @@ An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one fr
 1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
-   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The seven script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The eight script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The disable (from Task 15, step 3):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`. Before step 3, nothing was disabled.
 3. **The uninstall (from Task 16, step 4):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
 
@@ -2858,7 +3442,7 @@ Expected:
 
 A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
-Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the seven kept commits would already exist, and the red steps would no longer be red.
+Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the eight kept commits would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
