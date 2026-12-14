@@ -6,6 +6,7 @@
 > - Run one task at a time, with its checks. Each task ends with a report, and the next task starts only on a go-ahead.
 > - The gates marked **GATE** wait for the user.
 > - No script chains one step into the next.
+> - Every dothome commit goes on the branch `claude-code-plugins`, never on master. Master gets the work only by the user's merge, which Task 11 asks for before the push (rule 6).
 
 **Goal:** Claude Code 2.1.337 and 14 of its plugins come from home-manager, each pinned in `flake.lock` at the revision in use today. The 15 old marketplace entries are disabled, tested against, then uninstalled.
 
@@ -132,6 +133,12 @@ Outside dothome, in Task 12 only: `/etc/nixos/configuration.nix` line 191, `/etc
    - Add `--session <name>` if the running session has a name; otherwise the session ID is used.
 5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file other than the three lines this plan removes. Compare copies with `cmp` or `sha256sum` only.
 6. **Commits.**
+   - Every commit of this plan goes on the branch `claude-code-plugins`, never on master (the user's `CLAUDE.md`: "The main branch is locked: work reaches it by a branch and the user's merge"). The session never commits on master and never merges into master: master gets the work only by the user's merge, which Task 11 asks for before the push.
+   - Each block that commits starts, after its variables, with the branch check below; Task 0, step 1 starts with it too. It prints `on the branch claude-code-plugins`, or COULD NOT RUN and ends the block before anything is staged; that COULD NOT RUN stops the work (rule 3). The Expected lists do not repeat its line.
+     ```
+     BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+     ```
+   - A commit after the user's merge, such as a revert of "Undo, by stage", also goes on the branch, and reaches master only by another merge by the user, before any push.
    - Stage explicit paths, never `-A`.
    - Check `git diff --cached --summary`: executables show `create mode 100755`.
    - Every message ends with:
@@ -161,16 +168,20 @@ CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; the work stops"; exit 2; fi
 git -C "$R" status --porcelain; echo "porcelain-end"
 git -C "$R" merge-base --is-ancestor eac837d HEAD && echo "HEAD descends from eac837d"
+git -C "$R" merge-base --is-ancestor master HEAD && echo "the branch holds master"
 git -C "$R" log --oneline -3
 /home/francois/.claude/skills/heavy-jobs/heavy-job status
 df -h /nix/store /home
 ```
 Expected:
 - nothing printed before `porcelain-end`, and the saved plan already committed;
-- "HEAD descends from eac837d";
+- "HEAD descends from eac837d", then "the branch holds master": the user's merge in Task 11 can then be a fast-forward;
 - at least 50 GB available. Today 1.1 TB is free.
+
+The branch check comes first (rule 6). Its COULD NOT RUN, or a missing "the branch holds master", stops the work: the user decides, for example `git -C "$R" switch claude-code-plugins`, or bringing the branch level with master.
 
 - [ ] **Step 2: The facts this plan relies on are still true**
 
@@ -408,6 +419,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/lib/common.sh scripts/run-check.sh scripts/build-configs.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -654,6 +666,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/check-lock-pins.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -879,6 +892,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/compare-plugins.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -1051,6 +1065,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/plugin-details.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -1205,6 +1220,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/check-claude-install.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -1296,6 +1312,7 @@ Expected: PASS: unchanged.
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add flake.nix flake.lock
 git -C "$R" diff --cached --stat
 git -C "$R" commit -F - <<'EOF'
@@ -1440,6 +1457,7 @@ Expected: `FAIL: …/claude-code/ralph-loop.nix does not exist`, then `as expect
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/test-ralph-loop-patch.sh scripts/test-ralph-loop-patch.nix
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -1489,6 +1507,7 @@ Expected: one `ok: real builds…` line, four `ok: … refused: …` lines, and 
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add claude-code/ralph-loop.nix
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -1632,6 +1651,7 @@ A different package path means fact 3 does not hold through this input: stop.
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add claude-code.nix flake.nix
 git -C "$R" diff --cached --stat
 git -C "$R" commit -F - <<'EOF'
@@ -1903,6 +1923,7 @@ Expected:
 
 ```bash
 R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/probe-session-skills.sh scripts/plugin-action.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
@@ -1996,13 +2017,34 @@ Summarise each outcome line of Tasks 9 and 10 from the log. This report leads in
 
 ---
 
-### Task 11: Push dothome (spec item 3). **GATE: ask first**
+### Task 11: The user's merge into master, then push dothome (spec item 3). **GATE: ask first**
 
-- [ ] **Step 1: Ask the user**
+- [ ] **Step 1: Ask the user to merge the branch into master**
 
-Ask: "Push dothome's master to GitHub (origin, git@github.com:francois-caddet/dothome.git)? It publishes the 3 design commits, the plan commit and the phase 1 commits, up to `<HEAD sha>`, the commit built and checked at item 2." Show `git -C "$R" log --oneline origin/master..HEAD`. Wait for the answer. Push only on a yes.
+Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked at item 2. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome switch master && git -C /home/francois/Devel/nix/dothome merge --ff-only claude-code-plugins && git -C /home/francois/Devel/nix/dothome switch claude-code-plugins`. Tell me when it is done." Wait for the user.
 
-- [ ] **Step 2: Push, and check that the remote holds the commit that was built**
+- [ ] **Step 2: Check the merge**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+built=$(cat "$M/builds/item2/commit"); tip=$(git -C "$R" rev-parse claude-code-plugins); main=$(git -C "$R" rev-parse master)
+echo "built  $built"; echo "branch $tip"; echo "master $main"
+git -C "$R" merge-base --is-ancestor "$tip" master && echo "master contains the branch's tip"
+if [ "$main" = "$built" ]; then echo "master's tip is the commit built at item 2"; else echo "DIFFERENT: master's tip is not the commit built at item 2"; fi
+git -C "$R" log --oneline origin/master..master
+```
+Expected:
+1. The three shas are the same.
+2. "master contains the branch's tip", then "master's tip is the commit built at item 2".
+3. The commits the push would publish, newest first, up to that commit.
+
+Anything else stops the work and goes to the user (rule 3). A branch tip that is not the built commit means a commit came after the build. A master tip that is not the built commit (a merge commit, or other commits on master) means the push would publish a commit that item 2 did not build and check; the user decides, for example a fast-forward merge instead, or a new build of master's tip.
+
+- [ ] **Step 3: Ask about the push**
+
+Ask: "Push dothome's master to GitHub (origin, git@github.com:francois-caddet/dothome.git)? It publishes the commits step 2 listed, the design and plan commits and the phase 1 commits, up to `<master sha>`, the commit built and checked at item 2." Wait for the answer. Push only on a yes.
+
+- [ ] **Step 4: Push, and check that the remote holds the commit that was built**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
@@ -2360,7 +2402,7 @@ Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's 
 1. **Before the disable (Tasks 12 to 14):**
    - The user runs `sudo nixos-rebuild switch --rollback`.
    - In `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec.
-   - In dothome, `git revert` the commits.
+   - In dothome, `git revert` the commits, on the branch `claude-code-plugins` (rule 6). The user merges the reverts into master, as in Task 11, steps 1 and 2; they are pushed only after asking.
 2. **The disable (Task 15):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`.
 3. **The uninstall (Task 16):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`.
 
@@ -2373,7 +2415,7 @@ Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's 
   - the plugin layout, and the first line of ralph-loop's two scripts;
   - any minimum Claude Code version a manifest asks for.
 - Then the same builds with `build-configs.sh`. The byte comparison gets a new reference: `compare-plugins.sh` would gain a mode against the updated upstream trees, since the cache stays at the old revisions.
-- Then the push after asking, `nix flake update home-fcaddet` through pkexec, the user's switch, `probe-session-skills.sh` for the new session, and `test-ralph-stop-hook.sh` again.
+- Then the user's merge of the branch into master, the push after asking, `nix flake update home-fcaddet` through pkexec, the user's switch, `probe-session-skills.sh` for the new session, and `test-ralph-stop-hook.sh` again.
 
 **Phase 3 (spec "Step 3: serena"):**
 - Adds `github:oraios/serena` as an input. Whether it follows nixpkgs is decided by building it both ways under heavy-job and comparing.
