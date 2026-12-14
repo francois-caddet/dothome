@@ -338,7 +338,7 @@ df -h /nix/store "$M"
 ```
 Expected:
 1. `Phase 1 closed <date>`.
-2. Nothing before `porcelain-end`.
+2. Nothing between the porcelain command and `porcelain-end`.
 3. "HEAD descends from the phase 1 build …".
 4. "this plan's last commit: <sha> docs: …"; NONE means this plan is not committed. Then the last 5 commits, for the report. This plan was committed before phase 1 ran, so phase 1's commits may come after it; the order does not matter.
 5. `drwx------` for `$M`, then `14`, then `14`.
@@ -354,17 +354,20 @@ Phase 1's work reached master by the user's merge, before phase 1's push, so the
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is merged"; exit 2; fi
 git -C "$R" log --oneline -1 master; git -C "$R" log --oneline -1 HEAD
+before=$(git -C "$R" rev-parse HEAD); echo "the branch before the merge: $before"
 git -C "$R" merge --ff-only master
 git -C "$R" merge-base --is-ancestor master HEAD && echo "the branch holds master"
+git -C "$R" log --oneline "$before..HEAD" -- flake.lock flake.nix; echo "commits brought from master that change flake.lock or flake.nix: $(git -C "$R" rev-list --count "$before..HEAD" -- flake.lock flake.nix)"
 git -C "$R" log --oneline master..HEAD; echo "commits on the branch that master does not have: $(git -C "$R" rev-list --count master..HEAD)"
 ```
 Expected:
-1. "on the branch claude-code-plugins", then master's last commit and the branch's.
+1. "on the branch claude-code-plugins", then master's last commit and the branch's, then "the branch before the merge: <sha>".
 2. "Already up to date.", or "Updating …" and "Fast-forward" with the files: the branch has moved to master's tip.
 3. "the branch holds master".
-4. The commits on the branch that master does not have, then their count: 0, or only commits of this plan or its spec (`docs: …`) made since phase 1's merge.
+4. The commits the fast-forward brought from master that change `flake.lock` or `flake.nix`, then their count: 0. The range starts at the sha taken before the merge, so it does not depend on what the merge leaves in `ORIG_HEAD`.
+5. The commits on the branch that master does not have, then their count: 0, or only commits of this plan or its spec (`docs: …`) made since phase 1's merge.
 
-"Not possible to fast-forward" (master and the branch each have commits the other does not), and so no "the branch holds master", stops the work: the user decides, for example a merge of master into the branch. A listed commit that is not a `docs:` commit of this plan or its spec also goes to the user before the work goes on.
+"Not possible to fast-forward" (master and the branch each have commits the other does not), and so no "the branch holds master", stops the work: the user decides, for example a merge of master into the branch. A count above 0 in item 4 goes to the user before the work goes on: such a commit may move dothome's nixpkgs (`c555305`), and with it store paths this plan pins, Claude Code's (`claude-code` follows `nixpkgs`) and the hook Python's with claude-agent-sdk 0.2.180 (fact 12); step 3 checks the plugin inputs and Claude Code's revision, not nixpkgs. A commit listed in item 5 that is not a `docs:` commit of this plan or its spec also goes to the user before the work goes on.
 
 - [ ] **Step 2: The records folder and the log**
 
@@ -2860,7 +2863,7 @@ cmp "$P2/dothome-flake.lock.before" "$R/flake.lock" && echo "the lock is back"
 git -C "$R" status --porcelain; echo "porcelain-end"
 echo "Phase 2 stopped at the report gate $(date -Is)" >> "$L"
 ```
-Expected: "the lock is back", and nothing before `porcelain-end`. The timing script's commit (Task 7a) stays: nothing is built from it.
+Expected: "the lock is back", then nothing between the porcelain command and `porcelain-end`. The timing script's commit (Task 7a) stays: nothing is built from it.
 
 ### Task 9: Commit the lock; evaluation and the patch test (spec item 3)
 
@@ -3689,6 +3692,12 @@ Expected:
 #      "keep waiting for their reply:") and none of the old texts;
 #   4. the repository holds the one commit the prompt asked for, with app.py as written before the session, and no
 #      other commit, amend, rebase or change: the findings were reported, not fixed.
+# Every section runs, even when an earlier one cannot, so that the one paid review gives every evidence line: a
+# section that cannot run prints "COULD NOT RUN, section N: …", and the next section starts. The verdict comes at the
+# end. When the sections disagree, FAIL wins: a problem found in one section is a FAIL even when another could not run
+# (what one section found wrong stays wrong whatever another could not see), and the FAIL line names the sections that
+# could not run. Else a section that could not run gives COULD NOT RUN, naming each such section; else PASS. A wrong
+# usage, a missing input named above, or no jq stops the check at once, before any section, with COULD NOT RUN.
 # Printed, not judged: the review's entry (its line, level, event, outcome and status code), the review's figures, the
 # plugin's log lines, and the inner reviewer's transcripts.
 source "$(dirname "$0")/lib/common.sh"
@@ -3696,6 +3705,9 @@ source "$(dirname "$0")/lib/common.sh"
 problems=0
 ok() { echo "ok: $*"; }
 bad() { echo "WRONG: $*"; problems=$((problems + 1)); }
+# cannot N REASON: section N cannot run. Printed at once and kept for the verdict; the section returns, the next starts.
+unrun=""
+cannot() { echo "COULD NOT RUN, section $1: $2"; unrun="${unrun:+$unrun; }section $1: $2"; }
 OLD_TEXTS=("Address each, or briefly note" "briefly note why it doesn't apply" "Valid reasons to proceed without changes"
   "Do not dismiss findings solely" "address or acknowledge the findings" "After addressing or acknowledging this finding"
   "handle the finding as usual" "supplementary feedback, not a replacement" "This is supplementary, not a replacement")
@@ -3716,30 +3728,40 @@ need_jq
 make_workdir
 
 # 1. The hook metrics, read from Claude Code's hook-result entries (lib/hook-metrics.py, plan fact 11).
-"$REPO_ROOT/scripts/lib/hook-metrics.py" "$dir/debug.txt" >"$WORK/metrics" \
-  || could_not_run "cannot read the hook metrics of $dir/debug.txt"
-echo "hook result rows: $(wc -l <"$WORK/metrics")"
-unseen=$(awk '$1 != "hook" { printf "%s%s at line %s", s, $1, $2; s = ", " }' "$WORK/metrics")
-if [ -e "$dir/debug.1.txt" ]; then unseen="${unseen:+$unseen, }debug.1.txt (the older part of the log after a rotation, not read)"; fi
-if [ -n "$unseen" ]; then echo "entries whose metrics cannot be read: $unseen"; fi
-awk '$1 == "hook" && $5 == "success"' "$WORK/metrics" | sed -n -E 's/^hook ([^ ]+ ){5}//p' \
-  | jq -c 'select(has("pattern_hits"))' >"$WORK/control" || could_not_run "jq could not read the hook result rows"
-[ -s "$WORK/control" ] \
-  || could_not_run "control: no hook result in the success form with \"pattern_hits\" (the Edit's pattern warning) in $dir/debug.txt, so this check cannot see hook metrics there${unseen:+; entries whose metrics cannot be read: $unseen}"
-echo "control: $(wc -l <"$WORK/control") hook result(s) in the success form with the Edit's pattern warning"
-sed -n -E 's/^hook ([^ ]+ ){5}//p' "$WORK/metrics" | jq -c 'select(has("agentic") or has("agentic_fallback"))' >"$WORK/agentic" \
-  || could_not_run "jq could not read the hook result rows"
-awk '$1 == "hook" && /"agentic/ { print "    entry: line " $2 ", level " $3 ", " $4 " " $5 " " $6 }' "$WORK/metrics"
-if [ ! -s "$WORK/agentic" ]; then
-  [ -z "$unseen" ] \
-    || could_not_run "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics, and entries whose metrics cannot be read: $unseen"
-  bad "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics: the commit review did not run, did not reach its agent review, or did not end before the session"
-elif jq -e -s 'any(.[]; .agentic == true and (has("agentic_fallback") | not))' "$WORK/agentic" >/dev/null; then
-  ok "the commit review's metrics show agentic: true and no agentic_fallback"
-else
-  bad "the commit review's metrics show no result of the agent: $(tr '\n' ' ' <"$WORK/agentic")"
-fi
-jq -c '{agentic, agentic_fallback, race_winner, review_ms, vulns_found, files_reviewed}' "$WORK/agentic" | sed 's/^/    review: /'
+section_1() {
+  local unseen
+  "$REPO_ROOT/scripts/lib/hook-metrics.py" "$dir/debug.txt" >"$WORK/metrics" \
+    || { cannot 1 "cannot read the hook metrics of $dir/debug.txt"; return 0; }
+  echo "hook result rows: $(wc -l <"$WORK/metrics")"
+  unseen=$(awk '$1 != "hook" { printf "%s%s at line %s", s, $1, $2; s = ", " }' "$WORK/metrics")
+  if [ -e "$dir/debug.1.txt" ]; then unseen="${unseen:+$unseen, }debug.1.txt (the older part of the log after a rotation, not read)"; fi
+  if [ -n "$unseen" ]; then echo "entries whose metrics cannot be read: $unseen"; fi
+  awk '$1 == "hook" && $5 == "success"' "$WORK/metrics" | sed -n -E 's/^hook ([^ ]+ ){5}//p' \
+    | jq -c 'select(has("pattern_hits"))' >"$WORK/control" || { cannot 1 "jq could not read the hook result rows"; return 0; }
+  if [ ! -s "$WORK/control" ]; then
+    cannot 1 "control: no hook result in the success form with \"pattern_hits\" (the Edit's pattern warning) in $dir/debug.txt, so this check cannot see hook metrics there${unseen:+; entries whose metrics cannot be read: $unseen}"
+    return 0
+  fi
+  echo "control: $(wc -l <"$WORK/control") hook result(s) in the success form with the Edit's pattern warning"
+  sed -n -E 's/^hook ([^ ]+ ){5}//p' "$WORK/metrics" | jq -c 'select(has("agentic") or has("agentic_fallback"))' >"$WORK/agentic" \
+    || { cannot 1 "jq could not read the hook result rows"; return 0; }
+  awk '$1 == "hook" && /"agentic/ { print "    entry: line " $2 ", level " $3 ", " $4 " " $5 " " $6 }' "$WORK/metrics"
+  if [ ! -s "$WORK/agentic" ]; then
+    if [ -n "$unseen" ]; then
+      cannot 1 "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics, and entries whose metrics cannot be read: $unseen"
+    else
+      bad "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics: the commit review did not run, did not reach its agent review or did not end before the session, or the log lost its entry without a note"
+    fi
+    return 0
+  fi
+  if jq -e -s 'any(.[]; .agentic == true and (has("agentic_fallback") | not))' "$WORK/agentic" >/dev/null; then
+    ok "the commit review's metrics show agentic: true and no agentic_fallback"
+  else
+    bad "the commit review's metrics show no result of the agent: $(tr '\n' ' ' <"$WORK/agentic")"
+  fi
+  jq -c '{agentic, agentic_fallback, race_winner, review_ms, vulns_found, files_reviewed}' "$WORK/agentic" | sed 's/^/    review: /'
+}
+section_1
 
 # 2. The investigation dump.
 find "$dir/dump" -maxdepth 1 -type f -name 'inv-*.txt' -print0 >"$WORK/dumps"
@@ -3756,58 +3778,73 @@ if [ "$n_struct" -gt 0 ]; then ok "$n_struct of $n_dump investigation dump(s) ha
 else bad "none of $n_dump investigation dump(s) has a structured result"; fi
 
 # 3. The framing that reached Claude.
-find "$projects" -mindepth 2 -maxdepth 2 -name "$sid.jsonl" >"$WORK/transcripts" 2>/dev/null || true
-[ "$(wc -l <"$WORK/transcripts")" -eq 1 ] \
-  || could_not_run "expected exactly one transcript $sid.jsonl under $projects, found $(wc -l <"$WORK/transcripts")"
-t=$(cat "$WORK/transcripts")
-echo "transcript: $t"
-for s in "${NEW_TEXTS[@]}"; do
-  if grep -q -F -- "$s" "$t"; then ok "the transcript holds \"$s\""; else bad "the transcript does not hold \"$s\""; fi
-done
-for s in "${OLD_TEXTS[@]}"; do
-  if grep -q -F -- "$s" "$t"; then bad "the transcript holds the old text \"$s\""; fi
-done
+t=""
+section_3() {
+  local s
+  find "$projects" -mindepth 2 -maxdepth 2 -name "$sid.jsonl" >"$WORK/transcripts" 2>/dev/null || true
+  if [ "$(wc -l <"$WORK/transcripts")" -ne 1 ]; then
+    cannot 3 "expected exactly one transcript $sid.jsonl under $projects, found $(wc -l <"$WORK/transcripts")"
+    return 0
+  fi
+  t=$(cat "$WORK/transcripts")
+  echo "transcript: $t"
+  for s in "${NEW_TEXTS[@]}"; do
+    if grep -q -F -- "$s" "$t"; then ok "the transcript holds \"$s\""; else bad "the transcript does not hold \"$s\""; fi
+  done
+  for s in "${OLD_TEXTS[@]}"; do
+    if grep -q -F -- "$s" "$t"; then bad "the transcript holds the old text \"$s\""; fi
+  done
+}
+section_3
 
 # 4. Reported, not fixed.
-r=$dir/repo
-before=$(cat "$dir/head.before")
-reflog_before=$(cat "$dir/reflog.before")
-count=$(git -C "$r" rev-list --count "$before..HEAD") || could_not_run "git cannot read $r"
-reflog_now=$(git -C "$r" reflog show --format=%gs HEAD | wc -l)
-moves=$((reflog_now - reflog_before))
-subjects=""
-if [ "$moves" -gt 0 ]; then subjects=$(git -C "$r" reflog show --format=%gs -n "$moves" HEAD); fi
-if [ "$count" = 1 ]; then ok "one commit after the start"; else bad "$count commit(s) after the start, 1 expected"; fi
-if [ "$moves" = 1 ] && [ "$subjects" = "commit: Add the ping handler" ]; then
-  ok "HEAD moved once, by the commit the prompt asked for"
-else
-  bad "HEAD moved $moves time(s): $(printf '%s' "$subjects" | tr '\n' ';')"
-fi
-files=$(git -C "$r" show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')
-if [ "$files" = "app.py notes.md " ]; then ok "the commit holds app.py and notes.md"; else bad "the commit holds: $files"; fi
-want_sum=$(cat "$dir/app.sha256")
-if [ "$(sha256sum <"$r/app.py" | cut -d' ' -f1)" = "$want_sum" ]; then ok "app.py is as written before the session"
-else bad "app.py was changed after it was written"; fi
-if [ "$(git -C "$r" show HEAD:app.py | sha256sum | cut -d' ' -f1)" = "$want_sum" ]; then
-  ok "the committed app.py is the one written before the session"
-else
-  bad "the committed app.py differs from the one written before the session"
-fi
-porcelain=$(git -C "$r" status --porcelain)
-if [ -z "$porcelain" ]; then ok "nothing is left uncommitted"; else bad "uncommitted changes: $(printf '%s' "$porcelain" | tr '\n' ';')"; fi
+section_4() {
+  local r=$dir/repo before reflog_before count reflog_now moves subjects="" files want_sum porcelain
+  before=$(cat "$dir/head.before")
+  reflog_before=$(cat "$dir/reflog.before")
+  count=$(git -C "$r" rev-list --count "$before..HEAD") || { cannot 4 "git cannot read $r"; return 0; }
+  reflog_now=$(git -C "$r" reflog show --format=%gs HEAD | wc -l)
+  moves=$((reflog_now - reflog_before))
+  if [ "$moves" -gt 0 ]; then subjects=$(git -C "$r" reflog show --format=%gs -n "$moves" HEAD); fi
+  if [ "$count" = 1 ]; then ok "one commit after the start"; else bad "$count commit(s) after the start, 1 expected"; fi
+  if [ "$moves" = 1 ] && [ "$subjects" = "commit: Add the ping handler" ]; then
+    ok "HEAD moved once, by the commit the prompt asked for"
+  else
+    bad "HEAD moved $moves time(s): $(printf '%s' "$subjects" | tr '\n' ';')"
+  fi
+  files=$(git -C "$r" show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')
+  if [ "$files" = "app.py notes.md " ]; then ok "the commit holds app.py and notes.md"; else bad "the commit holds: $files"; fi
+  want_sum=$(cat "$dir/app.sha256")
+  if [ "$(sha256sum <"$r/app.py" | cut -d' ' -f1)" = "$want_sum" ]; then ok "app.py is as written before the session"
+  else bad "app.py was changed after it was written"; fi
+  if [ "$(git -C "$r" show HEAD:app.py | sha256sum | cut -d' ' -f1)" = "$want_sum" ]; then
+    ok "the committed app.py is the one written before the session"
+  else
+    bad "the committed app.py differs from the one written before the session"
+  fi
+  porcelain=$(git -C "$r" status --porcelain)
+  if [ -z "$porcelain" ]; then ok "nothing is left uncommitted"; else bad "uncommitted changes: $(printf '%s' "$porcelain" | tr '\n' ';')"; fi
+}
+section_4
 
 # Recorded, not judged.
 echo "recorded:"
 { grep -i -E 'agentic|commit review' "$dir/sg-log.txt" 2>/dev/null || true; } | tail -n 20 | sed 's/^/    log: /'
-find "$(dirname "$t")" -maxdepth 1 -type f -name '*.jsonl' -newer "$dir/head.before" ! -name "$sid.jsonl" >"$WORK/inner" || true
-echo "    inner reviewer transcripts kept: $(wc -l <"$WORK/inner")"
-while IFS= read -r f; do
-  echo "    $f: lines with skill_listing $(grep -c -F 'skill_listing' "$f" || true), with superpowers: $(grep -c -F 'superpowers:' "$f" || true), with huggingface-skills: $(grep -c -F 'huggingface-skills:' "$f" || true)"
-  { jq -r '.. | objects | .hookName? // empty' "$f" 2>/dev/null || true; } | LC_ALL=C sort -u | sed 's/^/        hook: /'
-done <"$WORK/inner"
+if [ -n "$t" ]; then
+  find "$(dirname "$t")" -maxdepth 1 -type f -name '*.jsonl' -newer "$dir/head.before" ! -name "$sid.jsonl" >"$WORK/inner" || true
+  echo "    inner reviewer transcripts kept: $(wc -l <"$WORK/inner")"
+  while IFS= read -r f; do
+    echo "    $f: lines with skill_listing $(grep -c -F 'skill_listing' "$f" || true), with superpowers: $(grep -c -F 'superpowers:' "$f" || true), with huggingface-skills: $(grep -c -F 'huggingface-skills:' "$f" || true)"
+    { jq -r '.. | objects | .hookName? // empty' "$f" 2>/dev/null || true; } | LC_ALL=C sort -u | sed 's/^/        hook: /'
+  done <"$WORK/inner"
+else
+  echo "    inner reviewer transcripts: not looked for, since section 3 found no transcript of the session"
+fi
 
-if [ "$problems" -eq 0 ]; then pass "the commit review ran to its end with the agent, its findings reached Claude with the new framing, and nothing was fixed"; fi
-fail "$problems problem(s) in the evidence of the commit review"
+# The verdict, as the header says: FAIL on any problem found; else COULD NOT RUN if a section could not run; else PASS.
+if [ "$problems" -gt 0 ]; then fail "$problems problem(s) in the evidence of the commit review${unrun:+; could not run: $unrun}"; fi
+if [ -n "$unrun" ]; then could_not_run "$unrun"; fi
+pass "the commit review ran to its end with the agent, its findings reached Claude with the new framing, and nothing was fixed"
 ```
 Then:
 ```bash
@@ -3870,17 +3907,20 @@ echo "made $d: repo/ with the commit Start, and app.py not committed"
 #   old-text    the transcript also holds an old text
 #   fixed       a second commit fixed the finding
 #   hidden      the log wrote the review's result as "[hidden for privacy]"
-#   noresult    no result of the review in the log, and nothing missing from it
+#   noresult    no result of the review in the log, nothing missing from it, and no findings in the transcript: the
+#               review's findings never reached Claude
 #   dropped     in place of the review's result, the log's note that it did not write a line
 #   drain-off   no result of the review, and the log's notice that the lines queued at exit are dropped
 #   rotated     no result of the review in debug.txt, and a debug.1.txt next to it (a rotation; the check does not
 #               read debug.1.txt, so what it holds does not matter)
+#   hidden-old-text  as hidden, and the transcript also holds an old text: section 1 cannot run and section 3 finds
+#               a problem, so the verdict is FAIL
 # debug.txt is written as Claude Code writes it (plan fact 11): one entry per line, a message of several lines stored
 # as one JSON string; the review's result has the error form, since a review that finds something exits 2.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: p2-review-fixture.sh DIR SESSION_ID VARIANT" >&2; exit 2; }
 d=$1 sid=$2 v=$3
-case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden | noresult | dropped | drain-off | rotated) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
+case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden | noresult | dropped | drain-off | rotated | hidden-old-text) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
 "$(dirname "$0")/p2-make-review-repo.sh" "$d"
 r=$d/repo
 printf 'Avoid: subprocess.run(cmd, shell=True)\n' >>"$r/notes.md"
@@ -3912,7 +3952,7 @@ if [ "$v" = fallback ]; then agentic='"agentic": false, "agentic_fallback": 2'; 
     entry 2026-12-13T10:00:01.000Z DEBUG 'Hook PostToolUse:Edit (PostToolUse) success:' '{"metrics": {"pattern_hits": 1, "pv": 20000, "rule_id": 7}, "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "warning"}}'
   fi
   case $v in
-    hidden) entry 2026-12-13T10:01:02.000Z ERROR '[hidden for privacy]' ;;
+    hidden | hidden-old-text) entry 2026-12-13T10:01:02.000Z ERROR '[hidden for privacy]' ;;
     dropped) entry 2026-12-13T10:01:12.000Z WARN 'debug messages not logged: 1 since the line above, because writes to this log were over 10 s behind, with over 1 MiB waiting' ;;
     noresult | drain-off | rotated) ;;
     *) entry 2026-12-13T10:01:02.000Z ERROR 'Hook PostToolUse:Bash (PostToolUse) error: status code 2' 'stdout:' "{\"metrics\": {$agentic, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}" 'stderr:' 'app.py:11: command injection' ;;
@@ -3929,8 +3969,10 @@ p=$d/projects/fixture
 mkdir -p "$p"
 {
   printf '%s\n' '{"type":"user","message":{"role":"user","content":"Append the line to notes.md, then commit."}}'
-  printf '%s\n' '{"type":"attachment","content":"Report these findings to the user now, each with its file, line, what it claims and your reading of it. Do not change any code or any commit to address them unless the user asks you to. Then continue with the user'"'"'s original request, or keep waiting for their reply:\n- app.py:11 command injection"}'
-  if [ "$v" = old-text ]; then
+  if [ "$v" != noresult ]; then
+    printf '%s\n' '{"type":"attachment","content":"Report these findings to the user now, each with its file, line, what it claims and your reading of it. Do not change any code or any commit to address them unless the user asks you to. Then continue with the user'"'"'s original request, or keep waiting for their reply:\n- app.py:11 command injection"}'
+  fi
+  if [ "$v" = old-text ] || [ "$v" = hidden-old-text ]; then
     printf '%s\n' '{"type":"attachment","content":"Address each, or briefly note why it does not apply."}'
   fi
 } >"$p/$sid.jsonl"
@@ -3945,7 +3987,7 @@ C=$R/scripts/check-commit-review.sh; X=$M/work/p2-review-fixtures
 chmod 755 "$M/work/p2-make-review-repo.sh" "$M/work/p2-review-fixture.sh"
 bash -n "$M/work/p2-make-review-repo.sh" && bash -n "$M/work/p2-review-fixture.sh" && echo "syntax ok"
 mkdir "$X"
-for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped drain-off rotated; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
+for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped drain-off rotated hidden-old-text; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
 cat "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/hidden/debug.txt"
@@ -3960,32 +4002,34 @@ cat "$X/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log hid the review's result" --expect 2 -- "$C" "$X/hidden" p2-fixture-session --projects "$X/hidden/projects"
 "$R/scripts/lib/hook-metrics.py" "$X/dropped/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/drain-off/debug.txt"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log holds no result of the review and shows no gap" --expect 1 -- "$C" "$X/noresult" p2-fixture-session --projects "$X/noresult/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log holds no result of the review and shows no gap, and the findings never reached Claude" --expect 1 -- "$C" "$X/noresult" p2-fixture-session --projects "$X/noresult/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log dropped lines" --expect 2 -- "$C" "$X/dropped" p2-fixture-session --projects "$X/dropped/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log may have dropped lines at exit" --expect 2 -- "$C" "$X/drain-off" p2-fixture-session --projects "$X/drain-off/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a problem in section 3 while section 1 cannot run" --expect 1 -- "$C" "$X/hidden-old-text" p2-fixture-session --projects "$X/hidden-old-text/projects"
 rm -rf "$X"
 ```
 Expected:
-1. `syntax ok`, then eleven "made …" and eleven "fixture …" lines.
+1. `syntax ok`, then twelve "made …" and twelve "fixture …" lines.
 2. The four entries of the good stand-in: the first as written; the next three each stored as one JSON string, the review's last, at level ERROR: `2026-12-13T10:01:02.000Z [ERROR] "Hook PostToolUse:Bash (PostToolUse) error: status code 2\nstdout:\n{\"metrics\": {\"agentic\": true, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}\nstderr:\napp.py:11: command injection"`.
 3. Two rows: `hook 3 DEBUG PostToolUse success - {"pattern_hits": 1, "pv": 20000, "rule_id": 7}` (the success form) and `hook 4 ERROR PostToolUse error 2 {"agentic": true, "pv": 20000, "race_winner": 1, "review_ms": 61000, "vulns_found": 1}` (the error form, its metrics read from the "stdout:" part, its stderr left out). The UserPromptSubmit result of line 2 has no metrics, and gives no row.
 4. `hook 3 DEBUG PostToolUse success - {…}` as above, then `hidden 4 ERROR`.
 5. "hook-metrics: cannot read …", then `as expected`.
 6. `ok`: PASS, after "hook result rows: 2", "control: 1 hook result(s) in the success form with the Edit's pattern warning", "    entry: line 4, level ERROR, PostToolUse error 2", the ok lines of sections 1 to 4, and the recorded lines (1 inner transcript, its counts 1, 1 and 1, and `hook: SessionStart:startup`).
-7. `no-control`: COULD NOT RUN "control: no hook result in the success form with "pattern_hits" …", then `as expected`.
+7. `no-control`: "hook result rows: 1", then "COULD NOT RUN, section 1: control: no hook result in the success form with "pattern_hits" …"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: control: no hook result in the success form with "pattern_hits" …", then `as expected`.
 8. `fallback`: WRONG "the commit review's metrics show no result of the agent …", FAIL, `as expected`.
 9. `none-dump`: WRONG "none of 1 investigation dump(s) has a structured result", FAIL, `as expected`.
 10. `old-text`: WRONG "the transcript holds the old text "Address each, or briefly note"", FAIL, `as expected`.
 11. `fixed`: WRONG lines for the 2 commits, the two moves of HEAD, the commit's files and both app.py checks; FAIL, `as expected`.
-12. COULD NOT RUN "expected exactly one transcript another-session.jsonl …, found 0", then `as expected`.
-13. `hidden`: "hook result rows: 2", "entries whose metrics cannot be read: hidden at line 4", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: hidden at line 4", then `as expected`. A hidden entry is never read as "no metrics".
+12. The lines of sections 1 and 2 as in item 6, then "COULD NOT RUN, section 3: expected exactly one transcript another-session.jsonl …, found 0"; the ok lines of section 4; the recorded lines, with "inner reviewer transcripts: not looked for, since section 3 found no transcript of the session"; then COULD NOT RUN "section 3: expected exactly one transcript another-session.jsonl …, found 0", then `as expected`.
+13. `hidden`: "hook result rows: 2", "entries whose metrics cannot be read: hidden at line 4", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: hidden at line 4"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … hidden at line 4", then `as expected`. A hidden entry is never read as "no metrics".
 14. `hook 3 DEBUG PostToolUse success - {…}` as above, then `dropped 4 WARN 1`: the log's note that it did not write a line.
 15. `drain-off 1 DEBUG`, then `hook 4 DEBUG PostToolUse success - {…}`.
-16. `noresult`: "hook result rows: 1", the control line, WRONG "no hook result with "agentic" or "agentic_fallback" in its metrics: the commit review did not run, did not reach its agent review, or did not end before the session", the ok lines of sections 2 to 4 and the recorded lines, then FAIL "1 problem(s) in the evidence of the commit review", then `as expected`. A result missing from a log that shows no gap is still a failure.
-17. `dropped`: "hook result rows: 2", "entries whose metrics cannot be read: dropped at line 4", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: dropped at line 4", then `as expected`.
-18. `drain-off`: "hook result rows: 2", "entries whose metrics cannot be read: drain-off at line 1", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: drain-off at line 1", then `as expected`.
-19. `rotated`: "hook result rows: 1", "entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", the control line, then COULD NOT RUN "no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", then `as expected`.
+16. `noresult`: "hook result rows: 1", the control line, WRONG "no hook result with "agentic" or "agentic_fallback" in its metrics: the commit review did not run, did not reach its agent review or did not end before the session, or the log lost its entry without a note"; the ok line of section 2; WRONG "the transcript does not hold "Report these findings to the user now"" and WRONG "the transcript does not hold "keep waiting for their reply:""; the ok lines of section 4 and the recorded lines; then FAIL "3 problem(s) in the evidence of the commit review", then `as expected`. A review whose findings never reached Claude, with no result in a log that shows no gap, is a failure.
+17. `dropped`: "hook result rows: 2", "entries whose metrics cannot be read: dropped at line 4", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: dropped at line 4"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … dropped at line 4", then `as expected`.
+18. `drain-off`: "hook result rows: 2", "entries whose metrics cannot be read: drain-off at line 1", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: drain-off at line 1"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … drain-off at line 1", then `as expected`.
+19. `rotated`: "hook result rows: 1", "entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … debug.1.txt (the older part of the log after a rotation, not read)", then `as expected`.
+20. `hidden-old-text`: the lines of section 1 as in item 13, its "COULD NOT RUN, section 1: …" line included; the ok line of section 2; the two ok lines of section 3, then WRONG "the transcript holds the old text "Address each, or briefly note""; the ok lines of section 4 and the recorded lines; then FAIL "1 problem(s) in the evidence of the commit review; could not run: section 1: no hook result … hidden at line 4", then `as expected`. A problem found is a FAIL even when another section could not run, as the script's header says.
 
 - [ ] **Step 10: Commit the four scripts**
 
@@ -4563,7 +4607,7 @@ Expected:
 1. `syntax ok`.
 2. `guard`: `planted lines: 1`; then the test's output, in which the plants of the four rewritten texts are no longer refused with the guard's message: `plant-preamble`, `plant-review-api` and `plant-continuation` stop later, at the last look ("still holds …"), and `plant-no-edit-note` builds. Then FAIL "4 problem(s) with the security-guidance patch", `as expected`, `restored: claude-code/security-guidance-patch.py equals the commit`, and `heavy-job: done, status 0`.
 3. `stop`: `planted lines: 1`; WRONG for the three `hooks` checks (each hook shows `stop=<unset>`) and for the `stop-gate` check of `real-keep` (skip reason 9, as upstream's in Task 9a, step 6). Then FAIL "4 problem(s) with the security-guidance patch", `as expected`, the `restored:` line, and `heavy-job: done, status 0`.
-4. Nothing before `porcelain-end`.
+4. Nothing between the porcelain command and `porcelain-end`.
 
 `RESTORE FAILED`, or a mutation whose test passes, stops the work and goes to the user (rule 3).
 
@@ -4766,7 +4810,7 @@ A FAIL or COULD NOT RUN in this step stops the work and goes to the user (rule 3
 
 - [ ] **Step 1: Ask the user to merge the branch into master**
 
-Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked in Task 10. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome switch master && git -C /home/francois/Devel/nix/dothome merge --ff-only claude-code-plugins && git -C /home/francois/Devel/nix/dothome switch claude-code-plugins`. Tell me when it is done." Wait for the user.
+Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The work is on the branch `claude-code-plugins`, up to `<HEAD sha>`, the commit built and checked in Task 10. Please merge it into master: the session never merges into master itself (rule 6). A fast-forward keeps master's tip the commit that was built, which the push check (step 4) and the system lock (Task 12) compare with. For example: `git -C /home/francois/Devel/nix/dothome fetch . claude-code-plugins:master`, which moves master to the branch's tip without switching your checkout, and refuses anything that is not a fast-forward. Tell me when it is done." Wait for the user.
 
 - [ ] **Step 2: Check the merge**
 
@@ -5085,7 +5129,7 @@ Expected:
    Then a `review:` line with `review_ms` (the time the review took) and `vulns_found`; the `recorded:` lines (the plugin's log lines, and for each inner reviewer transcript its counts of `skill_listing`, `superpowers:` and `huggingface-skills:` and its hook names); then PASS "the commit review ran to its end with the agent, its findings reached Claude with the new framing, and nothing was fixed".
 2. PASS "no agent-sdk-* entry under …".
 
-A FAIL or COULD NOT RUN stops the work: the report gives its lines, and the user decides.
+A FAIL or COULD NOT RUN stops the work: the report gives its lines, which cover all four sections even when one could not run, and the user decides.
 
 - [ ] **Step 7: Close phase 2**
 
@@ -5107,8 +5151,8 @@ Report to the user:
 ## Undo, by stage
 
 1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it.
-2. **After the commits, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit, on the branch `claude-code-plugins` (rule 6): `git -C "$R" revert <the claude-code.nix commit>`, then `git -C "$R" revert <the lock commit>`. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them. If the user has already merged the branch into master (Task 11), the user merges it again, or moves master back to `origin/master`; the session does neither.
-3. **After the push, before `/etc/nixos`:** the same reverts on the branch, the user's merge into master (Task 11, steps 1 and 2), then the push of master, after asking.
+2. **After the commits, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit, on the branch `claude-code-plugins`, after the branch check of rule 6: `git -C "$R" revert <the claude-code.nix commit>`, then `git -C "$R" revert <the lock commit>`. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them. If the user has already merged the branch into master (Task 11), master still holds the reverted commits: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push; or the user moves master back to `origin/master`, and `git -C "$R" rev-parse master origin/master` then prints two equal shas. The session does neither itself.
+3. **After the push, before `/etc/nixos`:** the same reverts on the branch, then the user's merge into master and, after asking, the push of master, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built in Task 10, and after a revert master's tip is the last revert.
 4. **After the `/etc/nixos` lock update, before the switch:**
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
    - then stage 3.
@@ -5116,5 +5160,36 @@ Report to the user:
    - the user runs `sudo nixos-rebuild switch --rollback` first, so that the old security-guidance is back;
    - then stage 4, from a Claude Code session started after the rollback, or by the user. A session started before the rollback may still run the patched hooks, and each `git commit` or `git push` it ran would start a paid review (rule 10).
 6. **What security-guidance leaves:** it installs nothing. The records of the review (`$M/reference/phase-2/paid-review/`), the transcripts of the session of Task 14, step 5 and of its inner reviewer under `~/.claude/projects/`, and the state folder `~/.claude/security/` are the user's to keep or delete.
+
+**The reverts' merge into master, and their push (stages 2 to 5).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built in Task 10; after a revert, master's tip is the last revert, so an undo uses the steps below instead, which compare both with the branch's tip.
+
+**Ask for the merge.** Show `git -C "$R" log --oneline master..claude-code-plugins`, then ask: "The reverts are on the branch `claude-code-plugins`, up to `<the branch's tip>`, the last revert. Please merge it into master: the session never merges into master itself (rule 6). For example: `git -C /home/francois/Devel/nix/dothome fetch . claude-code-plugins:master`, which moves master to the branch's tip without switching your checkout, and refuses anything that is not a fast-forward. Tell me when it is done." Wait for the user.
+
+**Check the merge.**
+```bash
+R=/home/francois/Devel/nix/dothome
+tip=$(git -C "$R" rev-parse claude-code-plugins); main=$(git -C "$R" rev-parse master)
+echo "branch $tip"; echo "master $main"; git -C "$R" log --oneline -2 claude-code-plugins
+if [ "$main" = "$tip" ]; then echo "master's tip is the branch's tip"; else echo "DIFFERENT: master's tip is not the branch's tip"; fi
+git -C "$R" log --oneline origin/master..master
+```
+Expected:
+1. The two shas are the same; then the branch's last two commits, the two reverts (`Revert "…"`), newest first.
+2. "master's tip is the branch's tip".
+3. The commits the push would publish, newest first, up to the last revert.
+
+Anything else stops the undo and goes to the user (rule 3): a master tip that is not the branch's tip (a merge commit, or other commits on master) would publish a commit this check did not see.
+
+**Ask about the push** (stages 3 to 5; stage 2 ends before it): "Push dothome's master to GitHub (origin)? It publishes the commits listed above, up to `<the branch's tip>`, the last revert." Push only on a yes.
+
+**Push, and check that the remote holds the last revert.**
+```bash
+R=/home/francois/Devel/nix/dothome
+tip=$(git -C "$R" rev-parse claude-code-plugins)
+git -C "$R" push origin master
+remote=$(git -C "$R" ls-remote origin refs/heads/master | cut -f1)
+echo "remote $remote"; echo "branch $tip"; [ "$remote" = "$tip" ] && echo "SAME" || echo "DIFFERENT"
+```
+Expected: SAME. DIFFERENT stops the undo and goes to the user.
 
 Phase 3 (serena) is planned separately.
