@@ -2026,7 +2026,11 @@ Before asking, record GitHub's master and master, which an undo between the merg
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
 git -C "$R" fetch origin || { echo "COULD NOT RUN: git fetch origin failed; nothing is recorded"; exit 2; }
 o=$(git -C "$R" rev-parse --verify origin/master) && m=$(git -C "$R" rev-parse --verify master) || { echo "COULD NOT RUN: origin/master or master cannot be read; nothing is recorded"; exit 2; }
-echo "$o" > "$M/builds/item2/origin-master-before-merge"; echo "$m" > "$M/builds/item2/master-before-merge"
+F=$M/builds/item2/origin-master-before-merge; FM=$M/builds/item2/master-before-merge
+echo "$o" > "$F" || { echo "COULD NOT RUN: $F cannot be written"; exit 2; }
+[ "$(cat "$F" 2>/dev/null)" = "$o" ] || { echo "COULD NOT RUN: $F does not hold $o after the write"; exit 2; }
+echo "$m" > "$FM" || { echo "COULD NOT RUN: $FM cannot be written"; exit 2; }
+[ "$(cat "$FM" 2>/dev/null)" = "$m" ] || { echo "COULD NOT RUN: $FM does not hold $m after the write"; exit 2; }
 echo "GitHub's master before the merge: $o"; echo "master before the merge: $m"
 ```
 Expected: "GitHub's master before the merge: <sha>", then "master before the merge: <sha>". A COULD NOT RUN stops the work (rule 3).
@@ -2259,9 +2263,11 @@ Expected:
 
 First record the generation the system profile points to, which an undo checks its rollback against ("The rollback's checks" in "Undo, by stage"):
 ```bash
-M=/home/francois/.local/state/claude-code-plugins-migration; P=/nix/var/nix/profiles
+M=/home/francois/.local/state/claude-code-plugins-migration; P=/nix/var/nix/profiles; FR=$M/builds/item4/profile-before-switch
 r=$(readlink "$P/system"); [ -n "$r" ] || { echo "COULD NOT RUN: $P/system is not a link; nothing is recorded"; exit 2; }
-echo "$r" > "$M/builds/item4/profile-before-switch"; echo "system profile before the switch: $r"
+echo "$r" > "$FR" || { echo "COULD NOT RUN: $FR cannot be written"; exit 2; }
+[ "$(cat "$FR" 2>/dev/null)" = "$r" ] || { echo "COULD NOT RUN: $FR does not hold $r after the write"; exit 2; }
+echo "system profile before the switch: $r"
 hi=$(find "$P" -maxdepth 1 -name 'system-*-link' -printf '%f\n' | sed -nE 's/^system-([0-9]+)-link$/\1/p' | sort -n | tail -1); [ -n "$hi" ] || { echo "COULD NOT RUN: no system-<N>-link in $P"; exit 2; }
 if [ "$r" = "system-$hi-link" ]; then echo "it is the highest generation: a rollback after the switch goes back to it"; else echo "NOTE: the highest generation is system-$hi-link, not $r: a rollback after the switch would go to system-$hi-link"; fi
 ```
