@@ -355,7 +355,12 @@ R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is merged"; exit 2; fi
 git -C "$R" log --oneline -1 master; git -C "$R" log --oneline -1 HEAD
 before=$(git -C "$R" rev-parse HEAD); echo "the branch before the merge: $before"
-git -C "$R" merge --ff-only master
+if ! git -C "$R" merge --ff-only master; then
+  echo "COULD NOT RUN: git merge --ff-only master failed (git's message above); nothing is merged"
+  echo "commits on the branch that master does not have: $(git -C "$R" rev-list --count master..HEAD)"; git -C "$R" log --oneline master..HEAD
+  echo "commits on master that the branch does not have: $(git -C "$R" rev-list --count HEAD..master)"; git -C "$R" log --oneline HEAD..master
+  exit 2
+fi
 git -C "$R" merge-base --is-ancestor master HEAD && echo "the branch holds master"
 git -C "$R" diff --stat "$before" HEAD; echo "files the fast-forward brought from master: $(git -C "$R" diff --name-only "$before" HEAD | wc -l)"
 git -C "$R" log --oneline "$before..HEAD" -- flake.lock flake.nix; echo "commits brought from master that change flake.lock or flake.nix: $(git -C "$R" rev-list --count "$before..HEAD" -- flake.lock flake.nix)"
@@ -369,7 +374,7 @@ Expected:
 5. The commits the fast-forward brought from master that change `flake.lock` or `flake.nix`, then their count: 0. Both ranges start at the sha taken before the merge, so they do not depend on what the merge leaves in `ORIG_HEAD`.
 6. The commits on the branch that master does not have, then their count: 0, or only commits of this plan or its spec (`docs: …`) made since phase 1's merge.
 
-"Not possible to fast-forward" (master and the branch each have commits the other does not), and so no "the branch holds master", stops the work: the user decides, for example a merge of master into the branch. A file in item 4 that this plan builds on goes to the user before the work goes on: `claude-code.nix`, anything under `claude-code/` or `scripts/`, `flake.nix` or `flake.lock`. Changed on master, such a file may change what this plan patches, builds or runs, and the plan's expected values were written without that change. The other files of item 4 go into the report. A count above 0 in item 5 goes to the user before the work goes on: such a commit may move dothome's nixpkgs (`c555305`), and with it store paths this plan pins, Claude Code's (`claude-code` follows `nixpkgs`) and the hook Python's with claude-agent-sdk 0.2.180 (fact 12); step 3 checks the plugin inputs and Claude Code's revision, not nixpkgs. A commit listed in item 6 that is not a `docs:` commit of this plan or its spec also goes to the user before the work goes on.
+A COULD NOT RUN from the fast-forward stops the work (rule 3) before the counts of items 4 to 6 are printed, and its two lists go to the user: git prints "Not possible to fast-forward" when master and the branch each have commits the other does not, and the user decides, for example a merge of master into the branch. A run without "the branch holds master" stops the work too. A file in item 4 that this plan builds on goes to the user before the work goes on: `claude-code.nix`, anything under `claude-code/` or `scripts/`, `flake.nix` or `flake.lock`. Changed on master, such a file may change what this plan patches, builds or runs, and the plan's expected values were written without that change. The other files of item 4 go into the report. A count above 0 in item 5 goes to the user before the work goes on: such a commit may move dothome's nixpkgs (`c555305`), and with it store paths this plan pins, Claude Code's (`claude-code` follows `nixpkgs`) and the hook Python's with claude-agent-sdk 0.2.180 (fact 12); step 3 checks the plugin inputs and Claude Code's revision, not nixpkgs. A commit listed in item 6 that is not a `docs:` commit of this plan or its spec also goes to the user before the work goes on.
 
 - [ ] **Step 2: The records folder and the log**
 
@@ -5167,17 +5172,24 @@ Report to the user:
    - then stage 4, from a Claude Code session started after the rollback, or by the user. A session started before the rollback may still run the patched hooks, and each `git commit` or `git push` it ran would start a paid review (rule 10).
 6. **What security-guidance leaves:** it installs nothing. The records of the review (`$M/reference/phase-2/paid-review/`), the transcripts of the session of Task 14, step 5 and of its inner reviewer under `~/.claude/projects/`, and the state folder `~/.claude/security/` are the user's to keep or delete.
 
-**The reverts (stages 2 to 5).** One revert per commit, newest first: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block finds each commit on the branch by its subject and needs exactly one. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
+**The reverts (stages 2 to 5).** One revert per commit, newest first: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block first finds every commit on the branch by its subject, and needs exactly one for each: a subject found 0 or 2 times stops it before anything is reverted. Only then does it revert them, in the list's order. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
 ```bash
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 [ -z "$(git -C "$R" status --porcelain)" ] || { echo "COULD NOT RUN: the working tree is not clean; nothing is reverted"; git -C "$R" status --porcelain; exit 2; }
-for S in \
-  'claude-code.nix: security-guidance as the patched derivation (design decision 12)' \
-  'flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads'; do
+subjects=(
+  'claude-code.nix: security-guidance as the patched derivation (design decision 12)'
+  'flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads'
+)
+shas=()
+for S in "${subjects[@]}"; do
   C=$(git -C "$R" log --format='%H%x09%s' claude-code-plugins | awk -F '\t' -v s="$S" '$2 == s { print $1 }')
   n=$(printf '%s' "$C" | wc -w)
-  [ "$n" -eq 1 ] || { echo "COULD NOT RUN: $n commit(s) on the branch with the subject '$S', 1 expected; nothing more is reverted"; exit 2; }
+  [ "$n" -eq 1 ] || { echo "COULD NOT RUN: $n commit(s) on the branch with the subject '$S', 1 expected; nothing is reverted"; exit 2; }
+  echo "found $C $S"; shas+=("$C")
+done
+for C in "${shas[@]}"; do
+  S=$(git -C "$R" log -1 --format=%s "$C")
   echo "revert $C $S"
   git -C "$R" revert --no-commit "$C" || { echo "COULD NOT RUN: git revert --no-commit $C failed; nothing more is reverted"; exit 2; }
   git -C "$R" diff --cached --stat --summary
@@ -5192,11 +5204,12 @@ git -C "$R" log -2 --format='%h %s%n%(trailers:only,unfold)'; git -C "$R" status
 ```
 Expected:
 1. "on the branch claude-code-plugins".
-2. "revert <sha> claude-code.nix: security-guidance as the patched derivation (design decision 12)", the staged change (` claude-code.nix | …`, no `mode change`), and git's line `[claude-code-plugins <sha>] Revert "claude-code.nix: …"`.
-3. The same for the lock commit, with ` flake.lock | …`.
-4. The two reverts, newest first (the lock's on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
+2. "found <sha> claude-code.nix: security-guidance as the patched derivation (design decision 12)", then "found <sha> flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads": each subject found once, before any revert.
+3. "revert <sha> claude-code.nix: security-guidance as the patched derivation (design decision 12)", the staged change (` claude-code.nix | …`, no `mode change`), and git's line `[claude-code-plugins <sha>] Revert "claude-code.nix: …"`.
+4. The same for the lock commit, with ` flake.lock | …`.
+5. The two reverts, newest first (the lock's on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
 
-A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times, a revert git could not make (a conflict), or a commit that failed. The reverts committed before it stay on the branch.
+A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
 **The reverts' merge into master, and their push (stages 2 to 5).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built in Task 10; after a revert, master's tip is the last revert, so an undo uses the steps below instead, which compare both with the branch's tip.
 
