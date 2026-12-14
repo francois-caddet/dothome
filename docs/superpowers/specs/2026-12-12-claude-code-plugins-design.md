@@ -320,13 +320,22 @@ soon after the switch keeps that window short.
        decision 12.
      What is read, and by whom (decided by the user on 2026-12-14):
      - read whole: each skill's `SKILL.md`, each agent prompt, each command, the hook texts above, and a skill's other
-       text files, except huggingface-skills' ones;
-     - huggingface-skills' other skill files (55 files, 11,488 lines when counted on 2026-12-13, mostly references
-       about its own tools) are read where a word search points. A contradiction there worded in a way the search
-       does not catch may be missed;
+       Markdown files, except huggingface-skills' ones;
+     - huggingface-skills' other Markdown skill files (55 files, 11,488 lines when counted on 2026-12-13, mostly
+       references about its own tools) are read where a word search points. A contradiction there worded in a way
+       the search does not catch may be missed;
+     - a skill's scripts and data files (Python, JSON, requirements lists and the like), in every plugin, are read
+       where the same word search points, except the superpowers scripts of the next item (decided by the user on
+       2026-12-14). When counted on 2026-12-14, the new or changed ones were:
+       - huggingface-skills: 33 files, 8,624 lines, among them `skills/hf-cloud-python-env-setup/scripts/setup_env.py`,
+         which makes a virtualenv and installs with pip;
+       - superpowers, besides the six scripts of the next item: 8 files (brainstorming's five server files,
+         systematic-debugging's `find-polluter.sh`, writing-skills' `render-graphs.js` and
+         `references/graphviz-conventions.dot`);
+       - the linked Anthropic plugins: 3 files (skill-creator's `scripts/improve_description.py` and
+         `scripts/run_loop.py`, plugin-dev's `skills/mcp-integration/examples/sse-server.json`);
      - the scripts of superpowers' skills that print instructions to Claude or a subagent count as texts too, read
-       whole.
-       In 7.1.0 they are executing-plans' `scripts/task-start` and `scripts/task-done`, and
+       whole. In 7.1.0 they are executing-plans' `scripts/task-start` and `scripts/task-done`, and
        subagent-driven-development's `scripts/task-brief`, `scripts/review-package`, `scripts/sdd-repo` and
        `scripts/sdd-workspace`; for example, `task-brief` lines 210-212 print "Its Global Constraints bind this task";
      - three ordinary subagents read, not an agent team (the user's choice under `CLAUDE.md`'s "Parallelization"):
