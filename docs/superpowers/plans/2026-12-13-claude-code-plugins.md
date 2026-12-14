@@ -1984,7 +1984,7 @@ Expected: the baseline commit `2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8` and the
 
 **Files:** Create `scripts/check-lock-pins.sh`.
 
-**What has run.** Steps 1 and 2 ran on 2026-12-14. Step 1 wrote `scripts/check-lock-pins.sh` with one more line after its loop, `[ "$checks" -gt 0 ] || could_not_run "no expectation given"`. In step 2, six controls gave what they expected, and "control: no expectation" came back NOT AS EXPECTED: the script stopped at its usage check, with COULD NOT RUN "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)", and never reached that line. No call can reach it: the usage check requires at least two arguments, the first is the lock file, and the loop counts each remaining argument before its `case`, where an unknown one stops the script, so `checks` is at least 1 when the loop ends. The user decided to drop the line. Dropping it changes the outcome of no call; the usage check is the one guard against a PASS with nothing checked, and step 2's control now tests it. Steps 3 and 4 did not run, and nothing was committed.
+**What has run.** Steps 1 and 2 ran on 2026-12-14. Step 1 wrote `scripts/check-lock-pins.sh` with one more line after its loop, `[ "$checks" -gt 0 ] || could_not_run "no expectation given"`. In step 2, six controls gave what they expected, and "control: no expectation" came back NOT AS EXPECTED: the script stopped at its usage check, with COULD NOT RUN "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)", and never reached that line. No call can reach it: the usage check requires at least two arguments, and the first is the lock file, so the loop runs at least once. Each pass counts one expectation before its `case`, which stops the script on an unknown option and otherwise consumes the option with its value (`--rev X=Y` is two arguments and one expectation), so `checks` is at least 1 when the loop ends. The user decided to drop the line. Dropping it changes the outcome of no call; the usage check is the one guard against a PASS with nothing checked, and step 2's control now tests it. Steps 3 and 4 did not run, and nothing was committed.
 
 So Task 2 starts again from step 1, which writes the script below over the untracked file of that run. The run's NOT AS EXPECTED stays in the log as a record.
 
@@ -2140,12 +2140,12 @@ if [ "$problems" -eq 0 ]; then pass "$checks expectation(s) hold in $lock"; fi
 fail "$problems of $checks expectation(s) do not hold in $lock"
 ```
 
-Then check that the old file is gone and that nothing was appended:
+Then check that the file is exactly the block above:
 ```bash
 R=/home/francois/Devel/nix/dothome; K="$R/scripts/check-lock-pins.sh"
-wc -l <"$K"; grep -c 'no expectation given' "$K"; git -C "$R" status --porcelain -- scripts/; echo "porcelain-end"
+sha256sum "$K"; git -C "$R" status --porcelain -- scripts/; echo "porcelain-end"
 ```
-Expected: `145`, then `0`, then `?? scripts/check-lock-pins.sh` and `porcelain-end`. 291 lines would mean that the block went after the old file, and 146 lines with a count of 1 that the old file is still there: either stops the work (rule 3).
+Expected: `8a8db895e688c56e8e78ab40a8831f0768898d8f09340e051371b801d342ee0f  /home/francois/Devel/nix/dothome/scripts/check-lock-pins.sh`, the sha256 of the block above with its final newline, then `?? scripts/check-lock-pins.sh` and `porcelain-end`. Any other sum means that the file is not that block: the old file still there, the block written before or after it, the block without its final newline, or any other difference. This is a plain Expected, not a `run-check` outcome, and a different sum stops the work all the same: report it to the user with this block's output. To tell the usual causes apart, `wc -l <"$K"` gives 146 for the old file, 291 for the block before or after the old file, and 144 for the block without its final newline. The Write tool may leave the file's mode at 644: step 2's `chmod 755` sets it.
 
 - [ ] **Step 2: Controls against today's dothome lock**
 
