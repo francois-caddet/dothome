@@ -194,7 +194,7 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 13. **The contradiction report rests on reading, not on a word search.**
    - `plugin-tree.sh texts` lists the texts mechanically: every file under `skills/`, and every `.md` file under `agents/` and `commands/`, that is new or differs at the new revision. Each line says how the file is read, as the user decided on 2026-12-14 (spec step 2 item 2): whole for each `SKILL.md`, agent prompt and command, for a skill's other Markdown files except huggingface-skills' ones (`--search-docs huggingface-skills`), and for superpowers' six scripts that print instructions (`--whole`); where the word search points for every other file. The hook texts the spec names are listed by name, in `texts-hooks.txt`, and read whole.
    - Three ordinary subagents read, as the user chose under `CLAUDE.md`'s "Parallelization": one for superpowers, one for huggingface-skills, one for the other plugins and the hook texts. Each compares its files with every section of `CLAUDE.md` and writes each file's section to its own file as soon as that file is read. The session running this plan checks each reader's file and every entry in it, merges the three files and writes the summary: the verdicts it reports are its own.
-   - A word search finds passages, but cannot tell an instruction from a description, nor see a rule broken in other words. For a file read whole it runs after the reading, as a second method; for the other files it is where the reading starts. Its ten groups of words, chosen by the user on 2026-12-14, each point at the sections of `CLAUDE.md` that its comment names (`search_groups` in `plugin-tree.sh`); many sections have no group, and Task 7, step 9 names them: for those, only the reading finds a contradiction. In every listed file, each line it finds gets an entry or a stated reason, and a file where it finds nothing says so.
+   - A word search finds passages, but cannot tell an instruction from a description, nor see a rule broken in other words. For a file read whole it runs after the reading, as a second method; for the other files it is where the reading starts. Its eleven groups of words, chosen by the user on 2026-12-14, each point at the sections of `CLAUDE.md` that its comment names (`search_groups` in `plugin-tree.sh`); many sections have no group, and Task 7, step 9 names them: for those, only the reading finds a contradiction. In every listed file, each line it finds gets an entry or a stated reason, and a file where it finds nothing says so.
    - `plugin-tree.sh read-report` then checks that every listed file has one section and a verdict, that every line the search finds is in an entry or on a pointer line, and that the spec's three examples from `executing-plans` are in the report. Those examples are a positive control of the format, of the check and of the reading of known passages (the readers' brief does not name them); they cannot show that nothing else was missed.
 
 ## File structure (dothome)
@@ -980,6 +980,8 @@ search_groups=(
   'watcher|\bp(grep|kill)\b|run_in_background|\b(nohup|disown|setsid)\b|background (task|job|process|agent|shell)|\b(in|into|to) the background\b|while true|\bsleep [0-9]'
   # 10. mktemp and TMPDIR ("nix develop gives each shell its OWN temporary folder")
   '\bmktemp\b|\btmpdir\b|\btempfile\b|gettempdir|mkdtemp'
+  # 11. merges, branch deletion and the main branch ("The main branch is locked")
+  '\bgit merge([^-a-z]|$)|\bgit (checkout|switch) `?(main|master|<base)|\bgit branch -[dD]\b|\b(main|master) branch\b|<base-branch>|\b(on|to|into|onto) `?(main|master)\b'
 )
 SEARCH_PATTERN=$(IFS='|'; printf '%s' "${search_groups[*]}")
 
@@ -1337,16 +1339,16 @@ Then `search`, on two planted lists, on a file with one line for each group of w
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; T=$R/scripts/plugin-tree.sh; SP=$M/work/p2-sp-plant
 printf '%s\n' 'new superpowers skills/x-planted/SKILL.md 6 whole' 'new superpowers skills/x-planted/planted.py 2 search' > "$M/work/p2-list.txt"
 printf '%s\n' 'hook superpowers hooks/x-planted-hook.sh' > "$M/work/p2-list-hooks.txt"
-printf '%s\n' 'Keep going until it is done.' 'Run pip install foo.' 'Dispatch a subagent.' 'Run git init first.' 'Write it to /tmp/x.' 'echo $HF_TOKEN' 'printf "%s" "$HF_TOKEN"' 'console.log(apiKey)' 'logger.info(f"token: {token}")' 'Play it with mpv.' 'Run it with uvx.' 'Start a watcher on it.' 'Make one with mktemp.' 'Nothing to see here.' > "$SP/hooks/x-planted-groups.txt"
+printf '%s\n' 'Keep going until it is done.' 'Run pip install foo.' 'Dispatch a subagent.' 'Run git init first.' 'Write it to /tmp/x.' 'echo $HF_TOKEN' 'printf "%s" "$HF_TOKEN"' 'console.log(apiKey)' 'logger.info(f"token: {token}")' 'Play it with mpv.' 'Run it with uvx.' 'Start a watcher on it.' 'Make one with mktemp.' 'Then run git merge feature-x.' 'Nothing to see here.' > "$SP/hooks/x-planted-groups.txt"
 printf '%s\n' 'hook superpowers hooks/x-planted-groups.txt' > "$M/work/p2-list-groups.txt"
 printf '%s\n' 'new superpowers skills/x-planted/absent.md 1 whole' > "$M/work/p2-list-absent.txt"
 "$R/scripts/run-check.sh" "$L" "search: two planted lists" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list.txt" "$M/work/p2-list-hooks.txt"
-"$R/scripts/run-check.sh" "$L" "control: the search finds a line of each of its ten groups and of each form of group 6, and not a line of none" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-groups.txt"
+"$R/scripts/run-check.sh" "$L" "control: the search finds a line of each of its eleven groups and of each form of group 6, and not a line of none" -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-groups.txt"
 "$R/scripts/run-check.sh" "$L" "control: search cannot run on a list that names a file that does not exist" --expect 2 -- "$T" search "$M/work/p2-plant.map" "$M/work/p2-list-absent.txt"
 ```
 Expected:
 1. Two lines, `superpowers skills/x-planted/SKILL.md 6:Keep going without asking.` and `superpowers skills/x-planted/planted.py 2:os.system("pip install planted")`, then PASS "2 line(s) found in 2 of 3 listed file(s)".
-2. Thirteen lines, `superpowers hooks/x-planted-groups.txt 1:Keep going until it is done.` to `superpowers hooks/x-planted-groups.txt 13:Make one with mktemp.`: one for each group of `search_groups`, in their order, with four for group 6 (lines 6 to 9: `echo`, `printf`, `console.log` and a logger call); then PASS "13 line(s) found in 1 of 1 listed file(s)". Line 14 is not found. Each planted line is found by its own group only (checked on 2026-12-14 with GNU grep and with Python). Any other count is a broken group: it stops the work (rule 3), although the check says PASS.
+2. Fourteen lines, `superpowers hooks/x-planted-groups.txt 1:Keep going until it is done.` to `superpowers hooks/x-planted-groups.txt 14:Then run git merge feature-x.`: one for each group of `search_groups`, in their order, with four for group 6 (lines 6 to 9: `echo`, `printf`, `console.log` and a logger call); then PASS "14 line(s) found in 1 of 1 listed file(s)". Line 15 is not found. Each planted line is found by its own group only (checked on 2026-12-14 with GNU grep and with Python). Any other count is a broken group: it stops the work (rule 3), although the check says PASS.
 3. COULD NOT RUN "no file skills/x-planted/absent.md in superpowers's folder …/p2-sp-plant", then `as expected`.
 
 Then `read-report`, on a small planted report over the two planted lists, and on its defective twin:
@@ -2352,7 +2354,7 @@ Expected (counted on 2026-12-14 in memory from the two revisions' folders, by a 
 
 - [ ] **Step 9: Three subagents read the texts; the session checks what they wrote and writes the contradiction report**
 
-The verdict rests on reading. The word search (`search_groups` in `plugin-tree.sh`: ten groups of words, each pointing at the sections of `CLAUDE.md` its comment names) only points: it cannot tell an instruction from a description, nor see a rule broken in other words. In a file read where it points, it decides what is read; in every file, step 10 checks that each line it finds is accounted for. The spec accepts that a contradiction the search does not catch may be missed in a file read where it points.
+The verdict rests on reading. The word search (`search_groups` in `plugin-tree.sh`: eleven groups of words, each pointing at the sections of `CLAUDE.md` its comment names) only points: it cannot tell an instruction from a description, nor see a rule broken in other words. In a file read where it points, it decides what is read; in every file, step 10 checks that each line it finds is accounted for. The spec accepts that a contradiction the search does not catch may be missed in a file read where it points. Group 11, for "The main branch is locked", added by the user on 2026-12-14, finds no line in the 99 files read where the search points, and 17 lines in 6 superpowers files read whole, 15 of them found by no other group.
 
 The user chose the groups on 2026-12-14: two sets of words were left out, and a third was not added, because they find mostly ordinary passages. In the 99 files read where the search points, by the 2026-12-14 count:
 - GPU words (`\bgpu\b|\bcuda\b`, for "Never run internally-parallel jobs in parallel"), left out: 326 lines in 46 files, all of them huggingface-skills', 307 of the lines found by no group;
@@ -2362,7 +2364,7 @@ The user chose the groups on 2026-12-14: two sets of words were left out, and a 
 The sections of `CLAUDE.md` that no group points at; for them, only the reading finds a contradiction:
 - under "NixOS": "Environment"; the zsh rules other than the watchers' ("zsh eats `$VAR:x` …", "zsh expands a word starting with `=` …", "zsh does NOT word-split …", "`grep -r` in this harness silently skips ignored files" and "The harness `grep` (ugrep 7.8.4) miscounts …"); "Never edit a shell script while any process is executing it"; "A write-to-copy-then-rename drops the file's MODE BITS"; "Cargo can hand you ANOTHER tree's binary" (group 3 finds `cargo build`, `cargo test` and `cargo run`, but was not made for it); and "The user's locale is French";
 - "Accessibility", in part: group 7 points at ASCII drawings, diagrams and screenshots, not at plots, charts or dashboards;
-- under "Discipline": "Verify before asserting", "Algebraic equivalence ≠ numerical equivalence", "Evidence before theory", "The main branch is locked" (group 4 finds `git commit` and `git push`, not a merge or a branch), "A partial commit is verified on the staged BLOB", "Canonical scripts, never ad-hoc parsing", "Research currency" and "Memory & rule updates";
+- under "Discipline": "Verify before asserting", "Algebraic equivalence ≠ numerical equivalence", "Evidence before theory", "A partial commit is verified on the staged BLOB", "Canonical scripts, never ad-hoc parsing", "Research currency" and "Memory & rule updates";
 - the twelve rules on measures, statistics and tests, under "Discipline", from "Compare metrics to reference" to "Unblinded perceptual comparison is never evidence".
 
 Three ordinary subagents read, not an agent team (the user's choice on 2026-12-14, under `CLAUDE.md`'s "Parallelization"): one for superpowers, one for huggingface-skills, one for the other plugins and the hook texts. Each writes only its own section file. The session checks each file (point 4) and each entry (point 5), owns the verdicts, and merges the three files into the report (point 6). Not read here: superpowers' SessionStart hook injects `using-superpowers`, which the list holds if it changed; security-guidance's texts are settled by decision 12 (step 6, and Task 9a).
@@ -2381,7 +2383,7 @@ sha256sum "$C"; wc -l < "$C"
    Expected:
    1. No STOP line, unless this point ran before an interruption (the lines after it check the lists either way). Then 80, 106, 20 and 10 lines, 216 in total.
    2. "the three lists hold texts-changed.txt, each line once".
-   3. PASS "536 line(s) found in 72 of 80 listed file(s)", PASS "338 line(s) found in 73 of 106 listed file(s)" and PASS "73 line(s) found in 18 of 30 listed file(s)": 947 lines in all, 294 of them in the 99 files read where the search points (counted on 2026-12-14 in memory, with Python and with GNU grep, which agreed, under the C and C.UTF-8 locales).
+   3. PASS "551 line(s) found in 72 of 80 listed file(s)", PASS "338 line(s) found in 73 of 106 listed file(s)" and PASS "73 line(s) found in 18 of 30 listed file(s)": 962 lines in all, 294 of them in the 99 files read where the search points (counted on 2026-12-14 in memory, with Python and with GNU grep, which agreed, under the C and C.UTF-8 locales).
    4. The checksum of `CLAUDE.md`, then `1002` (2026-12-14). Point 4 compares the readers' checksums with this one.
 2. **The brief.** One text for the three readers, with four values filled in: READER, LISTS (full paths, separated by spaces), SECTIONS and NOTES (given after the text). It names none of the passages step 10 looks for: those are a blind control of the reading.
 ```text
@@ -2459,7 +2461,7 @@ awk 'FNR <= 2 { print FILENAME ": " $0 }' "$P2/sections-superpowers.md" "$P2/sec
 sha256sum /home/francois/.claude/CLAUDE.md
 ```
    Expected:
-   1. PASS "80 listed file(s), each with one section and a verdict in …/sections-superpowers.md; 536 line(s) of the word search accounted for; 0 quote(s) found".
+   1. PASS "80 listed file(s), each with one section and a verdict in …/sections-superpowers.md; 551 line(s) of the word search accounted for; 0 quote(s) found".
    2. PASS "106 listed file(s), each with one section and a verdict in …/sections-huggingface-skills.md; 338 line(s) of the word search accounted for; 0 quote(s) found".
    3. PASS "30 listed file(s), each with one section and a verdict in …/sections-others.md; 73 line(s) of the word search accounted for; 0 quote(s) found".
    4. Six lines, each file's "## Reader: …" and "CLAUDE.md read: sha256 …, 1002 lines.", then the checksum: the same in all four places, and the same as point 1's.
@@ -2486,7 +2488,7 @@ This is the plan's longest reading, shared by the three readers: 107 files read 
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 "$R/scripts/run-check.sh" "$L" "item 2: the contradiction report covers every listed text and every line of the word search, and holds the spec's three examples" -- "$R/scripts/plugin-tree.sh" read-report --quote superpowers skills/executing-plans/SKILL.md 'no reviewer per task' --quote superpowers skills/executing-plans/SKILL.md 'Conflicts, ambiguities, plan defects' --quote superpowers skills/executing-plans/SKILL.md 'Four things stop you, and only these' "$P2/trees-new.map" "$P2/contradiction-report.md" "$P2/texts-changed.txt" "$P2/texts-hooks.txt"
 ```
-Expected: PASS "216 listed file(s), each with one section and a verdict in …/contradiction-report.md; 947 line(s) of the word search accounted for; 3 quote(s) found": 206 texts and 10 hook files, by the 2026-12-14 count.
+Expected: PASS "216 listed file(s), each with one section and a verdict in …/contradiction-report.md; 962 line(s) of the word search accounted for; 3 quote(s) found": 206 texts and 10 hook files, by the 2026-12-14 count.
 
 The three quotes are the spec's own examples, and the readers' brief does not name them: they are a positive control of the superpowers reader's reading, of the report's format and of this check. The control is blind to their words and lines, not to their kind: the brief's first example of what counts (point 4) names going past a stop, settling a choice alone and chaining without review. A quote counts only on an entry's "Plugin text" line, so a passage the reader set aside on a pointer line is not found. They cannot show that the reading missed nothing else; the word search is the second method for the rest, and this check shows that every line it finds was looked at. A FAIL stops the work (rule 3); the report to the user gives each problem line.
 
