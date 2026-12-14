@@ -519,10 +519,14 @@ Write `scripts/test-check-tools.sh`:
 #                 SIGTERM, COULD NOT RUN
 #   run-check-killed  run-check killed by SIGKILL, which it cannot trap, while the check runs: the log's header names
 #                 the file that holds the check's output so far, and the file stays
+#   Every case but run-check-killed also checks that the output file its log's header names is gone: run-check
+#   removes it when it ends. log-folder-missing, whose log is never written, gives run-check a TMPDIR of its own, which
+#   must be empty afterwards.
 # Cases of common.sh:
 #   verdicts, stop-before-verdict, names, source-missing: pass, fail and could_not_run end in 0, 1 and 2; a stop before
-#                 a verdict is COULD NOT RUN; expand_names reads names and @FILEs; the source line below stops a script
-#                 whose common.sh is missing
+#                 a verdict is COULD NOT RUN, and the scratch folder is removed even when a folder in it cannot be
+#                 searched; expand_names reads names and @FILEs; the source line below stops a script whose common.sh
+#                 is missing
 #   signal-hup, signal-int, signal-term  the signal ends the script in COULD NOT RUN, naming it
 #   subshell-verdict, pipeline-verdict  a verdict there is COULD NOT RUN, and the script does not go on
 #   trap-first    an exit right after common.sh's "set -euo pipefail" (planted in a copy), in a script that loads it
@@ -574,7 +578,16 @@ want() {  # STATUS TEXT: the case's status, and a text its output must hold
   [ "$st" = "$1" ] || wrong+="; status $st, not $1"
   grep -qF -- "$2" "$d/out" || wrong+="; no \"$2\""
 }
-end() {  # NAME
+output_files() { awk 'prev ~ /^command:/ && /^output: / { print substr($0, 9) } { prev = $0 }' "$d/log"; }
+end() {  # NAME: the case's verdict; every output file the case's log names must be gone, except run-check-killed's
+  local f files=""
+  if [ "$1" != run-check-killed ] && [ -f "$d/log" ]; then files=$(output_files); fi
+  while IFS= read -r f; do
+    if [ -n "$f" ] && [ -e "$f" ]; then
+      wrong+="; run-check left its output file $f"
+      case ${f##*/} in tmp.??????????) rm -f -- "$f" ;; esac
+    fi
+  done <<<"$files"
   if [ -z "$wrong" ]; then
     echo "case $1: as expected"
   else
@@ -660,10 +673,13 @@ want 2 "COULD NOT RUN: usage: run-check.sh LOG LABEL"
 end usage
 
 begin log-folder-missing
-"$RC" "$d/missing/log" "a test case" -- touch "$d/ran" >"$d/out" 2>&1 </dev/null || st=$?
+mkdir "$d/tmp"
+TMPDIR="$d/tmp" "$RC" "$d/missing/log" "a test case" -- touch "$d/ran" >"$d/out" 2>&1 </dev/null || st=$?
 show
 want 2 "cannot write to $d/missing/log (the check was not run)"
 [ ! -e "$d/ran" ] || wrong+="; the check ran without a log"
+# No log, so no header names the output file: run-check had a TMPDIR of its own, which must be empty now.
+[ -z "$(ls -A "$d/tmp")" ] || wrong+="; run-check left a file in its TMPDIR $d/tmp: $(ls -A "$d/tmp")"
 end log-folder-missing
 
 begin text-missing
@@ -728,8 +744,9 @@ end run-check-signal
 
 begin run-check-term-alone
 if ignored TERM; then could_not_run "case run-check-term-alone: SIGTERM is ignored in this shell, so run-check cannot trap it"; fi
-start_rc 'touch "$1/ready"; while [ ! -e "$1/release" ]; do sleep 0.1; done; echo "PASS: released"'
-kill -s TERM "$pid" || could_not_run "case run-check-term-alone: cannot send SIGTERM to run-check ($pid)"
+# The check waits 10 s at most for the release, so it ends by itself if this test stops before making it.
+start_rc 'touch "$1/ready"; for i in $(seq 100); do if [ -e "$1/release" ]; then echo "PASS: released"; exit 0; fi; sleep 0.1; done; echo "FAIL: not released within 10 s"; exit 1'
+kill -s TERM "$pid" || { kill -s KILL -- "-$pid" 2>/dev/null || true; could_not_run "case run-check-term-alone: cannot send SIGTERM to run-check ($pid)"; }
 touch "$d/release"
 { wait "$pid"; } 2>/dev/null || st=$?
 show
@@ -740,12 +757,12 @@ end run-check-term-alone
 
 begin run-check-killed
 start_rc 'echo "written before the kill"; touch "$1/ready"; sleep 30'
-kill -s KILL "$pid" || could_not_run "case run-check-killed: cannot send SIGKILL to run-check ($pid)"
+kill -s KILL "$pid" || { kill -s KILL -- "-$pid" 2>/dev/null || true; could_not_run "case run-check-killed: cannot send SIGKILL to run-check ($pid)"; }
 { wait "$pid"; } 2>/dev/null || st=$?
 kill -s KILL -- "-$pid" 2>/dev/null || true
 show
 [ "$st" = 137 ] || wrong+="; status $st, not 137"
-kept=$(sed -n 's/^output: //p' "$d/log")
+kept=$(output_files)
 if [ -z "$kept" ]; then
   wrong+="; the log's header names no output file"
 elif grep -qxF "written before the kill" "$kept" 2>/dev/null; then
@@ -766,9 +783,16 @@ done
 end verdicts
 
 begin stop-before-verdict
-script 'false; pass "not reached"'
-run_script
+script 'make_workdir; mkdir -p "$WORK/locked/inner"; touch "$WORK/locked/inner/f"; chmod 600 "$WORK/locked"; echo "$WORK" >"$1"; false; pass "not reached"'
+run_script "$d/work"
 want 2 "COULD NOT RUN: x.sh stopped before reaching a verdict (status 1)"
+scratch=$(cat "$d/work" 2>/dev/null) || true
+if [ -z "$scratch" ]; then
+  wrong+="; the script did not say where its scratch folder was"
+elif [ -e "$scratch" ]; then
+  wrong+="; its scratch folder $scratch, which holds a folder without search permission, is still there"
+  case ${scratch##*/} in tmp.??????????) { chmod -R u+rwX "$scratch" && rm -rf -- "$scratch"; } || true ;; esac
+fi
 end stop-before-verdict
 
 begin names
@@ -884,20 +908,21 @@ git -C "$R" diff --quiet "$FIRST" HEAD -- scripts/ && git -C "$R" diff --quiet H
 Expected:
 1. "scripts/ at HEAD and in the working tree are those of 2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8". Without it, stop (rule 3): the red run would not test the committed version. The new test file is untracked, so `git diff` does not see it.
 2. A line naming the two files under test with their sha256, then each case's output, indented, then its verdict:
-   - `as expected` for `pass`, `unexpected-status`, `usage`, `verdicts`, `stop-before-verdict`, `names` and `source-missing`: what `2cbe5d5` already does, kept;
-   - `WRONG` for the 24 others:
+   - `as expected` for `pass`, `unexpected-status`, `usage`, `verdicts`, `names` and `source-missing`: what `2cbe5d5` already does, kept;
+   - `WRONG` for the 25 others:
      - `log-folder-missing` and `log-unwritable`: no message saying what the log lacks ("(the check was not run)", "(the output and the outcome above are not in it)"), and `log-unwritable` ends in status 0;
      - `text-missing`, `text-found`, `status-differs` and `no-text`: this `run-check.sh` does not know `--expect-text`, so the first three end in its usage error and `no-text` is accepted; `empty-status` and `word-status`: any value after `--expect` is accepted;
      - `no-final-newline`: the outcome follows `last words` on the same line, on the screen and in the log;
      - `leftover-child`: "run-check waited 6… ms for the process left behind";
      - `run-check-signal`, `run-check-term-alone`, `signal-hup`, `signal-int` and `signal-term`: statuses 143, 143, 129, 130 and 143, and no message naming the signal;
      - `run-check-killed`: "the log's header names no output file";
+     - `stop-before-verdict`: COULD NOT RUN as before, but "its scratch folder …, which holds a folder without search permission, is still there": the exit trap's `chmod -R u+w` cannot enter that folder;
      - `subshell-verdict` and `pipeline-verdict`: status 1, "the script went on";
      - `trap-first`: status 1, and no message;
      - `folder-unknown` and `root-unknown`: status 0 and "PASS: loaded": the script went on without its folder or without the root;
      - `source-lint`: "build-configs.sh sources lib/common.sh without the checked line";
      - `empty-names` and `empty-names-file`: status 0, the scripts ran on no name.
-3. FAIL "24 of 31 cases not as expected for run-check.sh and common.sh at HEAD: log-folder-missing text-missing text-found status-differs no-text empty-status word-status no-final-newline log-unwritable leftover-child run-check-signal run-check-term-alone run-check-killed signal-hup signal-int signal-term subshell-verdict pipeline-verdict trap-first folder-unknown root-unknown source-lint empty-names empty-names-file", then `outcome: status 1, FAIL, as expected`.
+3. FAIL "25 of 31 cases not as expected for run-check.sh and common.sh at HEAD: log-folder-missing text-missing text-found status-differs no-text empty-status word-status no-final-newline log-unwritable leftover-child run-check-signal run-check-term-alone run-check-killed stop-before-verdict signal-hup signal-int signal-term subshell-verdict pipeline-verdict trap-first folder-unknown root-unknown source-lint empty-names empty-names-file", then `outcome: status 1, FAIL, as expected`.
 
 A COULD NOT RUN (`status 2`, NOT AS EXPECTED) means that a case could not be set up, for example a script that did not reach its `sleep` within 5 seconds, or a signal that the shell running the test ignores: stop and report it (rule 3).
 
@@ -923,7 +948,8 @@ _signal=""
 _on_exit() {
   local status=$?
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
-    chmod -R u+w "$WORK" 2>/dev/null || true
+    # u+rwX, not only u+w: a folder left without search permission is entered too, so it can be removed.
+    chmod -R u+rwX "$WORK" 2>/dev/null || true
     rm -rf -- "$WORK" || true
   fi
   if [ -n "$_signal" ]; then
@@ -998,7 +1024,7 @@ need_jq() {
 }
 ```
 
-Against `2cbe5d5`: the traps come first, then `set -euo pipefail` (defect 4, the traps); `_on_signal` ends a stop by HUP, INT or TERM in COULD NOT RUN naming the signal; the verdict functions come before `SCRIPT_PATH` and `REPO_ROOT`, whose `cd`s are checked by hand, because `set -e` does not act while the source line loads the file (it is on the left of `||`), so a `cd` that failed left `REPO_ROOT` empty and the script went on; `_verdict_here` refuses a verdict outside the script's own shell (a subshell or a pipeline, where `$BASHPID` is not `$$`), naming the verdict, so a control's text still finds the reason; `expand_names` refuses an empty list. `need_jq` is unchanged and stays the file's last function: phase 2 adds `read_map` after it.
+Against `2cbe5d5`: the traps come first, then `set -euo pipefail` (defect 4, the traps); `_on_signal` ends a stop by HUP, INT or TERM in COULD NOT RUN naming the signal; the verdict functions come before `SCRIPT_PATH` and `REPO_ROOT`, whose `cd`s are checked by hand, because `set -e` does not act while the source line loads the file (it is on the left of `||`), so a `cd` that failed left `REPO_ROOT` empty and the script went on; `_verdict_here` refuses a verdict outside the script's own shell (a subshell or a pipeline, where `$BASHPID` is not `$$`), naming the verdict, so a control's text still finds the reason; `expand_names` refuses an empty list; the exit trap restores `u+rwX`, not only `u+w`, before it removes the scratch folder, so a folder in it left without search permission is removed too. `need_jq` is unchanged and stays the file's last function: phase 2 adds `read_map` after it.
 
 Replace `scripts/run-check.sh` with:
 ```bash
@@ -1103,7 +1129,7 @@ git -C "$R" diff --stat -- scripts/lib/common.sh scripts/run-check.sh scripts/bu
 "$R/scripts/run-check.sh" "$L" "run-check and common.sh (working tree): the expected text, the log, a process left running, signals, verdicts in a subshell, the folders common.sh finds, the source lines" -- "$R/scripts/test-check-tools.sh" worktree
 ```
 Expected:
-1. Three `syntax ok` lines; then `scripts/build-configs.sh | 2 +-`, `scripts/lib/common.sh | 48 ++…--`, `scripts/run-check.sh | 85 ++…--` and `3 files changed, 99 insertions(+), 36 deletions(-)`.
+1. Three `syntax ok` lines; then `scripts/build-configs.sh | 2 +-`, `scripts/lib/common.sh | 51 ++…--`, `scripts/run-check.sh | 85 ++…--` and `3 files changed, 101 insertions(+), 37 deletions(-)`.
 2. The 31 cases `as expected`, then PASS "31 cases as expected for run-check.sh and common.sh at worktree", then `outcome: status 0, PASS`. From here on every check runs through the new `run-check.sh`.
 
 - [ ] **Step 11: Commit the tools and their test; the committed version passes; step 4's controls of `run-check.sh` in the new form**
@@ -1128,8 +1154,9 @@ lib/common.sh: the traps come first; HUP, INT and TERM end a script in COULD
 NOT RUN, naming the signal; a verdict given in a subshell or a pipeline is
 COULD NOT RUN instead of ending that part alone; the script's folder and the
 repository's root are checked where they are found, since set -e does not act
-while the source line loads the file; expand_names refuses an empty list.
-build-configs.sh checks its source of common.sh.
+while the source line loads the file; expand_names refuses an empty list; and
+the exit trap removes a scratch folder even if a folder in it cannot be
+searched. build-configs.sh checks its source of common.sh.
 
 scripts/test-check-tools.sh shows each of these on copies; it failed against
 2cbe5d5 before this change.
@@ -1392,7 +1419,7 @@ repo="git+file://$REPO_ROOT?rev=$rev"
 
 `build`, the system build's `--override-input home-fcaddet "$repo"` and the home-manager evaluation all take `$repo`, so every nix call now names the recorded commit. A `git status` that fails is COULD NOT RUN before anything is built; once the builds name the commit, the old check would have let it end in PASS. A `HEAD` that names no commit is COULD NOT RUN too, with its cause named and before `OUT_DIR` is made; before, `set -e` stopped the script there with no cause named, after it had made `OUT_DIR`. The clean-tree check stays: the working tree must hold nothing but that commit, as before.
 
-The dirty-tree control below runs the real `build-configs.sh` on dothome: had the tree been clean, it would have built dothome there, outside heavy-job. So a stand-in `nix` goes first on `PATH` for that one command. It builds nothing, exits 1, and adds each call to a file `calls` in its folder, which the lines after the control print.
+The dirty-tree control below runs the real `build-configs.sh` on dothome: had the tree been clean, it would have built dothome there, outside heavy-job. So a stand-in `nix` goes first on `PATH` for that one command. It builds nothing, exits 1, and adds each call to a file `calls` in its folder, which the lines after the control print. The control runs only when the stand-in is the `nix` found on that `PATH`.
 
 Then:
 ```bash
@@ -1403,19 +1430,26 @@ git -C "$R" diff --stat -- scripts/build-configs.sh
 SN=$(mktemp -d) || { echo "COULD NOT RUN: cannot make a folder for the stand-in nix"; exit 2; }
 printf '%s\n' '#!/usr/bin/env bash' 'echo "nix $*" >>"$(dirname "$0")/calls"' 'echo "stand-in nix: nothing built (nix $*)" >&2' 'exit 1' >"$SN/nix"
 chmod 755 "$SN/nix"
-w=$(PATH="${SN}:$PATH" bash -c 'command -v nix'); if [ "$w" = "$SN/nix" ]; then echo "the stand-in nix comes first on PATH"; else echo "WRONG: nix on that PATH is '$w', not the stand-in"; fi
-PATH="${SN}:$PATH" "$R/scripts/run-check.sh" "$L" "control: build-configs refuses a dirty tree (a stand-in nix first on PATH, which builds nothing)" --expect 2 --expect-text "is not clean; only a commit is built" -- "$R/scripts/build-configs.sh" "$M/builds/control-dirty"
-if [ -e "$SN/calls" ]; then echo "WRONG: build-configs called nix:"; cat "$SN/calls"; else echo "no call of the stand-in nix"; fi
-if [ -e "$M/builds/control-dirty" ]; then echo "WRONG: $M/builds/control-dirty was created"; else echo "no folder control-dirty: nothing was created"; fi
+w=$(PATH="${SN}:$PATH" bash -c 'command -v nix')
+if [ "$w" = "$SN/nix" ]; then
+  echo "the stand-in nix comes first on PATH"
+  PATH="${SN}:$PATH" "$R/scripts/run-check.sh" "$L" "control: build-configs refuses a dirty tree (a stand-in nix first on PATH, which builds nothing)" --expect 2 --expect-text "is not clean; only a commit is built" -- "$R/scripts/build-configs.sh" "$M/builds/control-dirty"
+  if [ -e "$SN/calls" ]; then echo "WRONG: build-configs called nix:"; cat "$SN/calls"; else echo "no call of the stand-in nix"; fi
+  if [ -e "$M/builds/control-dirty" ]; then echo "WRONG: $M/builds/control-dirty was created"; else echo "no folder control-dirty: nothing was created"; fi
+else
+  echo "COULD NOT RUN: nix on that PATH is '$w', not the stand-in $SN/nix; the control was not run"
+fi
 rm -r -- "${SN:?}"
 ```
 Expected:
 1. `syntax ok`, then `scripts/build-configs.sh | 14 +++++++++-----` and `1 file changed, 9 insertions(+), 5 deletions(-)`.
 2. The seven cases `as expected`. Each build line's URL now ends in `?rev=<the scratch commit>#…`. In `status-fails`, "COULD NOT RUN: git status failed in …" follows git's "fatal: …" line, with no build. In `no-commit`, "COULD NOT RUN: git rev-parse HEAD failed in …" follows git's "fatal: Needed a single revision", with no build. Then PASS "7 cases as expected for build-configs.sh at worktree".
 3. "the stand-in nix comes first on PATH"; then `COULD NOT RUN: the working tree of /home/francois/Devel/nix/dothome is not clean; only a commit is built`, then `as expected`: the tree holds the uncommitted fix and the new test.
-4. "no call of the stand-in nix", then "no folder control-dirty: nothing was created". A WRONG line stops the work (rule 3).
+4. "no call of the stand-in nix", then "no folder control-dirty: nothing was created". A WRONG line stops the work (rule 3). So does "COULD NOT RUN: nix on that PATH is …", printed instead of 3 and 4 when the stand-in is not the `nix` found: the control was not run.
 
 - [ ] **Step 14: Commit the fix and its test; the committed version passes; step 6's control**
+
+Step 6's control comes last, with step 13's stand-in `nix` first on `PATH`: the tree is clean here, so had the refusal of an existing folder regressed, `build-configs.sh` would build dothome outside heavy-job and write into `$M/builds`. The stand-in builds nothing; the lines after the control show whether it was called and whether `$M/builds` changed. The control runs only when the stand-in is the `nix` found on that `PATH`.
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
@@ -1438,12 +1472,25 @@ Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 "$R/scripts/run-check.sh" "$L" "build-configs as committed: the test passes" -- "$R/scripts/test-build-configs.sh" HEAD
-"$R/scripts/run-check.sh" "$L" "control: build-configs refuses an existing folder" --expect 2 --expect-text "exists already; every build gets a new folder" -- "$R/scripts/build-configs.sh" "$M/builds"
+SN=$(mktemp -d) || { echo "COULD NOT RUN: cannot make a folder for the stand-in nix"; exit 2; }
+printf '%s\n' '#!/usr/bin/env bash' 'echo "nix $*" >>"$(dirname "$0")/calls"' 'echo "stand-in nix: nothing built (nix $*)" >&2' 'exit 1' >"$SN/nix"
+chmod 755 "$SN/nix"
+before=$(ls -A "$M/builds")
+w=$(PATH="${SN}:$PATH" bash -c 'command -v nix')
+if [ "$w" = "$SN/nix" ]; then
+  echo "the stand-in nix comes first on PATH"
+  PATH="${SN}:$PATH" "$R/scripts/run-check.sh" "$L" "control: build-configs refuses an existing folder (a stand-in nix first on PATH, which builds nothing)" --expect 2 --expect-text "exists already; every build gets a new folder" -- "$R/scripts/build-configs.sh" "$M/builds"
+  if [ -e "$SN/calls" ]; then echo "WRONG: build-configs called nix:"; cat "$SN/calls"; else echo "no call of the stand-in nix"; fi
+  if [ "$(ls -A "$M/builds")" = "$before" ]; then echo "nothing new in $M/builds"; else echo "WRONG: $M/builds changed; it now holds:"; ls -A "$M/builds"; fi
+else
+  echo "COULD NOT RUN: nix on that PATH is '$w', not the stand-in $SN/nix; the control was not run"
+fi
+rm -r -- "${SN:?}"
 ```
 Expected:
 1. `create mode 100755 scripts/test-build-configs.sh`, and no mode line for `build-configs.sh`, which stays `100755`. Nothing between the porcelain command and `porcelain-end`.
 2. PASS "7 cases as expected for build-configs.sh at HEAD".
-3. `COULD NOT RUN: /home/francois/.local/state/claude-code-plugins-migration/builds exists already; every build gets a new folder`, then `as expected`.
+3. "the stand-in nix comes first on PATH"; then `COULD NOT RUN: /home/francois/.local/state/claude-code-plugins-migration/builds exists already; every build gets a new folder`, then `as expected`; then "no call of the stand-in nix" and "nothing new in /home/francois/.local/state/claude-code-plugins-migration/builds". A WRONG line stops the work (rule 3). So does "COULD NOT RUN: nix on that PATH is …", printed instead of all of this when the stand-in is not the `nix` found: the control was not run.
 
 - [ ] **Step 15: The last commit, built pinned, gives the baseline's two paths; step 8's control (heavy, quick once cached)**
 
