@@ -5,7 +5,10 @@ by section, plus four decisions taken after the review (decisions 8 to 11); writ
 (`eac837d`). Amended 2026-12-13 for security-guidance (facts 15 and 16, decision 12, step 2 items 2, 3 and 5): the
 amendment passed four review rounds and was approved by the user on 2026-12-13 (`b26a941`). Step 2 item 2 then got
 one more report item, asked for by the user on 2026-12-13: new or changed skills, agent prompts, commands and
-hook-injected texts that contradict the user's `CLAUDE.md`.
+hook-injected texts that contradict the user's `CLAUDE.md`. Amended 2026-12-14, as the user decided after the third
+review of the phase 2 plan: in step 2 item 2, which rules the texts are compared with, what is read whole and who
+reads; in step 2 item 5, the log line where the commit review's metrics are read. This form awaits its review and the
+user's approval.
 
 ## Problem
 
@@ -296,11 +299,14 @@ soon after the switch keeps that window short.
    - each plugin's skill names before and after, in particular any superpowers skill that `CLAUDE.md` cites and that
      was renamed or removed between 5.0.5 and the new version;
    - every new or changed skill, agent prompt (`agents/`) or command (`commands/`) of the plugins whose text
-     contradicts a process rule of the user's global `CLAUDE.md`, quoting both texts with their line numbers as read
-     on the day of the report. Agent prompts and commands were added by the user on 2026-12-13, after a reviewer noted
-     that plugins such as plugin-dev, hookify and pr-review-toolkit give Claude process instructions through them.
-     The texts the plugins' hooks inject into the conversation count too (added by the user, 2026-12-13), read at the
-     new revision:
+     contradicts a rule of the user's global `CLAUDE.md`, quoting both texts with their line numbers as read on the
+     day of the report. Every section of `CLAUDE.md` counts, not only the process rules (decided by the user on
+     2026-12-14; the plan's third review named rules outside them that the new texts plausibly touch: heavy jobs and
+     the machine locks, free disk space before a cold build in a new worktree, Python packages from Nix only, a
+     project in git from its first file). Agent prompts and commands were added by the user on 2026-12-13, after a
+     reviewer noted that plugins such as plugin-dev, hookify and pr-review-toolkit give Claude process instructions
+     through them. The texts the plugins' hooks inject into the conversation count too (added by the user,
+     2026-12-13), read at the new revision:
      - explanatory-output-style: the fixed instructions its SessionStart hook adds
        (`hooks-handlers/session-start.sh`);
      - ralph-loop: its Stop hook blocks the stop and sends the user's own prompt back to keep the loop going
@@ -312,6 +318,18 @@ soon after the switch keeps that window short.
        hookify's own;
      - superpowers' SessionStart hook injects a skill, already covered, and security-guidance's texts are handled by
        decision 12.
+     What is read, and by whom (decided by the user on 2026-12-14):
+     - read whole: each skill's `SKILL.md`, each agent prompt, each command, the hook texts above, and a skill's other
+       text files, except huggingface-skills' ones;
+     - huggingface-skills' other skill files (55 files, 11,488 lines when counted on 2026-12-13, mostly references
+       about its own tools) are read where a word search points. A contradiction there worded in a way the search
+       does not catch may be missed;
+     - the scripts of superpowers' skills whose output reaches Claude or its subagents count as texts too, read whole.
+       In 7.1.0 they are executing-plans' `scripts/task-start` and `scripts/task-done`, and
+       subagent-driven-development's `scripts/task-brief`, `scripts/review-package`, `scripts/sdd-repo` and
+       `scripts/sdd-workspace`; for example, `task-brief` lines 210-212 print "Its Global Constraints bind this task";
+     - three ordinary subagents read, not an agent team (the user's choice under `CLAUDE.md`'s "Parallelization"):
+       one for superpowers, one for huggingface-skills, one for the other plugins and the hook texts.
      Examples, read on 2026-12-13 in superpowers `executing-plans` 7.1.0 (also in 6.4.1):
      - "Four things stop you, and only these" and "Conflicts, ambiguities, plan defects — decide them" (lines 43 and
        36), against `CLAUDE.md`'s "Between steps I stop only for a question or a debatable choice", which stops for
@@ -389,9 +407,18 @@ soon after the switch keeps that window short.
          "---structured---" part that is not `<none>`. The dump file alone proves nothing: it is also written when
          the investigation returns nothing and the review falls back.
        - The metrics exist only in the hook's output (`emit_metrics`, then `write_hook_output` in `hooks/_base.py`),
-         not in the plugin's `log.txt`. They are read from Claude Code's debug output (its `--debug-file` option and
-         its "Hooks: Found sync response" lines, read in the program, not run). As a positive control, the metrics of
-         another hook, such as an Edit's, must appear in the same file.
+         not in the plugin's `log.txt`. They are read from Claude Code's debug output (its `--debug-file` option).
+         Claude Code 2.1.337 logs each command hook's result there as a line "Hook <name> (<event>) <outcome>:"
+         followed by the hook's output: its stdout alone when it succeeded with nothing on stderr, otherwise its
+         "stdout:" and "stderr:" parts. It does so whether the hook ran in the foreground, in the background, or in
+         the background with a wake-up (`asyncRewake`), as the commit review does. Nothing is logged for a hook that
+         succeeded with no output, and an output over 4,000,000 characters is replaced by a notice. Read in the
+         program, not run.
+         - The first form of this item named the "Hooks: Found sync response" lines; a hook with a wake-up never
+           reaches them, so a working review would have been reported as failed. Corrected by the user's decision
+           on 2026-12-14, after the third review of the phase 2 plan.
+         - As a positive control, the metrics of another hook, such as an Edit's, must appear in the same file, read
+           the same way.
        - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
          run the inner Claude Code.
      - The finding reaches Claude with the new framing.
