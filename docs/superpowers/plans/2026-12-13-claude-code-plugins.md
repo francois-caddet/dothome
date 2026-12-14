@@ -247,7 +247,9 @@ Steps 9 to 15 ran on 2026-12-14, as given below. Step 11's commit is `9ec4381` a
 
 Steps 16 to 22 fix them in the same way, test first: step 16 adds five cases to the test of `common.sh` and runs it red against `67ba846`, step 17 changes `common.sh` and runs the test green, and step 18 commits both. Step 19 adds a case to the test of `build-configs.sh` and runs it red, step 20 fixes the script and runs the test green, and step 21 commits both. Step 22 builds that commit pinned and compares it with the baseline.
 
-Steps 1 to 15 below are kept as they ran. Steps 1 to 3 give the files as `2cbe5d5` holds them, and steps 9 to 14 the changes that `9ec4381` and `67ba846` hold. The controls of steps 4, 6 and 8 used `2cbe5d5`'s `run-check.sh`, whose `--expect` takes no text: with step 10's `run-check.sh`, those lines stop at its usage check, and steps 11, 13, 14 and 15 give them in the new form.
+Steps 16 to 22 ran on 2026-12-14, as given below. Step 18's commit is `857bb7b` and step 21's `835cae8`. Step 16's red run gave the five cases it lists, and step 19's the one; each test then passed, on the working tree and at `HEAD` (36 and 8 cases). Step 22's pinned build of `835cae8`, in `$M/builds/baseline-pinned-2`, gave the baseline's two paths (`fcaddet: SAME`, `f_caddet: SAME`), and the tree stayed clean. The spec review and the code quality review of steps 16 to 22 found no defect.
+
+Steps 1 to 22 below are kept as they ran. Steps 1 to 3 give the files as `2cbe5d5` holds them, steps 9 to 14 the changes that `9ec4381` and `67ba846` hold, and steps 16 to 21 those that `857bb7b` and `835cae8` hold. The controls of steps 4, 6 and 8 used `2cbe5d5`'s `run-check.sh`, whose `--expect` takes no text: with step 10's `run-check.sh`, those lines stop at its usage check, and steps 11, 13, 14 and 15 give them in the new form.
 
 - [ ] **Step 1: Write `scripts/lib/common.sh`**
 
@@ -1982,7 +1984,13 @@ Expected: the baseline commit `2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8` and the
 
 **Files:** Create `scripts/check-lock-pins.sh`.
 
+**What has run.** Steps 1 and 2 ran on 2026-12-14. Step 1 wrote `scripts/check-lock-pins.sh` with one more line after its loop, `[ "$checks" -gt 0 ] || could_not_run "no expectation given"`. In step 2, six controls gave what they expected, and "control: no expectation" came back NOT AS EXPECTED: the script stopped at its usage check, with COULD NOT RUN "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)", and never reached that line. No call can reach it: the usage check requires at least two arguments, the first is the lock file, and the loop counts each remaining argument before its `case`, where an unknown one stops the script, so `checks` is at least 1 when the loop ends. The user decided to drop the line. Dropping it changes the outcome of no call; the usage check is the one guard against a PASS with nothing checked, and step 2's control now tests it. Steps 3 and 4 did not run, and nothing was committed.
+
+So Task 2 starts again from step 1, which writes the script below over the untracked file of that run. The run's NOT AS EXPECTED stays in the log as a record.
+
 - [ ] **Step 1: Write `scripts/check-lock-pins.sh`**
+
+The file is there from the first run, untracked. Read it with the Read tool, then write the block below with the Write tool, which replaces the whole file: the Write tool's description says that it refuses to overwrite a file that was not read first.
 
 ```bash
 #!/usr/bin/env bash
@@ -2128,10 +2136,16 @@ while [ $# -gt 0 ]; do
     *) could_not_run "unknown expectation $opt" ;;
   esac
 done
-[ "$checks" -gt 0 ] || could_not_run "no expectation given"
 if [ "$problems" -eq 0 ]; then pass "$checks expectation(s) hold in $lock"; fi
 fail "$problems of $checks expectation(s) do not hold in $lock"
 ```
+
+Then check that the old file is gone and that nothing was appended:
+```bash
+R=/home/francois/Devel/nix/dothome; K="$R/scripts/check-lock-pins.sh"
+wc -l <"$K"; grep -c 'no expectation given' "$K"; git -C "$R" status --porcelain -- scripts/; echo "porcelain-end"
+```
+Expected: `145`, then `0`, then `?? scripts/check-lock-pins.sh` and `porcelain-end`. 291 lines would mean that the block went after the old file, and 146 lines with a count of 1 that the old file is still there: either stops the work (rule 3).
 
 - [ ] **Step 2: Controls against today's dothome lock**
 
@@ -2144,7 +2158,7 @@ K="$R/scripts/check-lock-pins.sh"
 "$R/scripts/run-check.sh" "$L" "control: nixvim does not follow nixpkgs" --expect 1 --expect-text "WRONG: nixvim/nixpkgs is node" -- "$K" "$R/flake.lock" --same nixvim/nixpkgs=nixpkgs
 "$R/scripts/run-check.sh" "$L" "control: nixpkgs is a flake" --expect 1 --expect-text "WRONG: nixpkgs is locked as a flake" -- "$K" "$R/flake.lock" --not-flake nixpkgs
 "$R/scripts/run-check.sh" "$L" "control: not a lock file" --expect 2 --expect-text "is not a flake lock file" -- "$K" /etc/hostname --absent x
-"$R/scripts/run-check.sh" "$L" "control: no expectation" --expect 2 --expect-text "no expectation given" -- "$K" "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "control: no expectation stops at the usage check" --expect 2 --expect-text "usage: check-lock-pins.sh LOCKFILE EXPECTATION..." -- "$K" "$R/flake.lock"
 mkdir "$M/work/bin-without-nix"
 for t in bash dirname basename mktemp sed chmod rm; do ln -s "/run/current-system/sw/bin/$t" "$M/work/bin-without-nix/$t"; done
 "$R/scripts/run-check.sh" "$L" "control: without jq and nix, a check that would FAIL says COULD NOT RUN" --expect 2 --expect-text "cannot get jq with nix shell" -- env PATH="$M/work/bin-without-nix" "$K" "$R/flake.lock" --rev nixpkgs=0000000000000000000000000000000000000000
@@ -2153,7 +2167,9 @@ rm -r "$M/work/bin-without-nix"
 Expected:
 1. The first: PASS, 8 expectations.
 2. The next three: FAIL, `as expected`.
-3. The next two: COULD NOT RUN "/etc/hostname is not a flake lock file", then COULD NOT RUN "no expectation given", each then `as expected`.
+3. The next two:
+   - jq's line `jq: parse error: Invalid numeric literal at line 2, column 0`, then COULD NOT RUN "/etc/hostname is not a flake lock file", then `as expected`;
+   - COULD NOT RUN "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)", then `as expected`: the usage check stops a call with the lock file alone.
 4. The last control: an indented line ending in `nix: command not found`, then `COULD NOT RUN: cannot get jq with nix shell …`, then `as expected`. With nix on PATH the same arguments give the `wrong rev` FAIL of item 2: a missing tool is never read as FAIL.
 
 - [ ] **Step 3: Planted locks for `--unchanged-since` and `--unpinned`**
