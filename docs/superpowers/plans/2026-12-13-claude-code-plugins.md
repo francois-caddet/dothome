@@ -1236,7 +1236,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 chmod 755 "$R/scripts/test-build-configs.sh"
 git -C "$R" diff --quiet HEAD -- scripts/build-configs.sh scripts/lib/common.sh && echo "build-configs.sh and common.sh in the working tree are those of HEAD"
 git -C "$R" diff "$FIRST" HEAD -- scripts/build-configs.sh | grep '^[-+]'
-"$R/scripts/run-check.sh" "$L" "red: build-configs at HEAD builds a changed tree and passes a failing git status" --expect 1 --expect-text "5 of 7 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails no-commit" -- "$R/scripts/test-build-configs.sh" HEAD
+"$R/scripts/run-check.sh" "$L" "red: build-configs at HEAD builds a changed tree, passes a failing git status, and on a HEAD with no commit makes its folder and names no cause" --expect 1 --expect-text "5 of 7 cases not as expected for build-configs.sh at HEAD: edit commit system-edit status-fails no-commit" -- "$R/scripts/test-build-configs.sh" HEAD
 ```
 Expected:
 1. "build-configs.sh and common.sh in the working tree are those of HEAD", then four lines: `--- a/scripts/build-configs.sh`, `+++ b/scripts/build-configs.sh`, the old source line after a `-`, and the checked one after a `+`. Anything else stops the work (rule 3): the red run would not test the code the fix changes.
@@ -1293,7 +1293,7 @@ Then:
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 bash -n "$R/scripts/build-configs.sh" && echo "syntax ok"
 git -C "$R" diff --stat -- scripts/build-configs.sh
-"$R/scripts/run-check.sh" "$L" "build-configs (working tree): every nix call builds the recorded commit; a failing git status is COULD NOT RUN" -- "$R/scripts/test-build-configs.sh" worktree
+"$R/scripts/run-check.sh" "$L" "build-configs (working tree): every nix call builds the recorded commit; a failing git status and a HEAD with no commit are COULD NOT RUN" -- "$R/scripts/test-build-configs.sh" worktree
 "$R/scripts/run-check.sh" "$L" "control: build-configs refuses a dirty tree" --expect 2 --expect-text "is not clean; only a commit is built" -- "$R/scripts/build-configs.sh" "$M/builds/control-dirty"
 if [ -e "$M/builds/control-dirty" ]; then echo "WRONG: $M/builds/control-dirty was created"; else echo "no folder control-dirty: nothing was created"; fi
 ```
@@ -1570,7 +1570,9 @@ feat(scripts): check-lock-pins, where a flake.lock pins its inputs
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 ---
 
@@ -1795,7 +1797,9 @@ feat(scripts): compare-plugins, file-by-file comparison of plugin folders
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 ---
 
@@ -1966,7 +1970,9 @@ feat(scripts): plugin-details, capture and compare plugin component inventories
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 ---
 
@@ -2123,7 +2129,9 @@ feat(scripts): check-claude-install, where Claude Code comes from
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 ---
 
@@ -2220,7 +2228,9 @@ stays unpinned and `nix flake update <name>` moves one input.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 7: Control: `nix flake update` moves one input and only that one (in a throwaway clone)**
 
@@ -2360,7 +2370,9 @@ test(claude-code): the ralph-loop patch test, before the patch
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 5: Write `claude-code/ralph-loop.nix`**
 
@@ -2391,6 +2403,7 @@ runCommand "claude-plugin-ralph-loop" { } ''
 
 - [ ] **Step 6: Green (heavy, small builds, background)**
 
+The test reads `claude-code/ralph-loop.nix` by its path, and dothome's lock through `getFlake` with no `?rev=`, from the working tree, so it runs before the derivation is committed (step 7).
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 /home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: ralph-loop patch test (five small builds)" --eta 5 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 7: the ralph-loop patch test" -- "$R/scripts/test-ralph-loop-patch.sh"
@@ -2413,7 +2426,9 @@ unpatched (design, decision 8).
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 - [ ] **Step 8: Mutation: with the guard TEMPORARILY disabled, the test must go red**
 
@@ -2564,6 +2579,7 @@ Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 ---
 
@@ -2832,6 +2848,7 @@ Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
 EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
+Expected: nothing between the porcelain command and `porcelain-end`.
 
 ---
 
