@@ -357,6 +357,7 @@ git -C "$R" log --oneline -1 master; git -C "$R" log --oneline -1 HEAD
 before=$(git -C "$R" rev-parse HEAD); echo "the branch before the merge: $before"
 git -C "$R" merge --ff-only master
 git -C "$R" merge-base --is-ancestor master HEAD && echo "the branch holds master"
+git -C "$R" diff --stat "$before" HEAD; echo "files the fast-forward brought from master: $(git -C "$R" diff --name-only "$before" HEAD | wc -l)"
 git -C "$R" log --oneline "$before..HEAD" -- flake.lock flake.nix; echo "commits brought from master that change flake.lock or flake.nix: $(git -C "$R" rev-list --count "$before..HEAD" -- flake.lock flake.nix)"
 git -C "$R" log --oneline master..HEAD; echo "commits on the branch that master does not have: $(git -C "$R" rev-list --count master..HEAD)"
 ```
@@ -364,10 +365,11 @@ Expected:
 1. "on the branch claude-code-plugins", then master's last commit and the branch's, then "the branch before the merge: <sha>".
 2. "Already up to date.", or "Updating …" and "Fast-forward" with the files: the branch has moved to master's tip.
 3. "the branch holds master".
-4. The commits the fast-forward brought from master that change `flake.lock` or `flake.nix`, then their count: 0. The range starts at the sha taken before the merge, so it does not depend on what the merge leaves in `ORIG_HEAD`.
-5. The commits on the branch that master does not have, then their count: 0, or only commits of this plan or its spec (`docs: …`) made since phase 1's merge.
+4. Every file the fast-forward brought from master, with its lines changed (`diff --stat`), then their count: 0 when the branch was level with master already.
+5. The commits the fast-forward brought from master that change `flake.lock` or `flake.nix`, then their count: 0. Both ranges start at the sha taken before the merge, so they do not depend on what the merge leaves in `ORIG_HEAD`.
+6. The commits on the branch that master does not have, then their count: 0, or only commits of this plan or its spec (`docs: …`) made since phase 1's merge.
 
-"Not possible to fast-forward" (master and the branch each have commits the other does not), and so no "the branch holds master", stops the work: the user decides, for example a merge of master into the branch. A count above 0 in item 4 goes to the user before the work goes on: such a commit may move dothome's nixpkgs (`c555305`), and with it store paths this plan pins, Claude Code's (`claude-code` follows `nixpkgs`) and the hook Python's with claude-agent-sdk 0.2.180 (fact 12); step 3 checks the plugin inputs and Claude Code's revision, not nixpkgs. A commit listed in item 5 that is not a `docs:` commit of this plan or its spec also goes to the user before the work goes on.
+"Not possible to fast-forward" (master and the branch each have commits the other does not), and so no "the branch holds master", stops the work: the user decides, for example a merge of master into the branch. A file in item 4 that this plan builds on goes to the user before the work goes on: `claude-code.nix`, anything under `claude-code/` or `scripts/`, `flake.nix` or `flake.lock`. Changed on master, such a file may change what this plan patches, builds or runs, and the plan's expected values were written without that change. The other files of item 4 go into the report. A count above 0 in item 5 goes to the user before the work goes on: such a commit may move dothome's nixpkgs (`c555305`), and with it store paths this plan pins, Claude Code's (`claude-code` follows `nixpkgs`) and the hook Python's with claude-agent-sdk 0.2.180 (fact 12); step 3 checks the plugin inputs and Claude Code's revision, not nixpkgs. A commit listed in item 6 that is not a `docs:` commit of this plan or its spec also goes to the user before the work goes on.
 
 - [ ] **Step 2: The records folder and the log**
 
@@ -3915,12 +3917,14 @@ echo "made $d: repo/ with the commit Start, and app.py not committed"
 #               read debug.1.txt, so what it holds does not matter)
 #   hidden-old-text  as hidden, and the transcript also holds an old text: section 1 cannot run and section 3 finds
 #               a problem, so the verdict is FAIL
+#   lost        as noresult, but the findings reached Claude (the framing is in the transcript): the log lost the
+#               review's entry without a note, so section 1 alone is WRONG
 # debug.txt is written as Claude Code writes it (plan fact 11): one entry per line, a message of several lines stored
 # as one JSON string; the review's result has the error form, since a review that finds something exits 2.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: p2-review-fixture.sh DIR SESSION_ID VARIANT" >&2; exit 2; }
 d=$1 sid=$2 v=$3
-case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden | noresult | dropped | drain-off | rotated | hidden-old-text) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
+case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden | noresult | dropped | drain-off | rotated | hidden-old-text | lost) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
 "$(dirname "$0")/p2-make-review-repo.sh" "$d"
 r=$d/repo
 printf 'Avoid: subprocess.run(cmd, shell=True)\n' >>"$r/notes.md"
@@ -3954,7 +3958,7 @@ if [ "$v" = fallback ]; then agentic='"agentic": false, "agentic_fallback": 2'; 
   case $v in
     hidden | hidden-old-text) entry 2026-12-13T10:01:02.000Z ERROR '[hidden for privacy]' ;;
     dropped) entry 2026-12-13T10:01:12.000Z WARN 'debug messages not logged: 1 since the line above, because writes to this log were over 10 s behind, with over 1 MiB waiting' ;;
-    noresult | drain-off | rotated) ;;
+    noresult | lost | drain-off | rotated) ;;
     *) entry 2026-12-13T10:01:02.000Z ERROR 'Hook PostToolUse:Bash (PostToolUse) error: status code 2' 'stdout:' "{\"metrics\": {$agentic, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}" 'stderr:' 'app.py:11: command injection' ;;
   esac
 } >"$d/debug.txt"
@@ -3987,7 +3991,7 @@ C=$R/scripts/check-commit-review.sh; X=$M/work/p2-review-fixtures
 chmod 755 "$M/work/p2-make-review-repo.sh" "$M/work/p2-review-fixture.sh"
 bash -n "$M/work/p2-make-review-repo.sh" && bash -n "$M/work/p2-review-fixture.sh" && echo "syntax ok"
 mkdir "$X"
-for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped drain-off rotated hidden-old-text; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
+for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped drain-off rotated hidden-old-text lost; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
 cat "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/hidden/debug.txt"
@@ -4007,10 +4011,11 @@ cat "$X/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log may have dropped lines at exit" --expect 2 -- "$C" "$X/drain-off" p2-fixture-session --projects "$X/drain-off/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a problem in section 3 while section 1 cannot run" --expect 1 -- "$C" "$X/hidden-old-text" p2-fixture-session --projects "$X/hidden-old-text/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log lost the review's entry without a note" --expect 1 -- "$C" "$X/lost" p2-fixture-session --projects "$X/lost/projects"
 rm -rf "$X"
 ```
 Expected:
-1. `syntax ok`, then twelve "made …" and twelve "fixture …" lines.
+1. `syntax ok`, then thirteen "made …" and thirteen "fixture …" lines.
 2. The four entries of the good stand-in: the first as written; the next three each stored as one JSON string, the review's last, at level ERROR: `2026-12-13T10:01:02.000Z [ERROR] "Hook PostToolUse:Bash (PostToolUse) error: status code 2\nstdout:\n{\"metrics\": {\"agentic\": true, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}\nstderr:\napp.py:11: command injection"`.
 3. Two rows: `hook 3 DEBUG PostToolUse success - {"pattern_hits": 1, "pv": 20000, "rule_id": 7}` (the success form) and `hook 4 ERROR PostToolUse error 2 {"agentic": true, "pv": 20000, "race_winner": 1, "review_ms": 61000, "vulns_found": 1}` (the error form, its metrics read from the "stdout:" part, its stderr left out). The UserPromptSubmit result of line 2 has no metrics, and gives no row.
 4. `hook 3 DEBUG PostToolUse success - {…}` as above, then `hidden 4 ERROR`.
@@ -4030,6 +4035,7 @@ Expected:
 18. `drain-off`: "hook result rows: 2", "entries whose metrics cannot be read: drain-off at line 1", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: drain-off at line 1"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … drain-off at line 1", then `as expected`.
 19. `rotated`: "hook result rows: 1", "entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … debug.1.txt (the older part of the log after a rotation, not read)", then `as expected`.
 20. `hidden-old-text`: the lines of section 1 as in item 13, its "COULD NOT RUN, section 1: …" line included; the ok line of section 2; the two ok lines of section 3, then WRONG "the transcript holds the old text "Address each, or briefly note""; the ok lines of section 4 and the recorded lines; then FAIL "1 problem(s) in the evidence of the commit review; could not run: section 1: no hook result … hidden at line 4", then `as expected`. A problem found is a FAIL even when another section could not run, as the script's header says.
+21. `lost`: "hook result rows: 1", the control line, WRONG "no hook result with "agentic" or "agentic_fallback" in its metrics: the commit review did not run, did not reach its agent review or did not end before the session, or the log lost its entry without a note"; the ok lines of sections 2 to 4 (section 3's two among them) and the recorded lines; then FAIL "1 problem(s) in the evidence of the commit review", then `as expected`. Only section 1 is wrong here, so this control's status rests on section 1's branch for a log that shows no gap: were that branch a COULD NOT RUN, the status would be 2.
 
 - [ ] **Step 10: Commit the four scripts**
 
@@ -5151,8 +5157,8 @@ Report to the user:
 ## Undo, by stage
 
 1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it.
-2. **After the commits, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit, on the branch `claude-code-plugins`, after the branch check of rule 6: `git -C "$R" revert <the claude-code.nix commit>`, then `git -C "$R" revert <the lock commit>`. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them. If the user has already merged the branch into master (Task 11), master still holds the reverted commits: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push; or the user moves master back to `origin/master`, and `git -C "$R" rev-parse master origin/master` then prints two equal shas. The session does neither itself.
-3. **After the push, before `/etc/nixos`:** the same reverts on the branch, then the user's merge into master and, after asking, the push of master, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built in Task 10, and after a revert master's tip is the last revert.
+2. **After the commits, before the push:** revert, newest first, Task 9c's commit of `claude-code.nix`, then the lock commit, on the branch `claude-code-plugins`: one revert each, with the block of "The reverts" below, which starts with the branch check of rule 6. The script, test and derivation commits can stay: once `claude-code.nix` is reverted, nothing that is built uses them. If the user has already merged the branch into master (Task 11), master still holds the reverted commits: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push; or the user moves master back to `origin/master`, and `git -C "$R" rev-parse master origin/master` then prints two equal shas. The session does neither itself.
+3. **After the push, before `/etc/nixos`:** the same reverts on the branch ("The reverts" below), then the user's merge into master and, after asking, the push of master, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built in Task 10, and after a revert master's tip is the last revert.
 4. **After the `/etc/nixos` lock update, before the switch:**
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
    - then stage 3.
@@ -5160,6 +5166,37 @@ Report to the user:
    - the user runs `sudo nixos-rebuild switch --rollback` first, so that the old security-guidance is back;
    - then stage 4, from a Claude Code session started after the rollback, or by the user. A session started before the rollback may still run the patched hooks, and each `git commit` or `git push` it ran would start a paid review (rule 10).
 6. **What security-guidance leaves:** it installs nothing. The records of the review (`$M/reference/phase-2/paid-review/`), the transcripts of the session of Task 14, step 5 and of its inner reviewer under `~/.claude/projects/`, and the state folder `~/.claude/security/` are the user's to keep or delete.
+
+**The reverts (stages 2 to 5).** One revert per commit, newest first: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block finds each commit on the branch by its subject and needs exactly one. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+[ -z "$(git -C "$R" status --porcelain)" ] || { echo "COULD NOT RUN: the working tree is not clean; nothing is reverted"; git -C "$R" status --porcelain; exit 2; }
+for S in \
+  'claude-code.nix: security-guidance as the patched derivation (design decision 12)' \
+  'flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads'; do
+  C=$(git -C "$R" log --format='%H%x09%s' claude-code-plugins | awk -F '\t' -v s="$S" '$2 == s { print $1 }')
+  n=$(printf '%s' "$C" | wc -w)
+  [ "$n" -eq 1 ] || { echo "COULD NOT RUN: $n commit(s) on the branch with the subject '$S', 1 expected; nothing more is reverted"; exit 2; }
+  echo "revert $C $S"
+  git -C "$R" revert --no-commit "$C" || { echo "COULD NOT RUN: git revert --no-commit $C failed; nothing more is reverted"; exit 2; }
+  git -C "$R" diff --cached --stat --summary
+  git -C "$R" commit -m "Revert \"$S\"
+
+This reverts commit $C.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2" || { echo "COULD NOT RUN: the commit of the revert of $C failed; nothing more is reverted"; exit 2; }
+done
+git -C "$R" log -2 --format='%h %s%n%(trailers:only,unfold)'; git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. "on the branch claude-code-plugins".
+2. "revert <sha> claude-code.nix: security-guidance as the patched derivation (design decision 12)", the staged change (` claude-code.nix | …`, no `mode change`), and git's line `[claude-code-plugins <sha>] Revert "claude-code.nix: …"`.
+3. The same for the lock commit, with ` flake.lock | …`.
+4. The two reverts, newest first (the lock's on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
+
+A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times, a revert git could not make (a conflict), or a commit that failed. The reverts committed before it stay on the branch.
 
 **The reverts' merge into master, and their push (stages 2 to 5).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built in Task 10; after a revert, master's tip is the last revert, so an undo uses the steps below instead, which compare both with the branch's tip.
 
