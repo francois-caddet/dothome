@@ -5002,7 +5002,19 @@ Expected:
 
 ### Task 13: The user's switch (spec item 3). **GATE: the user runs it**
 
-- [ ] **Step 1: Ask the user to run, in a terminal:**
+- [ ] **Step 1: Record the system profile, then ask for the switch**
+
+First record the generation the system profile points to, which an undo checks its rollback against ("The rollback's checks" in "Undo, by stage"):
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; P=/nix/var/nix/profiles
+r=$(readlink "$P/system"); [ -n "$r" ] || { echo "COULD NOT RUN: $P/system is not a link; nothing is recorded"; exit 2; }
+echo "$r" > "$M/builds/phase-2-system/profile-before-switch"; echo "system profile before the switch: $r"
+hi=$(find "$P" -maxdepth 1 -name 'system-*-link' -printf '%f\n' | sed -nE 's/^system-([0-9]+)-link$/\1/p' | sort -n | tail -1); [ -n "$hi" ] || { echo "COULD NOT RUN: no system-<N>-link in $P"; exit 2; }
+if [ "$r" = "system-$hi-link" ]; then echo "it is the highest generation: a rollback after the switch goes back to it"; else echo "NOTE: the highest generation is system-$hi-link, not $r: a rollback after the switch would go to system-$hi-link"; fi
+```
+Expected: "system profile before the switch: system-<N>-link", then "it is the highest generation: a rollback after the switch goes back to it". A COULD NOT RUN stops the work (rule 3). A NOTE is told to the user with the request for the switch below: an undo's rollback would then not go back to that generation, so "The rollback's checks" would stop it, and the way back would be the explicit switch they describe.
+
+Then ask the user to run, in a terminal:
 
 `sudo nixos-rebuild switch --flake /etc/nixos#nixos-framework-desktop`
 
@@ -5180,8 +5192,8 @@ An undo before Task 11, the user's merge, needs no revert: master never received
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
    - then stage 3.
 5. **After the switch:**
-   - the user runs `sudo nixos-rebuild switch --rollback` first, so that the old security-guidance is back;
-   - then stage 4, from a Claude Code session started after the rollback, or by the user. A session started before the rollback may still run the patched hooks, and each `git commit` or `git push` it ran would start a paid review (rule 10).
+   - the user runs `sudo nixos-rebuild switch --rollback` first, so that the old security-guidance is back, asked for and then checked as "The rollback's checks" below say; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13;
+   - then stage 4, from a Claude Code session started after the rollback (or after the explicit switch "The rollback's checks" describe), or by the user. A session started before the rollback or the explicit switch may still run the patched hooks, and each `git commit` or `git push` it ran would start a paid review (rule 10).
 6. **What security-guidance leaves:** it installs nothing. The records of the review (`$M/reference/phase-2/paid-review/`), the transcripts of the session of Task 14, step 5 and of its inner reviewer under `~/.claude/projects/`, and the state folder `~/.claude/security/` are the user's to keep or delete.
 
 **Master back to GitHub's master (stage 2).** Before the session proposes the move, the block checks four things:
@@ -5228,6 +5240,39 @@ echo "master: $main"; echo "GitHub's master, as fetched: $gh"; echo "GitHub's ma
 if [ "$main" = "$gh" ] && [ "$main" = "$rec" ]; then echo "master is back at GitHub's master, as before the merge"; else echo "DIFFERENT: master is not GitHub's master as recorded before the merge"; exit 1; fi
 ```
 Expected: the three shas are the same, then "master is back at GitHub's master, as before the merge". DIFFERENT stops the undo and goes to the user.
+
+**The rollback's checks (stage 5).** `sudo nixos-rebuild switch --rollback` runs `nix-env --rollback` on the system profile, which goes to the highest generation below the current one, not to a recorded one. So before asking for it, the running system and the system profile must be the generation Task 13 made, and the generation below it must be the one Task 13, step 1 recorded:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; S=/run/current-system; P=/nix/var/nix/profiles; F=$M/builds/phase-2-system/system.path; FR=$M/builds/phase-2-system/profile-before-switch
+built=$(cat "$F" 2>/dev/null); [ -n "$built" ] || { echo "COULD NOT RUN: no $F"; exit 2; }
+rec=$(cat "$FR" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no $FR (Task 13, step 1 records it)"; exit 2; }
+cur=$(readlink -f "$S"); echo "running: $cur"; echo "built at Task 12: $built"
+[ "$cur" = "$built" ] || { echo "STOP: the running system is not the one Task 13 switched to; no rollback is asked for"; exit 1; }
+echo "the running system is the one Task 13 switched to"
+curl=$(readlink "$P/system"); cn=${curl#system-}; cn=${cn%-link}
+case $cn in ''|*[!0-9]*) echo "COULD NOT RUN: $P/system is '$curl', not system-<N>-link"; exit 2 ;; esac
+[ "$(readlink -f "$P/system")" = "$built" ] || { echo "STOP: the system profile ($curl) is not the generation Task 13 made; no rollback is asked for"; exit 1; }
+t=$(find "$P" -maxdepth 1 -name 'system-*-link' -printf '%f\n' | sed -nE 's/^system-([0-9]+)-link$/\1/p' | awk -v c="$cn" '$1 < c' | sort -n | tail -1)
+if [ -n "$t" ]; then to="system-$t-link"; else to="no older generation"; fi; echo "system profile: $curl; the rollback would go to: $to; recorded before Task 13: $rec"
+[ "$to" = "$rec" ] || { echo "STOP: the rollback would not go back to the generation recorded before Task 13; no rollback is asked for"; exit 1; }
+echo "the rollback goes back to the generation recorded before Task 13"
+```
+Expected: the two paths are the same, then "the running system is the one Task 13 switched to", then the profile line with the rollback going to the recorded generation, then "the rollback goes back to the generation recorded before Task 13". A STOP or COULD NOT RUN goes to the user (rule 3), and no rollback is asked for: after another switch, a `nixos-rebuild boot`, an earlier rollback or a garbage collection of old generations, the rollback would not go back to the system this plan started from, or would fail. If the recorded generation still exists (`ls /nix/var/nix/profiles`), the user may instead switch to it explicitly, in a terminal, where `<N>` is the number in the recorded `system-<N>-link`:
+
+1. `sudo nix-env -p /nix/var/nix/profiles/system --switch-generation <N>`
+2. `sudo systemd-run -E LOCALE_ARCHIVE -E NIXOS_INSTALL_BOOTLOADER=0 -E NIXOS_NO_CHECK --collect --no-ask-password --quiet --service-type=exec --unit=nixos-rebuild-switch-to-configuration --wait --verbose --output=cat /nix/var/nix/profiles/system-<N>-link/bin/switch-to-configuration switch`
+
+The second command activates that generation the way `nixos-rebuild switch` does (nixos-rebuild-ng 27.05, `nixos_rebuild/nix.py`: the prefix at lines 39 to 54, the call at lines 756 to 790, with `--wait --verbose --output=cat` because this systemd is 262). The activation runs in its own transient unit, so closing the terminal or pressing Ctrl-C ends only the command that waits, not the activation. Under `sudo`, `-E LOCALE_ARCHIVE` and `-E NIXOS_NO_CHECK` take their values from the environment `sudo` gives systemd-run, the same one `sudo nixos-rebuild` would pass on, and `NIXOS_INSTALL_BOOTLOADER=0` is the value nixos-rebuild sets. If the activation is interrupted anyway, running the second command again before any reboot finishes it: switch-to-configuration keeps the units it still has to start, restart and reload in `/run/nixos/start-list`, `restart-list` and `reload-list`, reads them again when it starts, and deletes each list once its jobs are done (nixpkgs, `pkgs/by-name/sw/switch-to-configuration-ng/src/main.rs`); a reboot empties `/run`. The user decides and runs both commands; the session never does. The check after the rollback below applies to them as well.
+
+Then ask: "Please run `sudo nixos-rebuild switch --rollback` in a terminal, and tell me when it is done." Wait for the user, then check:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; S=/run/current-system; P=/nix/var/nix/profiles; F=$M/builds/phase-2-system/profile-before-switch
+rec=$(cat "$F" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no $F (Task 13, step 1 records it)"; exit 2; }
+now=$(readlink "$P/system"); cur=$(readlink -f "$S"); want=$(readlink -f "$P/$rec")
+echo "system profile now: $now"; echo "system profile before Task 13: $rec"; echo "running: $cur"; echo "that generation's system: $want"
+if [ "$now" = "$rec" ] && [ "$cur" = "$want" ]; then echo "the system is back at the generation it ran before Task 13"; else echo "DIFFERENT: the system is not back at the generation recorded before Task 13"; exit 1; fi
+```
+Expected: the same profile link twice and the same path twice, then "the system is back at the generation it ran before Task 13". DIFFERENT stops the undo and goes to the user.
 
 **The reverts (stages 2 to 5).** One revert per commit, newest first: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block first finds every commit on the branch by its subject, and needs exactly one for each: a subject found 0 or 2 times stops it before anything is reverted. Only then does it revert them, in the list's order. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
 ```bash
