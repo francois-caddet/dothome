@@ -12,13 +12,21 @@
 WORK=""
 _verdict=""
 _signal=""
+_misplaced=""
 
 _on_exit() {
   local status=$?
+  # From here a USR1 (see below) only marks the cause: its own trap would end this one before the scratch folder is
+  # removed.
+  trap '_misplaced=1' USR1
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
     # u+rwX, not only u+w: a folder left without search permission is entered too, so it can be removed.
     chmod -R u+rwX "$WORK" 2>/dev/null || true
     rm -rf -- "$WORK" || true
+  fi
+  if [ -n "$_misplaced" ]; then
+    echo "COULD NOT RUN: $(basename "$0") stopped: a verdict was given in a subshell or a pipeline" >&2
+    exit 2
   fi
   if [ -n "$_signal" ]; then
     echo "COULD NOT RUN: $(basename "$0") stopped by SIG$_signal before reaching a verdict" >&2
@@ -35,19 +43,31 @@ trap _on_exit EXIT
 trap '_on_signal HUP' HUP
 trap '_on_signal INT' INT
 trap '_on_signal TERM' TERM
+# A verdict given in a subshell or a pipeline sends USR1 to the script's own shell (see _verdict_here), which then stops
+# in COULD NOT RUN. The subshell's own exit cannot stop it where its status is not checked: in a condition
+# (if v=$(...), ... || true), after local, or in an argument.
+trap '_misplaced=1; exit 2' USR1
 set -euo pipefail
 
 # A verdict counts only in the script's own shell. In a subshell or a pipeline its exit would end that part alone and
-# the script would go on, so there it is COULD NOT RUN, which names the verdict it would have given.
+# the script would go on, so there it is COULD NOT RUN, which names the verdict it would have given, and USR1 stops the
+# script's own shell (see its trap above).
 _verdict_here() {
   if [ "$BASHPID" != "$$" ]; then
     echo "COULD NOT RUN: verdict in a subshell or a pipeline, which cannot end $(basename "$0"): $*" >&2
+    kill -s USR1 "$$" 2>/dev/null || true
     exit 2
   fi
 }
 pass() { _verdict_here "PASS: $*"; _verdict=pass; echo "PASS: $*"; exit 0; }
 fail() { _verdict_here "FAIL: $*"; _verdict=fail; echo "FAIL: $*"; exit 1; }
 could_not_run() { _verdict_here "COULD NOT RUN: $*"; _verdict=could-not-run; echo "COULD NOT RUN: $*" >&2; exit 2; }
+# bash cannot trap a signal that was ignored when it started. Without the USR1 trap, a verdict given in a subshell could
+# not stop the script, so the script does not run.
+case $(trap -p USR1) in
+  *_misplaced=1*) ;;
+  *) could_not_run "SIGUSR1 is ignored in this shell, so a verdict given in a subshell could not stop $(basename "$0")" ;;
+esac
 
 # The script's path, and the root of this repository, two folders above this file's. Their cds are checked by hand
 # (see the top of this file).

@@ -30,6 +30,11 @@
 #                 is missing
 #   signal-hup, signal-int, signal-term  the signal ends the script in COULD NOT RUN, naming it
 #   subshell-verdict, pipeline-verdict  a verdict there is COULD NOT RUN, and the script does not go on
+#   cond-pass, cond-fail, cond-cnr  pass, fail or could_not_run given inside a condition (if v=$(...)), where set -e
+#                 does not see the subshell's status: COULD NOT RUN, which says so, and the script does not go on
+#   late-verdict  a verdict given in a background job while the exit trap removes the scratch folder: the folder is
+#                 still removed, and the script ends in COULD NOT RUN, which says so
+#   usr1-ignored  a script started with SIGUSR1 ignored, which bash cannot trap then: COULD NOT RUN, naming it
 #   trap-first    an exit right after common.sh's "set -euo pipefail" (planted in a copy), in a script that loads it
 #                 with the source line below, is COULD NOT RUN
 #   folder-unknown, root-unknown  common.sh cannot find the script's folder, or the root of the repository: COULD NOT
@@ -37,8 +42,9 @@
 #   source-lint   every script of scripts/ that sources lib/common.sh does it with the source line below
 #   empty-names, empty-names-file  expand_names with no name at all is COULD NOT RUN
 # PASS when every case gives its expected result; FAIL names the others. COULD NOT RUN when a case cannot be set up,
-# and for a signal case whose signal is ignored in this shell (started with nohup, or as a background job of a
-# non-interactive shell): the script under test could not trap it.
+# for a signal case whose signal is ignored in this shell (started with nohup, or as a background job of a
+# non-interactive shell), and for the cond cases and late-verdict when SIGUSR1 is: the script under test could not
+# trap it.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 # shellcheck disable=SC2016
@@ -331,6 +337,48 @@ run_script
 want 2 "COULD NOT RUN: verdict in a subshell or a pipeline, which cannot end x.sh: PASS: inside a pipeline"
 ! grep -qF "went on" "$d/out" || wrong+="; the script went on"
 end pipeline-verdict
+
+cond_case() {  # NAME VERDICT WORD: VERDICT given inside a condition, where set -e does not see its subshell's status
+  begin "$1"
+  if ignored USR1; then could_not_run "case $1: SIGUSR1 is ignored in this shell, so the script under test cannot trap it"; fi
+  script "if v=\$($2 \"inside a condition\"); then echo \"went on: then\"; else echo \"went on: else\"; fi; fail \"the script went on after a verdict in a condition\""
+  run_script
+  want 2 "COULD NOT RUN: x.sh stopped: a verdict was given in a subshell or a pipeline"
+  grep -qF "which cannot end x.sh: $3: inside a condition" "$d/out" || wrong+="; no refusal naming $3"
+  ! grep -qF "went on" "$d/out" || wrong+="; the script went on"
+  end "$1"
+}
+cond_case cond-pass pass PASS
+cond_case cond-fail fail FAIL
+cond_case cond-cnr could_not_run "COULD NOT RUN"
+
+begin late-verdict
+if ignored USR1; then could_not_run "case late-verdict: SIGUSR1 is ignored in this shell, so the script under test cannot trap it"; fi
+# In x.sh a function chmod stands in for the chmod that the exit trap runs before it removes the scratch folder: it lets
+# the background job give its verdict while the exit trap runs, and waits for that job.
+script 'make_workdir; echo "$WORK" >"$1"
+( for i in $(seq 100); do if [ -e "$WORK/cleaning" ]; then pass "late, in the background"; fi; sleep 0.05; done; echo "the exit trap did not start within 5 s" ) &
+bg=$!
+chmod() { : >"$WORK/cleaning"; wait "$bg"; command chmod "$@"; }
+pass "the main verdict"'
+run_script "$d/work"
+want 2 "COULD NOT RUN: x.sh stopped: a verdict was given in a subshell or a pipeline"
+grep -qF "which cannot end x.sh: PASS: late, in the background" "$d/out" || wrong+="; no refusal of the late verdict"
+scratch=$(cat "$d/work" 2>/dev/null) || true
+if [ -z "$scratch" ]; then
+  wrong+="; the script did not say where its scratch folder was"
+elif [ -e "$scratch" ]; then
+  wrong+="; its scratch folder $scratch is still there"
+  case ${scratch##*/} in tmp.??????????) rm -rf -- "$scratch" ;; esac
+fi
+end late-verdict
+
+begin usr1-ignored
+script 'pass "loaded"'
+bash -c 'trap "" USR1; exec "$1"' _ "$d/x.sh" >"$d/out" 2>&1 </dev/null || st=$?
+show
+want 2 "COULD NOT RUN: SIGUSR1 is ignored in this shell, so a verdict given in a subshell could not stop x.sh"
+end usr1-ignored
 
 begin trap-first
 mkdir -p "$d/lib"
