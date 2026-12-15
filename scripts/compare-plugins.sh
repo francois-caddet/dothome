@@ -4,8 +4,8 @@
 #
 #   compare-plugins.sh tree LINKED REFERENCE [--patched RELPATH UPSTREAM_FILE]...
 #     One plugin. A --patched file is not compared with REFERENCE's copy: line 1 of LINKED's copy must be exactly
-#     "#!/usr/bin/env bash", line 1 of UPSTREAM_FILE exactly "#!/bin/bash", every later line identical, and LINKED's
-#     copy executable.
+#     "#!/usr/bin/env bash", line 1 of UPSTREAM_FILE exactly "#!/bin/bash", every later line identical, and the
+#     executable bit of LINKED's copy equal to UPSTREAM_FILE's (huggingface-skills' patched file is not executable).
 #
 #   compare-plugins.sh linked --linked-root DIR --cache-root DIR [--exclude-cache NAME]...
 #                             [--patched NAME RELPATH UPSTREAM_FILE]... NAME|@FILE...
@@ -83,7 +83,10 @@ cmd_tree() {
       echo "after line 1, $p differs from $up"
       diffs=$((diffs + 1))
     fi
-    if [ ! -x "$linked/$p" ]; then echo "patched file not executable: $p"; diffs=$((diffs + 1)); fi
+    if [ "$(exec_bit "$linked/$p")" != "$(exec_bit "$up")" ]; then
+      echo "executable bit differs: $p (linked $(exec_bit "$linked/$p"), upstream $(exec_bit "$up"))"
+      diffs=$((diffs + 1))
+    fi
   done
   if [ "$diffs" -eq 0 ]; then pass "$linked matches $ref ($compared files compared)"; fi
   fail "$diffs difference(s) between $linked and $ref ($compared files compared)"
