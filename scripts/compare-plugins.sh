@@ -49,7 +49,7 @@ cmd_tree() {
   LC_ALL=C comm -13 "$WORK/linked" "$WORK/ref" >"$WORK/only-ref"
   LC_ALL=C comm -12 "$WORK/linked" "$WORK/ref" >"$WORK/both"
   list_broken_links "$linked" >"$WORK/broken"
-  local diffs=0 compared=0 p up
+  local diffs=0 compared=0 p up first
   while IFS= read -r p; do echo "only in linked: $p"; diffs=$((diffs + 1)); done <"$WORK/only-linked"
   while IFS= read -r p; do echo "only in reference: $p"; diffs=$((diffs + 1)); done <"$WORK/only-ref"
   while IFS= read -r p; do echo "broken link in linked: $p"; diffs=$((diffs + 1)); done <"$WORK/broken"
@@ -69,7 +69,10 @@ cmd_tree() {
     if [ ! -f "$linked/$p" ]; then echo "patched file missing in linked: $p"; diffs=$((diffs + 1)); continue; fi
     [ -r "$linked/$p" ] || could_not_run "cannot read the linked file $linked/$p"
     compared=$((compared + 1))
-    if [ "$(head -n 1 "$linked/$p")" != '#!/usr/bin/env bash' ]; then
+    # head is assigned before its test: set -e stops the script when head fails, while inside the test a failed head
+    # would give an empty line 1, read as a difference.
+    first=$(head -n 1 "$linked/$p")
+    if [ "$first" != '#!/usr/bin/env bash' ]; then
       echo "line 1 of $p is not exactly #!/usr/bin/env bash"
       diffs=$((diffs + 1))
     fi
@@ -112,7 +115,7 @@ cmd_linked() {
   if [ "${#exclude[@]}" -gt 0 ]; then printf '%s\n' "${exclude[@]}" | LC_ALL=C sort -u >"$WORK/excluded"; fi
   LC_ALL=C comm -23 "$WORK/cache-all" "$WORK/excluded" >"$WORK/expected"
   local problems=0 unrunnable=0 n i status versions
-  if ! cmp -s "$WORK/declared" "$WORK/expected"; then
+  if ! same_bytes "$WORK/declared" "$WORK/expected"; then
     echo "the configured plugins are not the cache's plugins minus the excluded ones:"
     LC_ALL=C comm -23 "$WORK/declared" "$WORK/expected" | sed 's/^/  configured, not in the cache: /'
     LC_ALL=C comm -13 "$WORK/declared" "$WORK/expected" | sed 's/^/  in the cache, not configured: /'
