@@ -14,7 +14,9 @@
 # project: its .claude/settings.json is the user-scope settings file, which item 7 changes and check-plugin-list.sh
 # checks, so it is skipped and counted once; its .claude/settings.local.json is read as every repository's.
 # A listed project path that does not exist is skipped and counted, and so is a listed settings file that does not
-# exist (a symbolic link counts as existing). Each file is read for its enabledPlugins key names only; a file without
+# exist (a symbolic link counts as existing). A path is taken as not existing only when the nearest existing folder
+# above it can be searched; behind a folder that cannot be searched, a settings file counts as one that cannot be read
+# ("a folder on the way cannot be searched"). Each file is read for its enabledPlugins key names only; a file without
 # enabledPlugins holds none. A file that cannot be read, is not one JSON object, or has an enabledPlugins that is not an
 # object gives COULD NOT RUN, naming the file, never its content; so does a folder the search cannot read.
 # Positive control: the project-scope records of --control in --installed, at least one; the search alone must have
@@ -100,16 +102,31 @@ add_src() {
     case ", ${SRC[$1]}, " in *", $2, "*) ;; *) SRC[$1]="${SRC[$1]}, $2" ;; esac
   fi
 }
-# LIST SOURCE: the two settings files of each project path in LIST.
+# PATH: status 0 when PATH does not exist and the nearest existing folder above it can be searched, so that its
+# absence is seen; 1 when it exists (a symbolic link counts); 2 when that folder cannot be searched, so that whether
+# PATH exists cannot be told. [ -e ] alone is false both in the first case and in the last one.
+lookup() {
+  local q=$1
+  if [ -e "$q" ] || [ -L "$q" ]; then return 1; fi
+  while q=$(dirname -- "$q") && [ ! -e "$q" ] && [ ! -L "$q" ]; do :; done
+  if [ -d "$q" ] && [ ! -x "$q" ]; then return 2; fi
+  return 0
+}
+# LIST SOURCE: the two settings files of each project path in LIST. A file whose existence cannot be told is read, and
+# so counted as one that cannot be read.
 listed() {
-  local p pr fp name
+  local p pr fp name lst
   while IFS= read -r p; do
     pr=$(realpath -m -- "$p") || could_not_run "cannot resolve the project path $p"
-    if [ ! -e "$pr" ]; then SKIPPED[$pr]="does not exist"; continue; fi
+    lst=0
+    lookup "$pr" || lst=$?
+    if [ "$lst" -eq 0 ]; then SKIPPED[$pr]="does not exist"; continue; fi
     for name in settings.json settings.local.json; do
       fp="$pr/.claude/$name"
       if [ "$pr" = "$HR" ] && [ "$name" = settings.json ]; then SKIPPED[$fp]="the user-scope settings file"; continue; fi
-      if [ ! -e "$fp" ] && [ ! -L "$fp" ]; then SKIPPED[$fp]="does not exist"; continue; fi
+      lst=0
+      lookup "$fp" || lst=$?
+      if [ "$lst" -eq 0 ]; then SKIPPED[$fp]="does not exist"; continue; fi
       add_src "$fp" "$2"
     done
   done <"$1"
@@ -149,7 +166,14 @@ UNREAD=()
 nfound=0 nread=0 na=0 nb=0 nc=0
 for fp in "${SORTED[@]}"; do
   if [ ! -f "$fp" ] || [ ! -r "$fp" ]; then
-    echo "cannot read: $fp (${SRC[$fp]}): it cannot be opened for reading"
+    lst=0
+    lookup "$fp" || lst=$?
+    case $lst in
+      2) why="a folder on the way cannot be searched" ;;
+      0) why="it does not exist any more" ;;
+      *) why="it cannot be opened for reading" ;;
+    esac
+    echo "cannot read: $fp (${SRC[$fp]}): $why"
     UNREAD+=("$fp")
     continue
   fi

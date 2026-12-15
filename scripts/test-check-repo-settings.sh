@@ -37,7 +37,11 @@
 #   hidden           an entry only under H/.hidden: PASS, the same line as clean, no FOUND line
 #   not-json         a settings file that is not JSON, holding a planted value: COULD NOT RUN naming the file; the value
 #                    is not in the output
-#   unreadable       a settings file with mode 000: COULD NOT RUN naming it
+#   unreadable       a settings file with mode 000: COULD NOT RUN naming it. Then, that file readable again, a
+#                    repository listed only by .claude.json, outside H so that the search cannot see it, whose .claude
+#                    folder has mode 000 and holds an entry for a name: COULD NOT RUN naming its two settings files,
+#                    each with a line "cannot read: PATH (claude.json): a folder on the way cannot be searched", no
+#                    skipped line for them, and the repository unchanged after the run
 #   shallow          --depth 5, so the control repository H/work/deep/er/ctl-b is beyond it: COULD NOT RUN "the home
 #                    search did not reach", naming its settings.json
 #   no-control       --control names an id with a user-scope record only: COULD NOT RUN "no project-scope record of ID"
@@ -311,6 +315,30 @@ installed "${BASE_RECORDS[@]}"
 run_script "$d/out" 6 "$CTL" "$P1" "$P2" "$P3"
 want_status 2
 want_cnr "$HR/work/search-a/.claude/settings.local.json"
+# Then a repository behind a folder that cannot be searched: whether its settings files exist cannot be seen, so they
+# cannot be read, and "does not exist" would hide the entry planted in one.
+chmod 644 "$bad" || could_not_run "case $cname: cannot make $bad readable again"
+nl="$d/elsewhere/nolook"
+inside "$nl" || could_not_run "case $cname: $nl is outside the scratch folder"
+put "$nl/.claude/settings.json" "{\"enabledPlugins\": {\"$P1@$CPO\": true}}"
+put "$nl/.claude/settings.local.json" '{}'
+claude_json "${BASE_PROJECTS[@]}" "$nl"
+NLR=$(realpath -m -- "$nl")
+listing "$d/elsewhere" "$d/elsewhere.before" || could_not_run "case $cname: cannot list $d/elsewhere"
+chmod 000 "$nl/.claude" || could_not_run "case $cname: cannot set mode 000 on $nl/.claude"
+if [ -e "$nl/.claude/settings.json" ] || [ ! -d "$nl/.claude" ]; then
+  could_not_run "case $cname: $nl/.claude can still be searched, or is gone"
+fi
+run_script "$d/out" 6 "$CTL" "$P1" "$P2" "$P3"
+chmod 755 "$nl/.claude" || could_not_run "case $cname: cannot make $nl/.claude searchable again"
+[ "$st" = 2 ] || wrong "the folder that cannot be searched: status $st, not 2"
+for n in settings.json settings.local.json; do
+  want_line "cannot read: $NLR/.claude/$n (claude.json): a folder on the way cannot be searched"
+  want_cnr "$NLR/.claude/$n"
+  if grep -qF -- "skipped: $NLR/.claude/$n" "$d/out"; then wrong "a skipped line for $NLR/.claude/$n"; fi
+done
+listing "$d/elsewhere" "$d/elsewhere.after" || could_not_run "case $cname: cannot list $d/elsewhere after the run"
+cmp -s "$d/elsewhere.before" "$d/elsewhere.after" || wrong "the repository outside H changed during the run"
 end
 
 begin shallow
