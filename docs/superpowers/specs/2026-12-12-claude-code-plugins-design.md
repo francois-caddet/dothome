@@ -11,8 +11,8 @@ reads; in step 2 item 5, the log line where the commit review's metrics are read
 rounds and was approved by the user on 2026-12-14 (`e6e7716`). Amended 2026-12-15, as the user decided after fact 9's
 precedence was measured: fact 9, decision 9 (the 15 entries deleted, not disabled), step 1 items 6 to 8 and the undo;
 and in decision 6, the rules for `settings.json`, which another session edits too. Item 7's check of the repositories'
-own settings is an addition that follows from fact 9, not part of the user's choice itself. This amendment is under
-review.
+own settings is an addition that follows from fact 9, not part of the user's choice itself. This amendment went
+through three review rounds; the third found one issue, fixed here. It awaits the user's approval.
 
 ## Problem
 
@@ -323,8 +323,10 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 
      Each file is read for its `enabledPlugins` key names only. A listed path or file that does not exist is skipped
      and counted; one that exists but cannot be read or parsed makes the check could not run. Positive control: the
-     three repositories where rust-analyzer-lsp is installed at project scope are among the folders read, each with
-     its `rust-analyzer-lsp@claude-plugins-official` key seen. An entry found for one of the 15 is a failure: it
+     search of the home folder alone reaches the `.claude/settings.json` of the three repositories where
+     rust-analyzer-lsp is installed at project scope, each with its `rust-analyzer-lsp@claude-plugins-official` key
+     seen (the other two sources already list them, so only this shows the search is deep enough; the files sit 4 to 5
+     levels below the home folder). An entry found for one of the 15 is a failure: it
      stops the work before item 8 and goes to the user;
    - `claude plugin details <name>@skills-dir` lists, for each of the 14, the same components (skill, agent, command
      and hook names) as the reference saved at item 2; the lines naming the source or the plugin id differ by nature;
@@ -340,11 +342,13 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    only, never put back), run `claude plugin uninstall <name>@claude-plugins-official --scope user` for the 15
    plugins, record and announce the old and new sha256 of `settings.json` if it changed, then `claude plugin list`
    again: the 14 `@skills-dir` plugins loaded, none of the 15 listed, rust-analyzer-lsp as before (user scope and its
-   three projects), and no "Not loaded" line for any of the 14. The uninstall also deletes the data folder
+   three projects), and no "Not loaded" line for any of the 14. The uninstall also tries to delete the data folder
    `~/.claude/plugins/data/<id>/` of the 6 of the 15 that have one (explanatory-output-style, hookify, ralph-loop,
-   security-guidance, serena, superpowers; empty today, and inside the archive). It does not delete a plugin's cache
-   folder: it writes an `.orphaned_at` marker in it (measured), and Claude Code's cleanup deletes a marked folder 14
-   days later unless a live session uses it (read in the binary, not run). rust-analyzer-lsp is not touched.
+   security-guidance, serena, superpowers; empty today, and inside the archive): the traces show the attempt, in a
+   scratch configuration that had no data folders, so the deletion itself is left to the measurement below. It does
+   not delete a plugin's cache folder: it writes an `.orphaned_at` marker in it (measured). Claude Code's cleanup
+   deletes a cache folder that has no install record once its marker is more than 14 days old, at its next sweep,
+   unless a live session uses it (read in the binary, not run). rust-analyzer-lsp is not touched.
    Every uninstall measured so far started from a disabled entry; one from the state item 7 leaves, installed with no
    entry, is not measured yet. While the plan is written, it is measured in a scratch configuration, from that state,
    with the 6 empty data folders present as on the real setup, and must show: each of the 15 records gone from
@@ -543,8 +547,9 @@ step, and the output goes to the user. Nothing is retried until it turns green.
   is offered. Putting back what the uninstall removed, from the archive of `~/.claude/plugins/` taken just before
   it, returns to the state just before item 8 (old plugins installed with no entry, new copies in use); `claude
   plugin enable` for the 15 then returns to the state before item 7. What is put back: the 15 install records, the 6
-  data folders, and the 15 cache folders where Claude Code's cleanup has deleted them since; each put-back cache
-  folder ends without an `.orphaned_at` marker, or the cleanup would delete it again. `installed_plugins.json`, which
+  data folders, and the 15 cache folders where Claude Code's cleanup has deleted them since. A cache folder whose
+  record is back is kept by the cleanup, which also removes a leftover `.orphaned_at` marker at its next sweep (read
+  in the binary, not run), so a marker seen right after the put-back is not a failure. `installed_plugins.json`, which
   the put-back must change, goes to the user instead if it changed after the uninstall in any other way (a plugin
   installed meanwhile). Every other file under `~/.claude/plugins/` is left as it is, including the ones Claude Code
   rewrites by itself.
