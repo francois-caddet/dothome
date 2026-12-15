@@ -10,7 +10,9 @@ review of the phase 2 plan: in step 2 item 2, which rules the texts are compared
 reads; in step 2 item 5, the log line where the commit review's metrics are read. This amendment passed two review
 rounds and was approved by the user on 2026-12-14 (`e6e7716`). Amended 2026-12-15, as the user decided after fact 9's
 precedence was measured: fact 9, decision 9 (the 15 entries deleted, not disabled), step 1 items 6 to 8 and the undo;
-and in decision 6, the rules for `settings.json`, which another session edits too. This amendment is under review.
+and in decision 6, the rules for `settings.json`, which another session edits too. Item 7's check of the repositories'
+own settings is an addition that follows from fact 9, not part of the user's choice itself. This amendment is under
+review.
 
 ## Problem
 
@@ -74,23 +76,27 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 9. Claude Code 2.1.337 loads a directory of `~/.claude/skills/` that holds `.claude-plugin/plugin.json` as the plugin
    `<manifest name>@skills-dir` (binary text: "plugins auto-loaded from .claude/skills/"). Its CLI has
    `claude plugin disable|enable <plugin> --scope user` and `claude plugin details <name>` (component inventory), and
-   no command that deletes a plugin's entry from `settings.json` without uninstalling the plugin.
+   no command that deletes a plugin's entry from `settings.json` without uninstalling the plugin (searched in
+   `claude plugin --help` and `claude plugin disable --help`, read in a scratch configuration on 2026-12-15).
    **Precedence, measured on 2026-12-15** (four times independently, in scratch configurations without network:
    `HOME` and `CLAUDE_CONFIG_DIR` pointed at copies of the plugin folders, with a `settings.json` written for the
    test):
    - While `settings.json` has an `enabledPlugins` entry for an installed marketplace plugin, `true` or `false`, that
      plugin takes the name: the `@skills-dir` copy of the same name is listed "Not loaded — the name … is already
      taken by an installed plugin (…), which takes precedence", and `claude plugin details <name>@skills-dir` says
-     not found. So a disabled marketplace plugin still hides the new copy.
+     not found. So a disabled marketplace plugin still hides the new copy, and explicit `<name>@skills-dir: true`
+     entries change nothing.
    - The `@skills-dir` copy loads once the entry is deleted, the marketplace plugin staying installed (it is then
-     listed as disabled), or once the marketplace plugin is uninstalled.
+     listed as disabled, and `claude plugin details <name>@claude-plugins-official` says not found), or once the
+     marketplace plugin is uninstalled.
    - `claude plugin enable <name>@claude-plugins-official --scope user` writes the entry back as `true`, and the
      marketplace copy takes the name again.
    - In the binary, the names taken by marketplace plugins are collected without a check of `enabled`, unlike the
-     two other cases the same function handles.
-   - A `false` entry left after the plugin's install record is gone still takes the name for the 13 plugins whose
-     source is a folder of the marketplace (all but superpowers and huggingface-skills), while `claude plugin list`
-     then names no plugin that takes it.
+     two other cases the same function handles (plugins loaded with `--plugin-dir`, and synced copies).
+   - A `false` entry left after the plugin's install record is gone still takes the name for the 12 linked plugins
+     whose source is a folder of the marketplace (all but superpowers and huggingface-skills; serena, the 13th such
+     entry, has no `@skills-dir` copy). `claude plugin list` then leaves the marketplace plugin out of its installed
+     plugins (text and `--json`), while the `@skills-dir` line still says its name is taken by it.
    - Inferred, not measured: an entry in a repository's own settings (`.claude/settings.json` or
      `.claude/settings.local.json`) takes the name in that repository only, and an uninstall run from another folder
      does not see it.
@@ -200,10 +206,12 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    by Claude Code). Bringing them into git is a separate project, designed later. Chosen by the user.
 8. **ralph-loop is patched in Nix**: line 1 of its two scripts becomes `#!/usr/bin/env bash`. Chosen by the user.
 9. **Before the uninstall, the 15 entries are deleted from `settings.json` and the new copies tested alone**, so that a
-   check of the new copies cannot be answered by the old ones; the old plugins stay installed until item 8, and
+   check of the new copies cannot be answered by the old ones; the old plugins stay installed until step 1 item 8, and
    `claude plugin enable` reverts. The entries are deleted, not disabled, because a disabled entry still hides the new
-   copy (fact 9); Claude Code has no command for it, so a script deletes the 15 keys from `enabledPlugins`. Chosen by
-   the user on 2026-12-15, in place of the disable chosen first.
+   copy (fact 9); Claude Code has no command for it, so a script deletes the 15 keys from `enabledPlugins`. The script
+   stops, changing nothing, unless each of the 15 keys is there; it checks the file's sha256 again just before
+   replacing it; the new file keeps every other key and value and the file's mode, and differs from the old one only
+   by the 15 keys. Chosen by the user on 2026-12-15, in place of the disable chosen first.
 10. **rust-analyzer-lsp stays on the marketplace**, user-wide and in its three projects: not linked, not uninstalled;
     home-manager declares no `lspServers`. It has nothing to update (fact 7), and moving it would mean editing tracked
     files in other repositories or risking two servers in one project. Chosen by the user.
@@ -298,12 +306,17 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    (fact 9), and the 15 marketplace entries enabled.
 7. Delete the old entries and test (decision 9). Every plugin is named in full from here on, because after the switch a
    bare name such as `superpowers` matches both copies. Check `settings.json` against the last announced sha256
-   (decision 6) and copy it aside, delete the 15 keys `<name>@claude-plugins-official` from its `enabledPlugins`,
-   record and announce the new sha256, then check:
+   (decision 6), copy it aside (the copy is evidence only, never put back: decision 6), delete the 15 keys
+   `<name>@claude-plugins-official` from its `enabledPlugins` (decision 9), record and announce the old and new
+   sha256, then check:
    - `claude plugin list` shows the 14 `@skills-dir` plugins loaded and enabled, and the 15 marketplace plugins still
      installed and disabled; `rust-analyzer-lsp@claude-plugins-official` is still enabled;
-   - no repository known to Claude Code has an entry for one of the 15 in its own settings (fact 9); only the
-     settings' key names are read, and an entry found goes to the user;
+   - no repository has an entry for one of the 15 in its own settings (fact 9). The repositories are the project paths
+     listed under `projects` in `~/.claude.json`; only those paths are read from that file, which also holds account
+     data. In each, `.claude/settings.json` and `.claude/settings.local.json` are read for their `enabledPlugins` key
+     names only. A path or file that does not exist is skipped and counted; one that exists but cannot be read or
+     parsed makes the check could not run. An entry found is a failure: it stops the work before item 8 and goes to
+     the user;
    - `claude plugin details <name>@skills-dir` lists, for each of the 14, the same components (skill, agent, command
      and hook names) as the reference saved at item 2; the lines naming the source or the plugin id differ by nature;
    - in a new session, the skills appear under their plugin prefix (for example `superpowers:brainstorming`);
@@ -314,12 +327,17 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    If a check fails: `claude plugin enable <name>@claude-plugins-official --scope user` for the 15 entries writes them
    back and restores the previous state (fact 9).
 8. At a moment the user chooses, after being told: check the size of `~/.claude/plugins/` and `settings.json`, check
-   `settings.json` against the last announced sha256, take an archive of the folder and a copy of the file, run
-   `claude plugin uninstall <name>@claude-plugins-official --scope user` for the 15 entries, record and announce the
-   new sha256 of `settings.json` if it changed, then `claude plugin list` again. The uninstall also deletes each
-   plugin's `~/.claude/plugins/data/<id>/` (they are empty today, and inside the archive). rust-analyzer-lsp is not
-   touched. Whether `claude plugin uninstall` removes a plugin that no longer has an entry is measured in a scratch
-   configuration while the plan is written, before the plan relies on it.
+   `settings.json` against the last announced sha256, take an archive of the folder and a copy of the file (evidence
+   only, never put back), run `claude plugin uninstall <name>@claude-plugins-official --scope user` for the 15
+   plugins, record and announce the old and new sha256 of `settings.json` if it changed, then `claude plugin list`
+   again: the 14 `@skills-dir` plugins loaded, none of the 15 listed, rust-analyzer-lsp as before (user scope and its
+   three projects), and no "Not loaded" line. The uninstall also deletes each plugin's `~/.claude/plugins/data/<id>/`
+   (they are empty today, and inside the archive). rust-analyzer-lsp is not touched.
+   Every uninstall measured so far started from a disabled entry; one from the state item 7 leaves, installed with no
+   entry, is not measured yet. While the plan is written, it is measured in a scratch configuration, from that state,
+   and must show for each of the 15: its record gone from `installed_plugins.json`, its `data/<id>/` gone,
+   `settings.json` unchanged, and the 14 `@skills-dir` copies still loaded. Any other result goes to the user before
+   the plan chooses another way.
 
 Between items 5 and 7, sessions use the old marketplace copies, as before the switch (fact 9); the new copies are first
 used from item 7 on.
@@ -488,7 +506,7 @@ used from item 7 on.
    both ways.
 2. Declare `programs.claude-code.mcpServers.serena` with the Nix-built `serena` as command and the arguments read from
    `external_plugins/serena/.mcp.json` at the pinned `claude-plugins-official` revision (today: `start-mcp-server`).
-   This creates the generated plugin `claude-code-home-manager` (fact 8): 15 `@skills-dir` entries from then on.
+   This creates the generated plugin `claude-code-home-manager` (fact 8): 15 `@skills-dir` plugins from then on.
 3. Check that the server starts and that its tools appear in a new session (named `mcp__plugin_hm_serena__…`).
 4. To check: whether serena downloads language servers itself at run time, a download the flake would not pin.
 5. Its tools are offered in every session.
@@ -504,12 +522,17 @@ step, and the output goes to the user. Nothing is retried until it turns green.
   the home-manager package and links in one go; the old marketplace plugins are still installed and enabled. dothome:
   `git revert`. `/etc/nixos`: the numbered backups.
 - The deletion is undone by `claude plugin enable <name>@claude-plugins-official --scope user` for the same 15
-  entries, which writes them back and keeps every other change to `settings.json`. A copy of `settings.json` is never
-  put back over a file that changed after the copy (decision 6).
-- The uninstall is the one step a rollback cannot undo. Extracting the archive of `~/.claude/plugins/` taken just
-  before it, then `claude plugin enable` for the 15 entries, restores the previous state; this is why the item 7
-  checks must pass before the uninstall is offered. The archive is not extracted over an `installed_plugins.json`
-  that changed after the uninstall, which would erase a plugin installed meanwhile: that case goes to the user.
+  entries, which writes them back and keeps every other change to `settings.json`: the state before item 7. A copy
+  of `settings.json` is never put back over a file that changed after the copy (decision 6). After item 7, a system
+  rollback comes after this enable, never before it: with the entries deleted and the links gone, no copy of the 14
+  would load.
+- The uninstall is the one step a rollback cannot undo; this is why the item 7 checks must pass before the uninstall
+  is offered. Putting back what the uninstall removed, from the archive of `~/.claude/plugins/` taken just before
+  it, returns to the state just before item 8 (old plugins installed with no entry, new copies in use); `claude
+  plugin enable` for the 15 then returns to the state before item 7. Only what the uninstall removed is put back: a
+  file under `~/.claude/plugins/` that changed after the uninstall in any other way (`installed_plugins.json` with a
+  plugin installed meanwhile, `known_marketplaces.json`, a marketplace clone) is not overwritten, and that case goes
+  to the user.
 
 ## Out of scope
 
