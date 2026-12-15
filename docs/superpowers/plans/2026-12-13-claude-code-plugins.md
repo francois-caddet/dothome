@@ -70,7 +70,7 @@ Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac8
 4. **Where captures go: `/home/francois/.local/state/claude-code-plugins-migration/`, mode 700, outside the repository.**
    - Contents:
      - `phase-1.log`, the plan's log;
-     - `reference/`: plugin inventories, declared names, the upstream ralph scripts, lock copies;
+     - `reference/`: plugin inventories, declared names, the upstream ralph scripts, lock copies, and the notices record of `settings.json` (Task 15, step 1);
      - `builds/`;
      - `backups/`: the `settings.json` copies and the plugins archive;
      - `work/`, deletable.
@@ -135,7 +135,7 @@ Outside dothome, in Task 12 only: `/etc/nixos/configuration.nix` line 191, `/etc
    - Longer jobs: `--detach --log <file>`. Then a background watcher on the wrapper's PID, `while kill -0 <PID> 2>/dev/null; do sleep 60; done; tail -n 5 <log>`. Also look at the job directly about every 10 minutes, with `heavy-job status` and the logs the job writes as it goes (`build-configs.sh` writes one per build in its output folder, `<name>.log`); a watcher's silence is not a result. The job's own log gets the check's output only when the check ends (rule 2).
    - The job's outcome is the wrapper's last line, `heavy-job: done, status N`, plus run-check's `outcome:` line.
    - Add `--session <name>` if the running session has a name; otherwise the session ID is used.
-5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file other than the three lines this plan removes. Compare copies with `cmp` or `sha256sum` only.
+5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file other than the three lines this plan removes. Compare copies with `cmp` or `sha256sum` only. Another session, alif-b1, edits `settings.json` too and announces each change by its sha256: Tasks 15 and 16 check the file against the last notice before they change it, record each change they make, and never put a copy back over a file that changed after the copy (Task 15, step 1, and "Undo, by stage").
 6. **Commits.**
    - Every commit of this plan goes on the branch `claude-code-plugins`, never on master (the user's `CLAUDE.md`: "The main branch is locked: work reaches it by a branch and the user's merge"). The session never commits on master and never merges into master: master gets the work only by the user's merge, which Task 11 asks for before the push.
    - Each block that commits starts, after its variables, with the branch check below; Task 0, step 1 starts with it too. It prints `on the branch claude-code-plugins`, or COULD NOT RUN and ends the block before anything is staged; that COULD NOT RUN stops the work (rule 3). The Expected lists do not repeat its line.
@@ -1997,7 +1997,7 @@ So Task 2 starts again from step 1, which writes the script below over the untra
 
 Step 6 runs four controls red against `HEAD`, step 7 makes five replacements with the Edit tool, step 8 runs the controls green with those of steps 2, 3 and 5, and step 9 commits and runs the four at `HEAD`. Step 1's sha256 stays the record of what step 1 wrote: step 7 changes the file after it.
 
-**Third run.** Steps 5 to 9 ran on 2026-12-15, every outcome as its step gives it, and step 9 committed the fixes as `a942bd1` (the script's sha256 there is `f2e1f3ed6cb462112ece1193c41eec103c6c84122375f13767f641c0c6d88d06`). The code quality review of that commit then found that no control removes a field from a lock, and step 10 adds one, written after the code. Step 10 is the next to run, before Task 3's step 5.
+**Third run.** Steps 5 to 9 ran on 2026-12-15, every outcome as its step gives it, and step 9 committed the fixes as `a942bd1` (the script's sha256 there is `f2e1f3ed6cb462112ece1193c41eec103c6c84122375f13767f641c0c6d88d06`). The code quality review of that commit then found that no control removes a field from a lock, and step 10 adds one, written after the code. Step 10 then ran the same day, as expected.
 
 - [ ] **Step 1: Write `scripts/check-lock-pins.sh`**
 
@@ -2426,7 +2426,7 @@ Expected: `scripts/check-lock-pins.sh is the file of a942bd1`, then `WRONG: sinc
 1. Five branches that no control of step 3 sees. Step 5 adds a control for each, written after the code.
 2. Two tool calls inside a test, where a tool that dies reads as a difference. Steps 6 to 9 fix them, test first.
 
-Step 5 is the next to run, after Task 2's step 10. Step 1's block stays the record of what step 1 wrote: step 7 changes the file after it.
+Steps 5 to 9 ran on 2026-12-15, every outcome as its step gives it (31 outcomes with Task 2's step 10), and step 9 committed the fixes as `996c211`. The plan review then found one more branch that no control sees, the loop over dangling links, and the user chose to add its control: step 10, written after the code. It runs after Task 4, before Task 5. Step 1's block stays the record of what step 1 wrote: step 7 changes the file after it.
 
 - [ ] **Step 1: Write `scripts/compare-plugins.sh`**
 
@@ -2829,6 +2829,28 @@ rm -rf "$F" "$PW" "$M/work/one-cache" "$M/work/one-linked"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: `scripts/compare-plugins.sh is the file of HEAD <the commit above>`, `upstream: /nix/store/…-source`, `real head: …` and `real cmp: …`, the outcomes of step 8's two controls, each `as expected`, and nothing between the porcelain command and `porcelain-end`. Each check at the head of the block that prints COULD NOT RUN ends it with `exit 2` (the Bash tool reports exit code 2) before the stand-ins, the plants and every control, and the work stops (rule 3).
+
+- [ ] **Step 10: A control of the broken-link branch, added after the plan review**
+
+After steps 5 to 9 had run, the plan review found one more branch of `scripts/compare-plugins.sh` that no control sees: the loop over the dangling links of the linked copy (line 55, the same at `964a2ce` and at `996c211`). `list_files` runs `find -L … -type f`, which skips a link whose target does not exist, so a dangling link whose name the reference lacks is reported by that loop alone, and with the loop deleted such a copy passes. A dangling link whose name the reference holds would also be reported as `only in reference`, so the plant's link has a name the reference lacks. This control was written after the code, so it is not test-first, and the script does not change.
+
+The plant, `$M/work/ralph-dangling-plant`, is a copy of the cache's ralph-loop, made and removed by the block. The first control compares it with that folder before anything is planted, and passes. The block then adds one dangling link, `commands/dangling.md`, pointing to `no-such-target` in its own folder, and the second control must FAIL on it. With the loop deleted, the second control gives PASS, so it goes red by its status as well as by its text. It runs on the script as step 9 committed it (the block's first line checks that the file is still that of `996c211`).
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+if git -C "$R" diff --quiet 996c211 -- scripts/compare-plugins.sh; then echo "scripts/compare-plugins.sh is the file of 996c211"; else echo "COULD NOT RUN: scripts/compare-plugins.sh is not the file of 996c211; nothing is run"; exit 2; fi
+C=/home/francois/.claude/plugins/cache/claude-plugins-official; P="$R/scripts/compare-plugins.sh"; D="$M/work/ralph-dangling-plant"
+cp -r "$C/ralph-loop/d53f6ca4cdb0" "$D"
+"$R/scripts/run-check.sh" "$L" "control: a copy of the cache's ralph-loop passes against it" -- "$P" tree "$D" "$C/ralph-loop/d53f6ca4cdb0"
+ln -s no-such-target "$D/commands/dangling.md"
+"$R/scripts/run-check.sh" "$L" "control: a dangling link whose name the reference lacks is seen" --expect 1 --expect-text "broken link in linked: commands/dangling.md" -- "$P" tree "$D" "$C/ralph-loop/d53f6ca4cdb0"
+rm -rf "$D"
+```
+Expected:
+1. `scripts/compare-plugins.sh is the file of 996c211`.
+2. `PASS: …/ralph-dangling-plant matches …/ralph-loop/d53f6ca4cdb0 (9 files compared)` and `outcome: status 0, PASS`.
+3. `broken link in linked: commands/dangling.md`, then FAIL `1 difference(s) between …/ralph-dangling-plant and …/ralph-loop/d53f6ca4cdb0 (9 files compared)`, then `as expected`.
+
+The first check, if it prints COULD NOT RUN, ends the block with `exit 2` (the Bash tool reports exit code 2) before anything is planted or logged. That COULD NOT RUN, or any outcome other than these, stops the work (rule 3): a PASS in the second control is the loop not working.
 
 ---
 
@@ -4345,30 +4367,44 @@ Tell the user that another Claude session is using the current superpowers plugi
 
 ### Task 15: Disable and test (spec item 7). **GATE: at the moment the user chooses**
 
-- [ ] **Step 1: The list of the 15 entries, derived from the configuration plus serena**
+- [ ] **Step 1: The list of the 15 entries, derived from the configuration plus serena; the notices record**
 
+Another session, alif-b1, will edit `~/.claude/settings.json` too, after this project's phase 2, so an undo run later may meet its changes. Each side announces each change it makes with the file's old and new sha256 (first 16 hex digits), never its content. The notices record, `$M/reference/settings-notices.txt`, holds one line per announced state of the file, oldest first: the first 16 hex digits of its sha256, the time (`date -Is`), then who changed it and how. The session running this plan appends a line for each notice alif-b1 sends; Tasks 15 and 16 and the undo blocks append one after each change they make, and print the notice to send. Before each change to `settings.json`, the file must be as the last line says; any other value is a change nobody announced, and the work stops and goes to the user. This step writes the first line when the record does not exist yet: the file's sha256 as of its mtime, 2026-12-03 16:34:44, the state before this plan.
 ```bash
 M=/home/francois/.local/state/claude-code-plugins-migration
 { cat "$M/reference/declared-plugins.txt"; echo serena; } | LC_ALL=C sort > "$M/reference/marketplace-entries.txt"
 wc -l < "$M/reference/marketplace-entries.txt"
+N="$M/reference/settings-notices.txt"; [ -e "$N" ] || echo 'e2f6b0818c08f4e5 2026-12-03T16:34:44+01:00 start: settings.json before this plan, as of its mtime' > "$N"
+tail -n 1 "$N"
 ```
-Expected: `15`. Task 14's `after-switch` PASS has already shown that each of them is installed and enabled at user scope.
+Expected: `15`, then the record's last line (its first line, if this step wrote it). Task 14's `after-switch` PASS has already shown that each of the 15 is installed and enabled at user scope.
 
-- [ ] **Step 2: Copy `settings.json` aside (never printed)**
+- [ ] **Step 2: Check `settings.json` against the last notice, then copy it aside (never printed)**
 
 ```bash
-M=/home/francois/.local/state/claude-code-plugins-migration
-cp -p /home/francois/.claude/settings.json "$M/backups/settings.json.before-disable"; chmod 600 "$M/backups/settings.json.before-disable"
-cmp /home/francois/.claude/settings.json "$M/backups/settings.json.before-disable" && echo "copy identical"
+M=/home/francois/.local/state/claude-code-plugins-migration; S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"
+old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
+if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is run"; exit 2; fi
+if [ "$old" = "$want" ]; then echo "settings.json is as last announced: $old"; else echo "STOP: settings.json is $old, the last notice says $want: a change nobody announced; nothing is run, ask the user"; exit 2; fi
+cp -p "$S" "$M/backups/settings.json.before-disable"; chmod 600 "$M/backups/settings.json.before-disable"
+cmp "$S" "$M/backups/settings.json.before-disable" && echo "copy identical"
 ```
+Expected: `settings.json is as last announced: <16 hex digits>`, then `copy identical`. The COULD NOT RUN and the STOP end the block with `exit 2` (the Bash tool reports exit code 2) before the copy, and the work stops and goes to the user (rule 3).
 
-- [ ] **Step 3: Disable the 15 entries**
+- [ ] **Step 3: Disable the 15 entries, and record the new sha256**
 
+The block first checks that `settings.json` is still the copy of step 2. After the disable, it appends the file's new sha256 to the notices record, whatever the disable's outcome (a partial disable changes the file too), and prints the notice to send to alif-b1.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"; B="$M/backups/settings.json.before-disable"
+cmp -s "$S" "$B"; c=$?
+if [ "$c" -eq 0 ]; then echo "settings.json is still the copy of step 2"; elif [ "$c" -eq 1 ]; then echo "STOP: settings.json changed after the copy of step 2; nothing is disabled: run step 2 again if a notice announced the change, otherwise ask the user"; exit 2; else echo "COULD NOT RUN: cmp could not compare settings.json with the copy of step 2 (status $c); nothing is disabled"; exit 2; fi
+old=$(sha256sum < "$S" | cut -c 1-16)
 "$R/scripts/run-check.sh" "$L" "item 7: disable the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" disable "@$M/reference/marketplace-entries.txt"
+new=$(sha256sum < "$S" | cut -c 1-16)
+if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the disable; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) Task 15, step 3: the disable of the 15 marketplace entries" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
 ```
-Expected: 15 `done: disable …` lines, then PASS.
+Expected: `settings.json is still the copy of step 2`, 15 `done: disable …` lines, then PASS, then `NOTICE to send to alif-b1: settings.json <old> -> <new>`: send it as the protocol says, with the two values only. The STOP and the COULD NOT RUN of the first check end the block with `exit 2` (the Bash tool reports exit code 2) before anything is disabled; the COULD NOT RUN of the last line leaves the new value unrecorded. Each stops the work and goes to the user (rule 3).
 
 - [ ] **Step 4: The checks of item 7**
 
@@ -4393,9 +4429,7 @@ Expected, all PASS:
 
 - [ ] **Step 5: If any check of step 4 fails or could not run**
 
-Stop and report to the user, with the log's last blocks. Offer the revert, and run it only on the user's go-ahead:
-`"$R/scripts/plugin-action.sh" enable "@$M/reference/marketplace-entries.txt"`
-then `check-plugin-list.sh after-switch` to show the previous state is back.
+Stop and report to the user, with the log's last blocks. Offer the revert, and run it only on the user's go-ahead: the block of "The disable's undo (stage 2)" in "Undo, by stage". It enables the 15 again without putting a copy of `settings.json` back, records the new sha256, and ends with `check-plugin-list.sh after-switch` to show the previous state is back.
 
 ---
 
@@ -4414,30 +4448,43 @@ bash -c 'n=0; while IFS= read -r p; do d="$HOME/.claude/plugins/data/$p-claude-p
 ```
 Expected: `0 non-empty data folder(s)`. Otherwise stop and tell the user; the spec expects them to be empty.
 
-- [ ] **Step 3: Archive `~/.claude/plugins` and copy `settings.json`, then verify both**
+- [ ] **Step 3: Check `settings.json` against the last notice; archive `~/.claude/plugins` and copy `settings.json`, then verify both**
 
 ```bash
-M=/home/francois/.local/state/claude-code-plugins-migration
+M=/home/francois/.local/state/claude-code-plugins-migration; S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"
+old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
+if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is run"; exit 2; fi
+if [ "$old" = "$want" ]; then echo "settings.json is as last announced: $old"; else echo "STOP: settings.json is $old, the last notice says $want: a change nobody announced; nothing is run, ask the user"; exit 2; fi
 tar -C /home/francois/.claude -czf "$M/backups/plugins-before-uninstall.tar.gz" plugins
 echo "archive entries: $(tar -tzf "$M/backups/plugins-before-uninstall.tar.gz" | wc -l)"; echo "folder entries:  $(cd /home/francois/.claude && find plugins | wc -l)"
 tar -xzOf "$M/backups/plugins-before-uninstall.tar.gz" plugins/installed_plugins.json | cmp - /home/francois/.claude/plugins/installed_plugins.json && echo "installed_plugins.json identical in the archive"
 cp -p /home/francois/.claude/settings.json "$M/backups/settings.json.before-uninstall"; chmod 600 "$M/backups/settings.json.before-uninstall"
 cmp /home/francois/.claude/settings.json "$M/backups/settings.json.before-uninstall" && echo "settings copy identical"
 ```
-Expected: equal entry counts, and both "identical" lines. Unequal counts (a session writing meanwhile) go to the user before going on.
+Expected: `settings.json is as last announced: <16 hex digits>`, equal entry counts, and both "identical" lines. Unequal counts (a session writing meanwhile) go to the user before going on. The COULD NOT RUN and the STOP end the block with `exit 2` (the Bash tool reports exit code 2) before the archive and the copy, and the work stops and goes to the user (rule 3).
 
-- [ ] **Step 4: Uninstall the 15, then the list**
+- [ ] **Step 4: Uninstall the 15, record the new sha256, then the list**
 
+As in Task 15, step 3: the block first checks that `settings.json` is still the copy of step 3, and after the uninstall it records the new sha256, whatever the uninstall's outcome, and prints the notice to send.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"; B="$M/backups/settings.json.before-uninstall"
+cmp -s "$S" "$B"; c=$?
+if [ "$c" -eq 0 ]; then echo "settings.json is still the copy of step 3"; elif [ "$c" -eq 1 ]; then echo "STOP: settings.json changed after the copy of step 3; nothing is uninstalled: run step 3 again if a notice announced the change, otherwise ask the user"; exit 2; else echo "COULD NOT RUN: cmp could not compare settings.json with the copy of step 3 (status $c); nothing is uninstalled"; exit 2; fi
+old=$(sha256sum < "$S" | cut -c 1-16)
 "$R/scripts/run-check.sh" "$L" "item 8: uninstall the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" uninstall "@$M/reference/marketplace-entries.txt"
+new=$(sha256sum < "$S" | cut -c 1-16)
+if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the uninstall; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) Task 16, step 4: the uninstall of the 15 marketplace entries" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
 "$R/scripts/run-check.sh" "$L" "item 8: plugin list after the uninstall" -- "$R/scripts/check-plugin-list.sh" after-uninstall "$M/reference/declared-plugins.txt"
 ls /home/francois/.claude/plugins/data/
 ```
 Expected:
-1. 15 `done:` lines, then PASS.
-2. PASS: the 14 `@skills-dir` enabled, the 15 absent, and rust-analyzer-lsp (user scope and 3 projects) and the builtin enabled.
-3. Only `rust-analyzer-lsp-claude-plugins-official` remains of the data folders listed on 2026-12-13.
+1. `settings.json is still the copy of step 3`.
+2. 15 `done:` lines, then PASS, then `NOTICE to send to alif-b1: settings.json <old> -> <new>`: send it as the protocol says, with the two values only.
+3. PASS: the 14 `@skills-dir` enabled, the 15 absent, and rust-analyzer-lsp (user scope and 3 projects) and the builtin enabled.
+4. Only `rust-analyzer-lsp-claude-plugins-official` remains of the data folders listed on 2026-12-13.
+
+The STOP and the COULD NOT RUN of the first check end the block with `exit 2` (the Bash tool reports exit code 2) before anything is uninstalled; the COULD NOT RUN after the uninstall leaves the new value unrecorded and the list unchecked. Each stops the work and goes to the user (rule 3).
 
 - [ ] **Step 5: Close phase 1**
 
@@ -4451,14 +4498,59 @@ An undo before Task 11, the user's merge, needs no revert: master never received
 
 Between Task 11's merge and its push, nothing of this plan is on GitHub yet, so no revert is needed either: the session proposes first that the user move master back to GitHub's master, after the checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3); stage 1's reverts and their merge are then the other way, their push asked for as "The reverts' merge into master, and their push" says below.
 
-An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one from Task 15, step 3 on, before that, runs stage 2, then stage 1: the work is undone in reverse order. Stage 3 must come before stage 2: stage 2 enables the marketplace entries that stage 3's archive puts back, and `settings.json.before-disable`, the older of the two copies of `settings.json`, must be the last one put back.
+An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one from Task 15, step 3 on, before that, runs stage 2, then stage 1: the work is undone in reverse order. Stage 3 must come before stage 2: stage 2 enables the marketplace entries that stage 3's archive puts back. Neither stage puts a copy of `settings.json` back over a file that changed after the copy: alif-b1 edits that file too (Task 15, step 1), and such a copy would erase its changes along with this plan's.
 
 1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
    - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The twelve script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
-2. **The disable (from Task 15, step 3):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`. Before step 3, nothing was disabled.
-3. **The uninstall (from Task 16, step 4):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
+2. **The disable (from Task 15, step 3):** the block of "The disable's undo (stage 2)" below, which enables the 15 with `plugin-action.sh enable @$M/reference/marketplace-entries.txt`. Before step 3, nothing was disabled.
+3. **The uninstall (from Task 16, step 4):** the block of "The uninstall's undo (stage 3)" below, which extracts `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/` and leaves `settings.json` as it is. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
+
+**`settings.json` in stages 2 and 3.** Each stage compares the live file with the copy taken before the change it undoes. When the two are equal, the copy has nothing to put back. When they differ, the copy is not put back: the 15 entries are written again by `claude plugin enable` (stage 2, after stage 3 when both run), which changes only their entries and keeps every other change. Measured on copies of `settings.json` and `~/.claude/plugins` in a session's scratchpad (2026-12-15, Claude Code 2.1.337, without network, `CLAUDE_CONFIG_DIR` and `HOME` pointed at the copies):
+- Disabling the 15, then enabling them, gives `settings.json` back byte for byte.
+- Uninstalling them removes their 15 entries from `settings.json`. After the archive is extracted, `enable` succeeds for each and writes the entries again: the content is that of before the disable, but the 15 keys come at the end of `enabledPlugins`, so the bytes differ.
+- A change planted in `settings.json` after the disable, or after the uninstall, is still there after `enable`.
+- `claude plugin install` restored 13 of the 15 without network: huggingface-skills and superpowers come from another repository, which it could not clone. The undo does not use it.
+
+**The uninstall's undo (stage 3).** It runs before stage 2, and changes nothing in `settings.json`.
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration; S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"
+old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
+if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is run"; exit 2; fi
+if [ "$old" = "$want" ]; then echo "settings.json is as last announced: $old"; else echo "STOP: settings.json is $old, the last notice says $want: a change nobody announced; nothing is run, ask the user"; exit 2; fi
+tar -C /home/francois/.claude -xzf "$M/backups/plugins-before-uninstall.tar.gz"
+tar -xzOf "$M/backups/plugins-before-uninstall.tar.gz" plugins/installed_plugins.json | cmp - /home/francois/.claude/plugins/installed_plugins.json && echo "installed_plugins.json is the archive's again"
+cmp -s "$S" "$M/backups/settings.json.before-uninstall"; c=$?
+if [ "$c" -eq 0 ]; then echo "settings.json equals the copy taken before the uninstall: nothing to put back"; elif [ "$c" -eq 1 ]; then echo "settings.json differs from the copy taken before the uninstall: it is not put back, stage 2 writes the 15 entries again"; else echo "COULD NOT RUN: cmp could not compare settings.json with the copy taken before the uninstall (status $c)"; exit 2; fi
+```
+Expected: `settings.json is as last announced: <16 hex digits>`, `installed_plugins.json is the archive's again`, then `settings.json differs from the copy taken before the uninstall: …` (the uninstall removed the 15 entries). Then stage 2. A COULD NOT RUN or the STOP ends the block with `exit 2` (the Bash tool reports exit code 2); the first two come before the archive is extracted. Each stops the undo and goes to the user (rule 3).
+
+**The disable's undo (stage 2).** Task 15, step 5 offers it as its revert too.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"; B="$M/backups/settings.json.before-disable"
+old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
+if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is run"; exit 2; fi
+if [ "$old" = "$want" ]; then echo "settings.json is as last announced: $old"; else echo "STOP: settings.json is $old, the last notice says $want: a change nobody announced; nothing is run, ask the user"; exit 2; fi
+cmp -s "$S" "$B"; c=$?
+if [ "$c" -eq 0 ]; then echo "settings.json equals the copy taken before the disable: nothing to enable"
+elif [ "$c" -eq 1 ]; then
+  echo "settings.json differs from the copy taken before the disable: the copy is not put back, the 15 are enabled"
+  "$R/scripts/run-check.sh" "$L" "undo: enable the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" enable "@$M/reference/marketplace-entries.txt"
+  new=$(sha256sum < "$S" | cut -c 1-16)
+  if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the enable; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) undo, stage 2: the 15 marketplace entries enabled again" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
+  if cmp -s "$S" "$B"; then echo "settings.json is byte for byte the copy taken before the disable again"; else echo "settings.json is not byte for byte the copy taken before the disable"; fi
+else echo "COULD NOT RUN: cmp could not compare settings.json with the copy taken before the disable (status $c); nothing is enabled"; exit 2; fi
+"$R/scripts/run-check.sh" "$L" "undo: plugin list as after the switch" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
+```
+Expected:
+1. `settings.json is as last announced: <16 hex digits>`, then `settings.json differs from the copy taken before the disable: …`.
+2. 15 `done: enable …` lines, then PASS, then `NOTICE to send to alif-b1: settings.json <old> -> <new>`: send it as the protocol says, with the two values only.
+3. `settings.json is byte for byte the copy taken before the disable again` when this plan's disable was the only change after the copy and stage 3 did not run; `… is not byte for byte …` otherwise (after stage 3, or with a change announced after the copy, which stays).
+4. The plugin list's PASS, as Task 14 had it.
+
+A COULD NOT RUN or the STOP ends the block with `exit 2` (the Bash tool reports exit code 2); those of the first checks come before anything is enabled. Each stops the undo and goes to the user (rule 3).
 
 **Master back to GitHub's master (between Task 11's merge and its push).** Before the session proposes the move, the block checks four things:
 1. Nothing was pushed: GitHub's master, fetched now, is still the one Task 11, step 1 recorded before the merge, and it does not hold the built commit, the one Task 11, step 2 compares master with.
