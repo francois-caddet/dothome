@@ -6,8 +6,9 @@
 # Its guard (described in claude-code/line1-patch.nix) refuses each plant, and an empty list of files at evaluation,
 # with the message this test checks.
 # The test set is scripts/test-plugin-patch.nix: each copy patched from the locked upstream, eleven planted defects,
-# and line1-patch.nix given an empty list (only evaluated, never built). Each plant is first checked to hold its defect (COULD NOT RUN if not), so that a refusal comes from that
-# defect. A copy whose file does not exist is a WRONG line, and its builds are not run.
+# and line1-patch.nix given an empty list (only evaluated, never built). Each plant is first checked to hold its
+# defect (COULD NOT RUN if not), so that a refusal comes from that defect. A copy whose file does not exist is a WRONG
+# line, and its builds are not run.
 # Usage: test-plugin-patch.sh (no argument). PASS names the 3 copies and the 11 plants refused; FAIL gives one WRONG
 # line per problem. It builds small derivations: run it through heavy-job (--uses cpu).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }

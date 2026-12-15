@@ -4,7 +4,7 @@
 # Usage: check-plugin-programs.sh NAME DIR
 #   NAME  the plugin's name, which starts each finding line
 #   DIR   the plugin's folder, read following symbolic links, as Claude Code reads it
-# It needs only bash, coreutils, grep, sed, awk and jq on PATH, and reads nothing under scripts/. Each plugin's
+# It needs only bash, coreutils, sed, awk and jq on PATH, and reads nothing under scripts/. Each plugin's
 # derivation runs it on the tree it outputs (check-plugin-programs.nix); it also runs alone:
 #   nix shell --inputs-from /home/francois/Devel/nix/dothome nixpkgs#jq --command claude-code/check-plugin-programs.sh NAME DIR
 # Outcomes, the last line starting with PASS:, FAIL: or COULD NOT RUN:
@@ -23,11 +23,11 @@
 #    program word (words starting with -, such as -S, are skipped).
 # 2. Every command that the plugin has Claude Code run starts with a program name, /usr/bin/env or
 #    ${CLAUDE_PLUGIN_ROOT}/..., quotes aside. Its first word (up to the first blank outside quotes, quotes removed) is
-#    read in this order: /usr/bin/env passes; a word that starts with ${CLAUDE_PLUGIN_ROOT}/ and whose rest holds no $,
-#    no =, no <, no > and no .. segment goes to rule 3; any other word that holds a $, a =, a < or a > (a variable, an
-#    assignment or a redirection before the program, such as FOO=1 x or 2>&1 /bin/sh), and a ${CLAUDE_PLUGIN_ROOT}/ word
-#    with a .. segment, is a case not handled; any other word that holds a / is a break; any other word is a program
-#    name.
+#    read in this order, an unjudged character being a $, a =, a < or a > (a variable, an assignment or a redirection
+#    before the program, such as FOO=1 x or 2>&1 /bin/sh): /usr/bin/env passes; a word that starts with
+#    ${CLAUDE_PLUGIN_ROOT}/ and whose rest holds no unjudged character and no .. segment goes to rule 3; any other word
+#    that holds an unjudged character, and a ${CLAUDE_PLUGIN_ROOT}/ word with a .. segment, is a case not handled; any
+#    other word that holds a / is a break; any other word is a program name.
 #    The commands: the command of each command hook in hooks/hooks.json, in a hooks file that the manifest
 #    (.claude-plugin/plugin.json) names in hooks, and in the manifest's inline hooks object; the command of each MCP
 #    server in .mcp.json (its servers at the top level, or under one mcpServers key) and in the manifest's mcpServers
@@ -71,7 +71,12 @@
 #   - code given inline to an interpreter (python3 -c, node -e, perl -e);
 #   - the program after a wrapper: env, /usr/bin/env, exec, nohup, xargs, timeout, nice, command, sudo, doas, setsid,
 #     stdbuf, time, or a shell given -c;
-#   - a #!/usr/bin/env line whose program word holds a /, such as #!/usr/bin/env /bin/sh.
+#   - a #!/usr/bin/env line whose program word holds a /, such as #!/usr/bin/env /bin/sh;
+#   - a #!/usr/bin/env line whose program comes after an assignment, a variable or an option's argument
+#     (-S A=1 /bin/sh, -S -u NAME /bin/sh, -S ${VAR});
+#   - the lists of keys, event names and places that run commands come from Claude Code 2.1.337's schemas; another
+#     Claude Code version may run commands from a key or a place these lists do not have, and the check would not see
+#     it.
 # The rule of the work: no plugin beyond the 14 that dothome declares is added before this check is extended to handle
 # these limits (the user's decision, 2026-12-15).
 # Tested by scripts/test-plugin-programs.sh.
@@ -89,15 +94,16 @@ on_exit() {
 }
 trap on_exit EXIT
 trap 'exit 2' HUP INT TERM
-# A verdict counts only in the script's own shell: in a subshell it would end that part alone.
-verdict_here() {
+# A verdict or a finding counts only in the script's own shell: in a subshell, a verdict would end that part alone,
+# and a finding would be printed but not counted, so that the check could still pass. Either stops the whole check.
+main_shell() {
   if [ "$BASHPID" != "$$" ]; then
-    echo "COULD NOT RUN: $NAME: a verdict in a subshell: $*"
+    echo "COULD NOT RUN: $NAME: in a subshell, where it would not count: $*"
     kill -s TERM "$$"
     exit 2
   fi
 }
-could_not_run() { verdict_here "$*"; verdict=could-not-run; echo "COULD NOT RUN: $NAME: $*"; exit 2; }
+could_not_run() { main_shell "$*"; verdict=could-not-run; echo "COULD NOT RUN: $NAME: $*"; exit 2; }
 if [ $# -ne 2 ] || [ -z "$NAME" ] || [ -z "$DIR" ]; then
   verdict=usage
   echo "COULD NOT RUN: usage: check-plugin-programs.sh NAME DIR"
@@ -111,9 +117,10 @@ case $DIR in -*) DIR=./$DIR ;; esac
 work=$(mktemp -d) || could_not_run "cannot make a temporary folder"
 
 breaks=0 cases=0 n_shebang=0 n_hook=0 n_server=0 n_server_cmd=0 n_md=0
-brk() { printf '%s: %s: %s\n' "$NAME" "$1" "$2"; breaks=$((breaks + 1)); }
-not_handled() { printf '%s: %s: not handled by this check yet (%s); not a defect of the plugin; claude-code/check-plugin-programs.sh must be extended to read it\n' "$NAME" "$1" "$2"; cases=$((cases + 1)); }
-# shown TEXT: TEXT on one line: \r, \t and \n written so, other control characters as ?, at most 200 characters.
+brk() { main_shell "$1: $2"; printf '%s: %s: %s\n' "$NAME" "$1" "$2"; breaks=$((breaks + 1)); }
+not_handled() { main_shell "$1: $2"; printf '%s: %s: not handled by this check yet (%s); not a defect of the plugin; claude-code/check-plugin-programs.sh must be extended to read it\n' "$NAME" "$1" "$2"; cases=$((cases + 1)); }
+# shown TEXT: TEXT on one line: \r, \t and \n written so, other control characters as ?, at most 200 characters, then
+# "..." when it was cut.
 shown() {
   local s=${1//$'\r'/\\r}
   s=${s//$'\t'/\\t}
@@ -332,8 +339,8 @@ json() {
 }
 
 # first_word TEXT: W, the first word of TEXT as a shell reads it: leading blanks skipped, quotes removed (a backslash
-# keeps the next character; within double quotes only before $, `, ", \ or a line break), up to the first blank or line
-# break outside quotes.
+# keeps the next character, within double quotes only before $, `, " or \; a backslash before a line break removes
+# both, inside double quotes or not), up to the first blank or line break outside quotes.
 first_word() {
   local s=$1 n=${#1} i=0 c q=""
   W=""
@@ -403,6 +410,10 @@ root_file() {
   fi
 }
 
+# unjudged WORD: WORD holds a character this check cannot judge before a program (rule 2): a $, a =, a < or a > (a
+# variable, an assignment or a redirection).
+unjudged() { case $1 in *'$'* | *=* | *'<'* | *'>'*) return 0 ;; *) return 1 ;; esac; }
+
 # Rule 2: check_command WHERE TEXT.
 check_command() {
   local where=$1 text=$2 rest
@@ -415,24 +426,22 @@ check_command() {
   case $W in
     '${CLAUDE_PLUGIN_ROOT}/'*)
       rest=${W#'${CLAUDE_PLUGIN_ROOT}/'}
-      case $rest in
-        *'$'* | *=* | *'<'* | *'>'*) ;;
-        *)
-          case /$rest/ in
-            */../*)
-              not_handled "$where" "the command $(shown "$text") has the first word $(shown "$W"), which holds a .. segment: this check would read its file beside the folder it checks, not beside the folder Claude Code runs it from"
-              ;;
-            *) root_file "$where" "$text" "$rest" ;;
-          esac
-          return
-          ;;
-      esac
+      if ! unjudged "$rest"; then
+        case /$rest/ in
+          */../*)
+            not_handled "$where" "the command $(shown "$text") has the first word $(shown "$W"), which holds a .. segment: this check would read its file beside the folder it checks, not beside the folder Claude Code runs it from"
+            ;;
+          *) root_file "$where" "$text" "$rest" ;;
+        esac
+        return
+      fi
       ;;
   esac
+  if unjudged "$W"; then
+    not_handled "$where" "the command $(shown "$text") has the first word $(shown "$W"), which holds a \$, a =, a < or a > (a variable, an assignment or a redirection before the program): this check cannot judge what it starts"
+    return
+  fi
   case $W in
-    *'$'* | *=* | *'<'* | *'>'*)
-      not_handled "$where" "the command $(shown "$text") has the first word $(shown "$W"), which holds a \$, a =, a < or a > (a variable, an assignment or a redirection before the program): this check cannot judge what it starts"
-      ;;
     */*)
       brk "$where" "the command $(shown "$text") starts $(shown "$W"), a program by its path: decision 8 wants a program name, /usr/bin/env or \${CLAUDE_PLUGIN_ROOT}/"
       ;;
@@ -563,7 +572,8 @@ for rel in "${FILES[@]}"; do
           case $fm_text in
             hooks) why="it does not read hooks set in a front matter" ;;
             mcpServers) why="it does not read MCP servers set in a front matter" ;;
-            *) why="it does not read a shell set in a front matter, which picks the program that runs its commands" ;;
+            shell) why="it does not read a shell set in a front matter, which picks the program that runs its commands" ;;
+            *) could_not_run "an unknown front matter key record for $rel: $(shown "$fm_text")" ;;
           esac
           not_handled "$rel: front matter key $fm_text" "$why"
           ;;

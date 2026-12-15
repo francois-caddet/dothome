@@ -2,11 +2,11 @@
 # Test decision 8's check (design, decision 8; step 1, item 2): claude-code/check-plugin-programs.sh, run in each
 # plugin's build by claude-code/check-plugin-programs.nix. The test set is scripts/test-plugin-programs.nix, which
 # builds through the same files as the module.
-# - The 14 plugins as the module declares them each build; the build's log holds the check's PASS line; the output
+# - The plugins as the module declares them each build; the build's log holds the check's PASS line; the output
 #   equals the tree it checks (compare-plugins.sh tree); the derivation is named claude-plugin-NAME. huggingface-skills
 #   is the control of two readings: its .mcp.json (one server, a url, under mcpServers) is read and counted, and its
 #   .github/workflows/, which must hold a file (COULD NOT RUN otherwise), is not a case.
-# - Each of the 59 plants fails its build, and the build's log names it with the right kind of line. A finding line is
+# - Each plant fails its build, and the build's log names it with the right kind of line. A finding line is
 #   a line of the build's log that starts with "HOST: ", the plant's plugin name; the log is read with nix log, which
 #   prints the builder's lines without the prefix that nix build -L puts before them. A finding line is a not-handled
 #   line when it holds "not a defect of the plugin", and a break line otherwise. The check's last line starts with
@@ -14,7 +14,7 @@
 #   not handled no not-handled line; the check must reach its FAIL: verdict, never COULD NOT RUN.
 # - A checked derivation keeps the passthru of the derivation it checks (phase 2 reads security-guidance's).
 # Each plant's builder checks that the plant holds what it plants: a plant that does not build is COULD NOT RUN.
-# Usage: test-plugin-programs.sh (no argument). PASS names the 14 plugins passed and the 59 plants refused; FAIL gives
+# Usage: test-plugin-programs.sh (no argument). PASS names the plugins passed and the plants refused; FAIL gives
 # one WRONG line per plugin or plant with a problem. It builds small derivations: run it through heavy-job (--uses cpu).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 0 ] || could_not_run "usage: test-plugin-programs.sh (no argument)"
@@ -26,6 +26,8 @@ need_jq
 make_workdir
 set_expr="(import $REPO_ROOT/scripts/test-plugin-programs.nix { repo = \"$REPO_ROOT\"; })"
 IDX=$WORK/index.json
+# The test set's sizes: the plugins that dothome declares, and the plants. The guards and messages below use them.
+expected_plugins=14 expected_plants=59
 
 # Everything evaluates first, in one evaluation: an evaluation error is COULD NOT RUN, never a build failure read as a
 # verdict.
@@ -35,8 +37,8 @@ jq -r '.plugins | keys[]' "$IDX" >"$WORK/plugins" || could_not_run "cannot read 
 jq -r '.plants | keys[]' "$IDX" >"$WORK/plants" || could_not_run "cannot read the plants from the index"
 mapfile -t plugins <"$WORK/plugins"
 mapfile -t plants <"$WORK/plants"
-[ "${#plugins[@]}" -eq 14 ] || could_not_run "the test set has ${#plugins[@]} plugins, not 14"
-[ "${#plants[@]}" -eq 59 ] || could_not_run "the test set has ${#plants[@]} plants, not 59"
+[ "${#plugins[@]}" -eq "$expected_plugins" ] || could_not_run "the test set has ${#plugins[@]} plugins, not $expected_plugins"
+[ "${#plants[@]}" -eq "$expected_plants" ] || could_not_run "the test set has ${#plants[@]} plants, not $expected_plants"
 # fields KIND NAME FIELD...: the strings of the index for NAME, in the variables named FIELD.
 fields() {
   local k=$1 n=$2 f
@@ -67,8 +69,8 @@ if ! nix build -L --impure --no-link --expr "builtins.attrValues $set_expr.plant
 fi
 echo "planted: the ${#plants[@]} plants, each holding what it plants"
 
-# The 73 checked derivations, built together with --keep-going: 59 of them must fail, so the status is read for each,
-# from whether its output path is valid, and its log from nix log.
+# The checked derivations, the plugins' and the plants', built together with --keep-going: the plants' must fail, so
+# the status is read for each, from whether its output path is valid, and its log from nix log.
 nix build -L --impure --no-link --keep-going \
   --expr "builtins.attrValues $set_expr.plugins ++ builtins.attrValues $set_expr.checked" >"$WORK/build.log" 2>&1 || true
 # built PATH: 0 when PATH is a valid store path, a build that succeeded; 1 when it is not. A failed build can leave its
@@ -172,8 +174,8 @@ for p in "${plants[@]}"; do
 done
 
 if [ "$problems" -eq 0 ]; then
-  [ "${#passed[@]}" -eq 14 ] && [ "${#refused[@]}" -eq 59 ] \
-    || could_not_run "no problem found, yet ${#passed[@]} of 14 plugins and ${#refused[@]} of 59 plants were checked"
-  pass "the 14 plugins pass decision 8's check (${passed[*]}), and the 59 plants are refused, each named with its kind of line (${refused[*]})"
+  [ "${#passed[@]}" -eq "$expected_plugins" ] && [ "${#refused[@]}" -eq "$expected_plants" ] \
+    || could_not_run "no problem found, yet ${#passed[@]} of $expected_plugins plugins and ${#refused[@]} of $expected_plants plants were checked"
+  pass "the $expected_plugins plugins pass decision 8's check (${passed[*]}), and the $expected_plants plants are refused, each named with its kind of line (${refused[*]})"
 fi
 fail "$problems problem(s) with decision 8's check"

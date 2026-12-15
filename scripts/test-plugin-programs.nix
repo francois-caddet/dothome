@@ -3,7 +3,7 @@
 # through the same files as the module, never through a copy of them: claude-code/check-plugin-programs.nix and the
 # patch files claude-code/NAME.nix, each called with pkgs.callPackage.
 #   plugins.NAME     the 14 plugins as the module declares them, each through decision 8's check
-#   plants.PLANT     a copy of one of the 14 (its host) with one planted change (two for the last); its builder checks
+#   plants.PLANT     a copy of one of the 14 (its host) with one planted defect (two for the last); its builder checks
 #                    that the copy holds what it plants, and fails otherwise
 #   checked.PLANT    that copy through decision 8's check, which must refuse it
 #   index            the names, derivations and outputs of all of these, and what each plant's log must hold:
@@ -48,8 +48,8 @@ let
   shServer = { command = "/bin/sh"; args = [ "-c" "x" ]; };
   manifestKey = k: ".claude-plugin/plugin.json: ${k}";
   # U+FEFF and U+00A0, written as JSON escapes so that the source shows them.
-  bom = builtins.fromJSON ''"﻿"'';
-  nbsp = builtins.fromJSON ''" "'';
+  bom = builtins.fromJSON ''"\ufeff"'';
+  nbsp = builtins.fromJSON ''"\u00a0"'';
   # A plant: its host, and its change:
   #   files       PATH = TEXT, written whole (a file the host has is replaced)
   #   executable  paths made executable
@@ -420,7 +420,7 @@ let
     in
     pkgs.runCommand "plugin-programs-plant-${name}" { nativeBuildInputs = [ pkgs.jq ]; } ''
       set -euo pipefail
-      cp -r ${src} "$out"
+      cp -r ${esc "${src}"} "$out"
       chmod -R u+w "$out"
       cd "$out"
       bad() { echo "the plant ${name} does not hold what it plants: $*" >&2; exit 1; }
@@ -449,14 +449,14 @@ let
           .claude-plugin/plugin.json > /dev/null || bad "the manifest does not hold the planted keys"
       ''}
       ${lib.concatMapStrings (p: ''
-        [ "$(head -c 2 ${src}/${p})" = '#!' ] || bad ${esc "line 1 of the host's ${p} is not a #! line"}
+        [ "$(head -c 2 ${esc "${src}/${p}"})" = '#!' ] || bad ${esc "line 1 of the host's ${p} is not a #! line"}
         [ "$(head -c 2 ${esc p})" != '#!' ] || bad ${esc "line 1 of ${p} is still a #! line"}
-        cmp -s ${esc p} <(tail -n +2 ${src}/${p}) || bad ${esc "${p} is not the host's file without its line 1"}
+        cmp -s ${esc p} <(tail -n +2 ${esc "${src}/${p}"}) || bad ${esc "${p} is not the host's file without its line 1"}
       '') (s.stripLine1 or [ ])}
       ${lib.concatMapStrings (a: ''
         [ "$(tail -n 1 ${esc a.path})" = ${esc a.text} ] || bad ${esc "the last line of ${a.path} is not the appended line"}
-        cmp -s -n "$(stat -c %s ${src}/${a.path})" ${src}/${a.path} ${esc a.path} || bad ${esc "${a.path} does not start with the host's file"}
-        [ "$(stat -c %s ${esc a.path})" -gt "$(stat -c %s ${src}/${a.path})" ] || bad ${esc "${a.path} is not longer than the host's file"}
+        cmp -s -n "$(stat -c %s ${esc "${src}/${a.path}"})" ${esc "${src}/${a.path}"} ${esc a.path} || bad ${esc "${a.path} does not start with the host's file"}
+        [ "$(stat -c %s ${esc a.path})" -gt "$(stat -c %s ${esc "${src}/${a.path}"})" ] || bad ${esc "${a.path} is not longer than the host's file"}
       '') (s.append or [ ])}
     '';
   plants = lib.mapAttrs plantTree plantSpecs;
