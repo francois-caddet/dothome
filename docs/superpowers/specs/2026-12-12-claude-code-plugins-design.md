@@ -15,7 +15,10 @@ own settings is an addition that follows from fact 9, not part of the user's cho
 through three review rounds; the third found one issue, fixed here. It was approved by the user on 2026-12-15
 (`688f76b`). Amended again on 2026-12-15, as the user decided after the review of the ralph-loop patch: decision 8
 now covers every declared plugin, not only ralph-loop's two scripts (fact 17; in step 1, the design, item 2 and the
-checks after the switch; step 2 item 2; step 3 item 2). Not yet approved by the user.
+checks after the switch; step 2 item 2; step 3 item 2). It passed three review rounds; the third found one issue,
+fixed here. It was approved by the user on 2026-12-15 (`c455c09`), with its three scope choices: markdown examples
+left as they are, store paths inside scripts and Nix-built programs run by name allowed, and `hooks/run-hook.cmd`
+named and pinned.
 
 ## Problem
 
