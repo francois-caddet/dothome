@@ -12,7 +12,8 @@
 
 **Architecture:**
 - dothome gets four new flake inputs and one new module, `claude-code.nix`. `flake.nix` passes its inputs to that module through a closure, and `homeModules.fcaddet` imports it.
-- ralph-loop is patched by a small derivation that refuses to build if line 1 of either script is not exactly `#!/bin/bash`.
+- ralph-loop, plugin-dev and huggingface-skills are copies in which line 1 of the 13 files of spec fact 17 becomes `#!/usr/bin/env bash`. A copy refuses to build if a listed file is missing or its line 1 is not exactly `#!/bin/bash` (Tasks 7 and 7b).
+- Every plugin reaches home-manager through decision 8's check, which fails the build on any file or command that starts a program by an absolute path, except through `/usr/bin/env` (Task 7b).
 - `/etc/nixos` loses its own Claude Code. The user switches.
 - Every check is a script in `scripts/` with three outcomes. Each check is seen failing, or reporting the absent state, before the change it checks.
 
@@ -22,7 +23,7 @@
 - Claude Code CLI 2.1.337 (`claude plugin list|details|enable|uninstall`, `claude -p`). `claude plugin disable` is not used: a disabled entry still hides the new copy (spec fact 9).
 - The heavy-job lock wrapper.
 
-Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac837d`, with the amendment of 2026-12-15 approved by the user (`8cb21bf`): fact 9, decisions 6 and 9 (the 15 entries deleted from `settings.json`, not disabled), step 1 items 6 to 8, and the undo. Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md`.
+Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac837d`, with the amendment of 2026-12-15 approved by the user (`8cb21bf`): fact 9, decisions 6 and 9 (the 15 entries deleted from `settings.json`, not disabled), step 1 items 6 to 8, and the undo. Also with the second amendment of 2026-12-15, approved by the user (`c455c09`, recorded at `d1ff7ba`): decision 8 for every declared plugin, fact 17, step 1's design and items 2 and 7, step 2 item 2 and step 3 item 2. Task 7b and the tasks after it follow it. Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md`.
 
 ---
 
@@ -30,7 +31,7 @@ Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac8
 
 | Spec "Order of step 1" item | Tasks |
 |---|---|
-| 1. Commit the dothome changes locally | 0 to 8 |
+| 1. Commit the dothome changes locally | 0 to 7, 7b, 8 |
 | 2. Checks and captures before anything changes | 9, 9b, 10 |
 | 3. Push, after asking | 11 |
 | 4. `/etc/nixos`, then the system build | 12 |
@@ -67,10 +68,11 @@ Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac8
      - otherwise it rewrites line 1 with `sed`.
    - `runCommand` runs `buildCommand` only, with no fixup phase, so nothing else rewrites shebangs.
    - `scripts/test-ralph-loop-patch.sh` builds the real source plus four planted defects, and checks that each defect is refused with the guard's own message. A mutation run then disables the guard to prove the test can go red.
+   - **Amended on 2026-12-15 (decision 8 for every plugin).** Task 7b extends the patch to plugin-dev and huggingface-skills, with the same guard, and adds decision 8's check, which every plugin goes through. Its test `scripts/test-plugin-patch.sh` replaces `scripts/test-ralph-loop-patch.sh` and keeps its plants.
 4. **Where captures go: `/home/francois/.local/state/claude-code-plugins-migration/`, mode 700, outside the repository.**
    - Contents:
      - `phase-1.log`, the plan's log;
-     - `reference/`: plugin inventories, declared names, the upstream ralph scripts, lock copies, the notices record of `settings.json` (Task 15, step 1), and the captures of `claude plugin --help` and `claude plugin disable --help` (Task 15, step 2);
+     - `reference/`: plugin inventories, declared names, the upstream copies of the 13 patched files and their list (Task 9, step 6), lock copies, the notices record of `settings.json` (Task 15, step 1), and the captures of `claude plugin --help` and `claude plugin disable --help` (Task 15, step 2);
      - `builds/`;
      - `backups/`: the `settings.json` copies (evidence only, never put back: spec decision 6), the plugins archive, and the copy of `installed_plugins.json` taken just after the uninstall (Task 16, step 4), which guards the uninstall's undo;
      - `work/`, deletable.
@@ -93,7 +95,14 @@ None found. These checks are additions, none of which changes a decision:
 - the deletion of the 15 entries, the repositories check and the uninstall's undo are scripts, written test first and committed before the merge (Task 9b), so that they are reviewed before they touch `settings.json` or `~/.claude/plugins`;
 - the repositories check also runs once in Task 9b, read-only, on the real home folder: an entry found there goes to the user before the merge rather than at item 7;
 - `plugin-action.sh enable` skips an entry already enabled, and refuses an entry that is not installed before any enable (Task 9, step 4). Measured on 2026-12-15 in a scratch configuration (Claude Code 2.1.337, no network): `claude plugin enable` for a plugin with no install record exits 0 and writes `true`, and that entry hides the `@skills-dir` copy while no marketplace copy loads (spec fact 9);
-- the captures of `claude plugin --help` and `claude plugin disable --help` (spec fact 9) are taken in Task 15, step 2, just before the deletion they justify.
+- the captures of `claude plugin --help` and `claude plugin disable --help` (spec fact 9) are taken in Task 15, step 2, just before the deletion they justify;
+- `compare-plugins.sh` compares a patched file's executable bit with its upstream file's, where Task 3 required the bit set: spec item 2 asks for the upstream bit, and huggingface-skills' patched file is not executable (Task 7b, step 1);
+- decision 8's check fails closed on points the spec leaves open: it reads the `.md` files at any depth under `commands/`; a first word that holds a `/` is a break, unless it is `/usr/bin/env` or starts with `${CLAUDE_PLUGIN_ROOT}/`, and a `${CLAUDE_PLUGIN_ROOT}/…` file that does not exist is a break; a first word that holds a `$` or a `=`, a word that starts with `${CLAUDE_PLUGIN_ROOT}/` and holds a `..` segment (the plan review of 2026-12-15), and a named file whose sha256 changed, are cases not handled, since the check cannot judge them (the user's decision of 2026-12-15, "I agree with you. It's safer."); the check knows the keys of the manifest, of an MCP server and of the hooks, from Claude Code 2.1.337's schemas, and any other key fails it as not handled (the user's decision of the same day, same words); the MCP servers are read in the two shapes of `.mcp.json` and in the manifest's object or file path, the manifest's hooks in its object or file path, and any other shape, a manifest array or MCPB file among them, fails the check as not handled; a manifest with a `commands`, `agents` or `skills` key fails it as not handled (the user's decision of 2026-12-15); and, by the user's rule that what the check does not read fails as not handled, so do a `headersHelper` on any MCP server, a `settings.json` at the plugin's root (its `subagentStatusLine`) and a `plugin.json` at the plugin's root (a second place where Claude Code 2.1.337 looks for a manifest) (the plan reviews of 2026-12-15). A case the check does not read or cannot judge gets its own line, which says that the check does not handle it yet, that it is not a defect of the plugin, and that `claude-code/check-plugin-programs.sh` must be extended to read it, distinct from a break of decision 8 (Task 7b);
+- the check's test has twenty-four plants more than the spec lists: one plant with two refusals, a break and a case not handled, both named, since the check lists every one and phase 2's report relies on it; an MCP server command in the second shape of `.mcp.json` and in a file that the manifest's `mcpServers` names, since without them a check that reads only one shape passes the whole test; an `.mcp.json` in a shape the check does not read; a manifest `commands`, `agents` and `skills` key, one plant each (the user's decision of 2026-12-15); a `headersHelper` on an MCP server, and a `settings.json` and a `plugin.json` at the plugin's root; a manifest `mcpServers` array holding a `/bin/sh` server, and a manifest `hooks` array holding a `/bin/sh` hook, which a check that read the arrays would name as breaks; a manifest `mcpServers` naming an MCPB file, which a check that took it for a file would stop on with a 2; a first word that holds a `$`, and two that start with `${CLAUDE_PLUGIN_ROOT}/`, one holding a `${H}` and one a `..` segment, which a check that sent them to rule 3 would name as breaks (the plan review of 2026-12-15); a key not known in the manifest, in an MCP server and in a hook, one plant each (the user's decisions of 2026-12-15); and, so that each level the check reads has a plant that only its reading catches, a key not known at a hooks file's top level, in a matcher and under the manifest's `experimental`, an event name not known and a hook `type` not known, one plant each (the plan review of 2026-12-15). The spec's plant of a changed `hooks/run-hook.cmd` now expects a line of a case not handled. A second mutation run takes the not-handled wording out of the check, and every not-handled plant must then turn WRONG (Task 7b);
+- decision 8's check has known limits, recorded as such (the user's decision of 2026-12-15, on the plan review's A2, in the user's words "Yes, record them as [known] limits for now, but when we will want to add a new plugin, we will have to handle this first."): it reads one program per command text, so it does not see a later command after `&&`, `||`, `|`, `;`, a lone `&` or a line break, or inside `$(…)`, `<(…)`, `>(…)` or backticks, the later lines of a ```` ```! ```` block, a command in a group or after a negation, the program after a wrapper such as `env /bin/sh` or `bash -c '/bin/sh'`, the program run by `eval`, `source`, `.`, `builtin` or `coproc`, code given inline to an interpreter such as `python3 -c`, or a `#!/usr/bin/env` line whose program word holds a `/`. None of the 14 hides a program that holds a `/` in these ways; they have 5 command texts with later commands, all programs run by name (`grep`, `echo`), in plugin-dev's `skills/command-development/SKILL.md`. As a rule of the work, no plugin beyond these 14 is added before the check is extended to handle them, so phase 3, which adds serena, starts with that (Task 7b; Task 8);
+- Task 8 builds each declared plugin as declared and again with a planted break in a copy of its input, so that each of the 14 is seen to go through the check (Task 8, step 4b);
+- at item 2, the check also runs alone on each linked folder of the built generation (Task 10, step 3b);
+- the undo checks that its list of reverts holds every commit that changes what is built ("Undo, by stage").
 
 ## File structure (dothome)
 
@@ -107,12 +116,14 @@ Most new scripts are checks with three outcomes. Five are tools: `run-check.sh`,
 | `scripts/test-build-configs.sh` | The test of `build-configs.sh`, on scratch repositories with a stand-in `nix`: a tree changed during a build, a dirty tree, a failing `git status`, a `HEAD` that names no commit. |
 | `scripts/test-check-tools.sh` | The test of `run-check.sh` and `common.sh`, on copies in a scratch folder: the expected text, the log, a process left running, signals, verdicts in a subshell, the folders `common.sh` finds, and the source line of every script of `scripts/`. |
 | `scripts/check-lock-pins.sh` | Checks pinned revisions, unpinned originals, follows, absences, and what stayed unchanged since an older lock. |
-| `scripts/compare-plugins.sh` | The byte and mode comparison (open point 5). |
+| `scripts/compare-plugins.sh` | The byte and mode comparison (open point 5). A patched file keeps its upstream executable bit (Task 7b). |
 | `scripts/plugin-details.sh` | Captures and compares `claude plugin details` inventories. |
 | `scripts/check-claude-install.sh` | Where Claude Code comes from: the home-manager evaluation, a built system, or the live `PATH`. |
-| `scripts/test-ralph-loop-patch.sh` and `scripts/test-ralph-loop-patch.nix` | The test of the patch derivation. |
+| `scripts/test-plugin-patch.sh` and `scripts/test-plugin-patch.nix` | The test of the line-1 patch of the three copies (Task 7b). They replace Task 7's `scripts/test-ralph-loop-patch.sh` and `scripts/test-ralph-loop-patch.nix`. |
+| `scripts/test-plugin-programs.sh` and `scripts/test-plugin-programs.nix` | The test of decision 8's check: the 14 plugins pass, and each planted break fails (Task 7b). |
 | `scripts/check-plugin-list.sh` | The `claude plugin list --json` state after the switch, after the deletion of the 15 entries, and after the uninstall. |
 | `scripts/test-ralph-stop-hook.sh` | Runs the linked Stop hook by its path, with a positive control. |
+| `scripts/test-plugin-script.sh` | Runs a linked patched script by its path, with its upstream file as the positive control (spec item 7: plugin-dev's `parse-frontmatter.sh`, and ralph-loop's `setup-ralph-loop.sh --help`). |
 | `scripts/probe-session-skills.sh` | One headless session: the plugin prefixes and plugin folders it reports. |
 | `scripts/check-synced-skills.sh` | The skills synced from claude.ai: a session still lists each as `anthropic-skills:<name>`. |
 | `scripts/plugin-action.sh` | `claude plugin enable|uninstall` over the marketplace entries, stopping at the first failure; `enable` skips an entry already enabled and refuses one that is not installed. |
@@ -120,7 +131,8 @@ Most new scripts are checks with three outcomes. Five are tools: `run-check.sh`,
 | `scripts/delete-plugin-entries.sh` and `scripts/test-delete-plugin-entries.sh` | Deletes the 15 keys from `enabledPlugins` (spec decision 9); its test, on scratch files. |
 | `scripts/check-repo-settings.sh` and `scripts/test-check-repo-settings.sh` | No repository has an entry for one of the 15 in its own settings (spec item 7); its test, on a scratch home folder. |
 | `scripts/restore-plugins.sh` and `scripts/test-restore-plugins.sh` | The uninstall's undo: puts back the 15 records, the data folders and the cache folders, and nothing else; its test, on a scratch plugins folder. |
-| `claude-code/ralph-loop.nix` | The patch derivation. |
+| `claude-code/ralph-loop.nix`, and the patch of plugin-dev and huggingface-skills | The line-1 patch of the three copies (Task 7; Task 7b, in one shared file or one per plugin, as the implementer chooses). |
+| `claude-code/check-plugin-programs.sh`, and the Nix file that runs it | Decision 8's check (Task 7b): it runs in each plugin's build, and alone on any folder. |
 | `claude-code.nix` | The module. |
 | `flake.nix`, `flake.lock` | Four inputs, one import. |
 
@@ -3531,6 +3543,402 @@ If the mutation run reports PASS, the test cannot see the defect: stop.
 
 ---
 
+### Task 7b: The line-1 patch for plugin-dev and huggingface-skills, and decision 8's check on every plugin, test first (spec item 1)
+
+Added on 2026-12-15 for the user's amendment of decision 8 (spec `d1ff7ba`: decision 8, fact 17, step 1's design and item 2). Task 7's code and test are committed (`7205d98`, `86260ff`) and its text is left as it is; this task changes that code in new commits.
+
+The implementer owns the code. This task gives what is decided, the behaviour, the files and the checks, and has no draft. Each red run is recorded in `$L` before its code exists.
+
+**Files:**
+- Modify: `scripts/compare-plugins.sh`: a patched file keeps its upstream executable bit (step 1).
+- Create: `scripts/test-plugin-patch.sh` and `scripts/test-plugin-patch.nix`, the test of the three patched copies. They take over Task 7's test: `scripts/test-ralph-loop-patch.sh` and `scripts/test-ralph-loop-patch.nix` are deleted in the same commit.
+- Modify: `claude-code/ralph-loop.nix`. Create the Nix file or files that patch plugin-dev and huggingface-skills: one shared mechanism, or one per plugin, as the implementer chooses.
+- Create: `scripts/test-plugin-programs.sh` and `scripts/test-plugin-programs.nix`, the test of decision 8's check.
+- Create: `claude-code/check-plugin-programs.sh`, decision 8's check, and the Nix file that runs it in a build, named by the implementer.
+
+**What is decided:**
+- The method stays as Task 7 made it (the user, 2026-12-15): a builder with no fixup phase (`runCommand`) copies the upstream folder and rewrites line 1 of each listed file, guarded. Never `patchShebangs`, nor anything else that rewrites a line to a store path.
+- The listed files are exactly the 13 of spec fact 17:
+  - ralph-loop: `hooks/stop-hook.sh` and `scripts/setup-ralph-loop.sh`;
+  - plugin-dev, under `skills/`: `agent-development/scripts/validate-agent.sh`; `hook-development/examples/load-context.sh`, `hook-development/examples/validate-bash.sh`, `hook-development/examples/validate-write.sh`, `hook-development/scripts/hook-linter.sh`, `hook-development/scripts/test-hook.sh` and `hook-development/scripts/validate-hook-schema.sh`; `plugin-settings/examples/read-settings-hook.sh`, `plugin-settings/scripts/parse-frontmatter.sh` and `plugin-settings/scripts/validate-settings.sh`;
+  - huggingface-skills: `skills/hugging-face-tool-builder/references/find_models_by_paper.sh`, which is not executable.
+- `claude-code/check-plugin-programs.sh` keeps this name and the usage `check-plugin-programs.sh NAME DIR`: phase 2 runs it alone on the new revisions before it builds them.
+- A manifest (`.claude-plugin/plugin.json`) with a `commands`, `agents` or `skills` key fails the check: these keys add folders the check does not read (the user's decision of 2026-12-15, on the plan review's a1). Its line says plainly that the check does not handle this yet, that it is not a defect of the plugin, and that the check must be extended. The user's reason: "if we someday add a plugin which uses this feature, we will know that we will have to handle this." Every other case the check does not read (rule 4, and an MCP shape that rule 2 does not read) gets the same kind of line: it still fails the build, and its line is never worded as a break of decision 8.
+- The user's two decisions of 2026-12-15, in the user's words "I agree with you. It's safer.":
+  - Known lists instead of enumerated features (Q1): the check knows the keys of the manifest, of an MCP server and of the hooks (a hooks file's top level, the event names, a matcher, a hook and its `type`), taken from Claude Code 2.1.337's schemas (rule 5), and any other key is a case not handled. The cases that rule 4 names keep their own lines, with their own reasons. A plugin's own files and folders are not listed: they vary too much, and rule 4 names the root entries the check knows.
+  - Which cases are breaks (Q2): a first word that holds a `/`, other than `/usr/bin/env` and `${CLAUDE_PLUGIN_ROOT}/…`, and a `${CLAUDE_PLUGIN_ROOT}/…` file that does not exist stay breaks of decision 8. A first word that holds a `$` or a `=`, and a named file whose sha256 changed, are cases not handled, because the check cannot judge them (rules 2 and 3). A word that starts with `${CLAUDE_PLUGIN_ROOT}/` and whose rest holds a `$`, a `=` or a `..` segment is a case not handled too, for the same reason (the plan review's A1, 2026-12-15).
+- The check's known limits (the user's decision of 2026-12-15, on the plan review's A2, in the user's words "Yes, record them as [known] limits for now, but when we will want to add a new plugin, we will have to handle this first."): the check reads one program per command text, so it does not see, among others, a later command, the later lines of a ```` ```! ```` block, the program after a wrapper, or a `#!/usr/bin/env` program word that holds a `/` (its behaviour, "Known limits", lists them all). None of the 14 hides a program that holds a `/` in these ways, at phase 1's revisions or at fact 1's heads (the plan review's census of 2026-12-15); the 14 do have 5 command texts with later commands, all programs run by name (`grep`, `echo`), in plugin-dev's `skills/command-development/SKILL.md`. The rule of the work: before any plugin beyond these 14 is added, the check is first extended to handle these cases. The check's header comment states it (its behaviour), and so does a comment beside the module's plugin list (Task 8). Phase 3 adds serena, a plugin beyond the 14, so phase 3 starts by extending the check.
+- No file under `claude-code/` reads a file under `scripts/`: the undo keeps the script commits because no build reads `scripts/` ("Undo, by stage"). So `claude-code/check-plugin-programs.sh` does not source `scripts/lib/common.sh`, and prints its own outcome lines. The new scripts under `scripts/` source it with the source line that the `source-lint` case of `test-check-tools.sh` checks.
+- Each test reads dothome's lock from the working tree (`getFlake` with no `?rev=`), as Task 7's test does, so that phase 2 runs it again on a new lock. Each builds through the same Nix functions that Task 8's module calls, never through a copy of them.
+
+**Behaviour of the patched copies** (spec step 1, item 1):
+- For each listed file of a copy:
+  - if it is missing, the build fails with `NAME: RELPATH is missing from SRC`;
+  - if its line 1 is not exactly `#!/bin/bash` (a carriage return at its end included), the build fails with `NAME: line 1 of RELPATH is not exactly #!/bin/bash (it is: …)`, the line printed escaped as at `86260ff`;
+  - otherwise its line 1 becomes `#!/usr/bin/env bash`.
+- Nothing else changes: no other byte, and no mode. huggingface-skills' file stays not executable.
+- ralph-loop's messages keep their form of `86260ff`, which Task 7's plants check.
+- The derivation of each copy is named `claude-plugin-NAME`, as ralph-loop's is.
+- The comment of `claude-code/ralph-loop.nix` (lines 3-5 at `86260ff`), and any comment like it, says what the guard does: an upstream change cannot leave a listed file silently unpatched, while a new file that breaks decision 8 is caught by decision 8's check, not by this guard. Its line 5, `Tested by scripts/test-ralph-loop-patch.sh.`, names the test that step 3 deletes: it names `scripts/test-plugin-patch.sh` instead. This is the quality review's Minor on `86260ff:claude-code/ralph-loop.nix:3-4`, with line 5 added.
+
+**Behaviour of decision 8's check** (spec decision 8 and step 1, item 2):
+- `claude-code/check-plugin-programs.sh NAME DIR` reads the plugin folder DIR, following symbolic links as Claude Code does: a home-manager plugin folder holds links. It is a bash script, `#!/usr/bin/env bash`, that needs only bash, coreutils, grep, sed, awk and jq on `PATH`. Alone, it runs as `nix shell --inputs-from /home/francois/Devel/nix/dothome nixpkgs#jq --command /home/francois/Devel/nix/dothome/claude-code/check-plugin-programs.sh NAME DIR`.
+- Outcomes, with a last line that starts with `PASS:`, `FAIL:` or `COULD NOT RUN:`, as the scripts' do:
+  - exit 0, with what it read, counted: the files with a `#!` line, the hook commands, the MCP servers (each one read, with a `command` or not) and the markdown commands;
+  - exit 1, with one line per finding, for every finding and not only the first, of two kinds that never mix:
+    - a break of decision 8 (rules 1 to 3): `NAME: WHERE: WHAT`, WHERE being the file (and the manifest key, when the break is in the manifest), WHAT the line or the first word found;
+    - a case the check does not read or cannot judge (rules 4 and 5, a first word of rule 2 that holds a `$` or a `=`, or that starts with `${CLAUDE_PLUGIN_ROOT}/` and holds a `..` segment, and a named file of rule 3 that changed): `NAME: WHERE: not handled by this check yet (WHY); not a defect of the plugin; claude-code/check-plugin-programs.sh must be extended to read it`, WHERE being the file, and the key when there is one, and WHY what the check does not read. For example: `NAME: .claude-plugin/plugin.json: commands: not handled by this check yet (it does not read the folders a manifest adds); not a defect of the plugin; claude-code/check-plugin-programs.sh must be extended to read them`. The exact form is the implementer's; the texts `not handled by this check yet`, `not a defect of the plugin` and `claude-code/check-plugin-programs.sh` are in each such line, and none of them in a break line.
+    - the last line counts both kinds: `FAIL: B break(s) of decision 8, N case(s) not handled by this check yet`;
+  - exit 2 when it cannot read DIR or a file it must read: a JSON file it cannot parse is a 2, never a pass.
+- The rules, as decision 8 states them:
+  1. Every file whose line 1 starts with `#!` has `#!/usr/bin/env `, then a program. Every file is read, at any depth, executable or not.
+  2. Every command that a plugin has Claude Code run starts with a program name, `/usr/bin/env`, or `${CLAUDE_PLUGIN_ROOT}/…`, quotes aside. Its first word is read in this order: `/usr/bin/env` passes this rule, and so does a word that starts with `${CLAUDE_PLUGIN_ROOT}/` and whose rest holds no `$`, no `=` and no `..` segment (a part between two `/`, or after the last one, that is `..`), which goes to rule 3; any other word that holds a `$` or a `=`, whether it holds a `/` or not, and a word that starts with `${CLAUDE_PLUGIN_ROOT}/` and holds a `..` segment, is a case not handled, since the check cannot judge what it starts: as in `FOO=1 python3 x.py`, `"$CLAUDE_PLUGIN_ROOT/hooks/x.sh"` written without braces, and `"${CLAUDE_PLUGIN_ROOT}/hooks/${H}.sh"` (the user's decision of 2026-12-15, Q2), or `"${CLAUDE_PLUGIN_ROOT}/../x.sh"`, whose file the check would read beside the folder it builds and not beside the folder Claude Code runs it from (the plan review's A1, 2026-12-15); any other word that holds a `/` is a break; any other word is a program name. Read on 2026-12-15, no command of the 14, at phase 1's revisions or at fact 1's heads, has a first word that starts with `${CLAUDE_PLUGIN_ROOT}/` and whose rest holds a `$`, a `=` or a `..` segment: of the words that start so in their `.json` and `.md` files, seven at each, all in plugin-dev's `skills/command-development/`, hold a `$1`, and each is a file reference after `@` (six) or an argument of `test` (one), never a command's first word. The commands are:
+     - the `command` of each hook in `hooks/hooks.json`, in a hooks file that the manifest (`.claude-plugin/plugin.json`) names in `hooks`, and in an inline `hooks` object of the manifest. The manifest's `hooks` is read when it is a string, the path of a hooks file relative to the plugin's root, or an object, the hooks themselves with the event names as its keys, the shape of a hooks file's `hooks` (Claude Code 2.1.337's manifest schema). That schema also accepts an array of these, which its loader reads as `[manifest.hooks ?? []].flat()`, a shape the check does not read: a manifest `hooks` that is an array, whatever it holds, or that is not a string, an object or an array, is a case not handled, with rule 4's kind of line (the plan review of 2026-12-15). A hooks file that the manifest names and that does not exist is a 2, a file it must read;
+     - the `command` of each MCP server in `.mcp.json` and in the manifest's `mcpServers`. `.mcp.json` is read in both of its shapes: the servers at its top level, the shape that plugin-dev's `skills/mcp-integration/SKILL.md` recommends (lines 24-38 at `d53f6ca4`) and that 13 of the 14 `.mcp.json` files of `claude-plugins-official` have at that revision; or one `mcpServers` key holding the servers, huggingface-skills' shape. The manifest's `mcpServers` is read when it is an object of servers, or a string, the path of a file in one of those two shapes, relative to the plugin's root (plugin-dev's `skills/plugin-structure/references/manifest-reference.md`, lines 298-313). A path that names the root's `.mcp.json`, such as `"./.mcp.json"` on that page (line 308), is that file, read once: its servers are not counted twice. Claude Code 2.1.337 also accepts two shapes that the check does not read, as its binary shows: an array of such entries (its loader reads `[".mcp.json", ...[manifest.mcpServers ?? []].flat()]`), and an MCPB file, a string ending `.mcpb` or `.dxt`, a path or a URL. Any shape not read is a case not handled, with rule 4's kind of line: a top level that is not an object; an `mcpServers` key that is not an object, or that has other keys beside it; a server that is not an object; a `command` that is not a string; a manifest `mcpServers` that is an array, whatever it holds; a manifest `mcpServers` string that ends `.mcpb` or `.dxt`, or that starts `http://` or `https://`, told before any file is looked for, so that it never gives a 2; a manifest `mcpServers` that is not an object, an array or a string. Any other string names a file: a file that the manifest names and that does not exist is a 2, a file it must read. Every server read is counted. In Claude Code 2.1.337's server schemas a server starts a program in two ways: by its `command` (a `stdio` server), which this rule checks; and by its `headersHelper` (an `sse`, `http`, `streamable-http` or `ws` server), a command whose literal text reaches the shell to print the server's HTTP headers, which the check does not read: a `headersHelper` key on any server is a case not handled (rule 4). A server with neither, such as huggingface-skills' one server (a `url`), starts no program, so nothing more is checked in it but its keys (rule 5);
+     - each ``!`…` ``, and the first line of each ```` ```! ```` block, in every `.md` under `commands/` and in every `SKILL.md`.
+
+     Files for other tools are not read: superpowers' `hooks/hooks-cursor.json`, `.cursor-plugin/` and `gemini-extension.json`.
+  3. When a command's first word is `${CLAUDE_PLUGIN_ROOT}/RELPATH`, RELPATH holding no `$`, no `=` and no `..` segment (rule 2), that file exists and has a `#!/usr/bin/env` line 1, or it is a named file. A file that does not exist, or that has another line 1 and is not named, is a break. The only named file is superpowers' `hooks/run-hook.cmd`, pinned by its sha256, `d3d9c6199678dab2858e60509dde5e7414f13c2a2b5e48a38b1d368b6e1d6abb` (read at `8ea39819` on 2026-12-15). Its body is not parsed, so another sha256 is a case not handled, not a break (the user's decision of 2026-12-15, Q2): its line says that the pinned file changed, that this check does not read its body, and that it must be reviewed.
+  4. Not handled, fail closed: the check does not read these, so each one fails the check with a `not handled by this check yet` line, whatever it holds, and never with a break line: `.lsp.json` at the plugin's root; the manifest's `lspServers`; `monitors/monitors.json` at the plugin's root; the manifest's `monitors` or `experimental.monitors`; a file under the `workflows/` folder at the plugin's root; the manifest's `workflows`; the manifest's `commands`, `agents` or `skills` key, each of which adds folders the check does not read (the user's decision of 2026-12-15); a `hooks`, `mcpServers` or `shell` key in the front matter of a `SKILL.md`, of an `.md` under `agents/`, or of an `.md` under `commands/`; a `settings.json` at the plugin's root, its line giving `subagentStatusLine` as the reason: Claude Code 2.1.337 reads a plugin's own `settings.json`, where `subagentStatusLine` (`{"type": "command", "command": …}`) is a command it runs (its binary keeps `agent` and `subagentStatusLine` in one list beside the plugin messages, and its message on `subagentStatusLine` says "they are set only for the command a plugin's own settings.json supplies"); a `headersHelper` key on any MCP server that rule 2 reads; a `plugin.json` at the plugin's root, whatever it holds: Claude Code 2.1.337 looks for a manifest at `.claude-plugin/plugin.json`, then at `plugin.json` (one of its loaders reads `[".claude-plugin/plugin.json", "plugin.json"]` in that order, and its list of the files that hold a plugin's hooks names both), and the check reads only the first. The last three follow the user's rule that what the check does not read fails, worded as not handled (the plan reviews of 2026-12-15). The five paths are meant at the plugin's root only: a `workflows/` folder elsewhere, such as huggingface-skills' `.github/workflows/`, is not one of them, nor is a `settings.json` or a `plugin.json` elsewhere. Read on 2026-12-15, none of the 14 plugins, at phase 1's revisions or at fact 1's heads, has a `settings.json`, a `plugin.json` at its root, a manifest `hooks` or `mcpServers`, or a `headersHelper` on a server (plugin-dev names it only in a markdown page, `skills/mcp-integration/references/authentication.md`).
+  5. Known keys, fail closed (the user's decision of 2026-12-15, Q1): the check knows the keys of the manifest, of an MCP server and of the hooks, and any other key there is a case not handled, one line per key, naming it. The lists come from Claude Code 2.1.337's schemas, read in its binary on 2026-12-15, and hold only keys that start no program or that the check reads. The keys that rule 4 names keep their own lines and reasons. A plugin's own files and folders are not listed: they vary too much, and rule 4 names the root entries the check knows.
+     - The manifest (the manifest schema's key map, and the keys of its metadata part): `$schema`, `name`, `displayName`, `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords`, `defaultEnabled`, `metadata` (free-form, "not read by Claude Code"), `engines` and `network` ("shown only"); and `hooks` and `mcpServers`, in the shapes rule 2 reads. Left out, so not handled: `dependencies` and `optionalDependencies` (they enable other plugins, which the check never reads); `outputStyles` and `themes` (files the check does not read); `channels` and `userConfig` (values the user gives, put into the servers' `env` and into commands after the check has read them); `settings` (settings merged into the user's while the plugin is enabled, `subagentStatusLine` among them); `types` (the type file of a hooks module); `binaries` (files fetched into `bin/` at install time); and `experimental`, read one level down: its `monitors` keeps rule 4's line, and any other key in it is a key not known.
+     - An MCP server (the `stdio`, `sse`, `http` and `ws` server schemas, and the `network` key that the manifest schema adds): `type`, `command`, `args`, `url`, `headers`, `oauth`, `timeout`, `request_timeout_ms`, `tools`, `alwaysLoad`, `displayName`, `bareElicitationCapability`, `discoveryCache`, `role`, `toolPermissions`, `orgMaxPermission` and `network`. `headersHelper` keeps rule 4's line. Left out: `env`, the server's environment, `PATH` among it, which decides what a program name starts (Claude Code 2.1.337 itself counts `command`, `args`, `env` and `headersHelper` as the keys that name a program to run, when it refuses them in managed settings); and the keys that only the IDE, SDK and claude.ai proxy servers have, which a plugin does not declare.
+     - The hooks. A hooks file's top level: `$schema`, `description` and `hooks`; left out: `modules`, a JavaScript hooks module that Claude Code loads, and `surface`. The event names, the 35 of the binary's list: `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `UserPromptSubmit`, `UserPromptExpansion`, `SessionStart`, `SessionEnd`, `Stop`, `StopFailure`, `Interrupt`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `PermissionRequest`, `PermissionDenied`, `Setup`, `TeammateIdle`, `TaskCreated`, `TaskCompleted`, `Elicitation`, `ElicitationResult`, `ConfigChange`, `WorktreeCreate`, `WorktreeRemove`, `InstructionsLoaded`, `CwdChanged`, `FileChanged`, `DirectoryAdded`, `MessageDisplay` and `PreSkillShellCommand`. A matcher: `matcher` and `hooks`. A hook: its `type` is `command`, `prompt`, `agent`, `http` or `mcp_tool`, any other type being a case not handled, and its keys are those of that type's schema. `command`: `type`, `command`, `if`, `timeout`, `onFailure`, `statusMessage`, `once`, `async`, `asyncRewake`, `holdsTools`, `rewakeMessage`, `rewakeSummary` and `cloud`; left out: `args` (with it, `command` runs without a shell, the whole string as one program name, which the first-word reading of rule 2 does not see) and `shell` (it picks the shell, `powershell` among them). `prompt`: `type`, `prompt`, `if`, `timeout`, `model`, `continueOnBlock`, `statusMessage` and `once`. `agent`: `type`, `prompt`, `if`, `timeout`, `model`, `statusMessage` and `once`. `http`: `type`, `url`, `if`, `timeout`, `onFailure`, `headers`, `allowedEnvVars`, `statusMessage`, `once` and `cloud`. `mcp_tool`: `type`, `server`, `tool`, `input`, `if`, `timeout`, `onFailure`, `statusMessage` and `once`.
+     - Read on 2026-12-15, with a positive control (a planted folder with a key not known at each level, every one named): every key that the 14 plugins use at phase 1's revisions is in these lists. Their manifests use `name`, `version`, `description`, `author`, `homepage`, `repository`, `license` and `keywords`; their one MCP server `url`; their hooks files `description` and `hooks`, five events (`PreToolUse`, `PostToolUse`, `SessionStart`, `Stop` and `UserPromptSubmit`), matchers with `matcher` and `hooks`, and `command` hooks with `type`, `command`, `timeout` and `async`. At fact 1's heads, superpowers' SessionStart hook also has `shell` and `powershell`: two cases not handled, which phase 2 reports (its fact 5).
+- Not breaks: a store path inside a script, a program run by its name, and examples or mentions in markdown outside ``!`…` `` and ```` ```! ````.
+- Known limits, recorded as such (the user's decision of 2026-12-15, on the plan review's A2): the check reads one program per command text, its first word, so it does not see:
+  - a later command, after `&&`, `||`, `|`, `;`, a lone `&` or a line break, or inside `$(…)`, `<(…)`, `>(…)` or backticks, such as `true && /bin/sh -c x`;
+  - the later lines of a ```` ```! ```` block, such as a second line `/bin/sh -c x`: Claude Code 2.1.337 runs the whole block (its pattern is ```` ```!\s*\n?([\s\S]*?)\n?``` ````, so the text may also start on the fence line, right after ```` ```! ````), while the check reads its first line;
+  - a command in a group or after a negation, such as `( /bin/sh -c x )`, `{ /bin/sh; }` or `! /bin/sh`: its first word, `(`, `{` or `!`, reads as a program run by its name;
+  - the program run by `eval`, `source` or `.`, `builtin` or `coproc`, such as `eval /bin/sh -c x` or `coproc /bin/sh`: the first word reads as a program run by its name;
+  - code given inline to an interpreter, such as `python3 -c …`, `node -e …` or `perl -e …`: the check reads the interpreter's name, not the program its code may start;
+  - the program after a wrapper, such as `env`, `/usr/bin/env`, `exec`, `nohup`, `xargs`, `timeout`, `nice`, `command`, `sudo`, `doas`, `setsid`, `stdbuf`, `time`, or a shell given `-c`: `env /bin/sh`, `/usr/bin/env /bin/sh` or `bash -c '/bin/sh'`;
+  - a `#!/usr/bin/env` line whose program word holds a `/`, such as `#!/usr/bin/env /bin/sh`.
+
+  These pass the check: they are neither breaks nor cases not handled, and no plant tests them. `#!/usr/bin/env -S uv run`, line 1 of five huggingface-skills scripts at phase 1's revision and of eight at fact 1's heads, passes the check and must keep passing when the check is extended: its program word, after `-S`, is `uv`. The plan review's census of 2026-12-15 found that none of the 14 hides a program that holds a `/` in these ways, at phase 1's revisions or at fact 1's heads, and a second reading the same day agreed (its planted control, six cases of later commands, wrappers and `#!/usr/bin/env` lines, was named six times out of six); the plan review's next round, the same day, found none either in the kinds it added (the later lines of a ```` ```! ```` block, groups and negations, `eval`, `source`, `.`, `builtin` and `coproc`, and code given inline to an interpreter). The 14 do have 5 command texts with later commands, the same at both revisions, all programs run by name (`grep`, `echo`): `!` lines of plugin-dev's `skills/command-development/SKILL.md` (lines 811, 828, 848, 849 and 863) with `|`, `&&` or `||`. No command of the 14 starts with one of the wrappers above, with `(`, `{`, `!`, `eval`, `source`, `.`, `builtin` or `coproc`, or with an interpreter given inline code, and the only ```` ```! ```` block of the 14, at both revisions, is ralph-loop's `commands/ralph-loop.md`, line 12, which holds one line (read on 2026-12-15).
+- The check's header comment states what it implements: the rules above, its known limits, and the rule of the work that no plugin beyond these 14 is added before the check is extended to handle them (the user's decision of 2026-12-15). The implementer words it.
+- In a build: Task 8 gives `programs.claude-code.plugins` one derivation per plugin. It runs the check on exactly the tree it outputs, the tree home-manager links, and fails with the check's lines when the check does not pass. The build sandbox has no `/usr/bin/env`, so the build runs the script through `bash`, taken from the build's inputs, never by its path. It is named `claude-plugin-NAME`, and it keeps the `passthru` of the plugin derivation it checks: phase 2's `check-security-guidance.sh configured` reads both on security-guidance.
+
+- [ ] **Step 1: `compare-plugins.sh`: a patched file keeps its upstream executable bit, test first**
+
+Today a `--patched` file must be executable (`patched file not executable`). That refuses huggingface-skills' patched file, which is not executable upstream, and lets a patched file gain a bit its upstream file does not have. Spec item 2: "Each file's executable bit equals its upstream file's."
+
+The plants, in `$M/work`, deleted at the end of the step:
+- `hf-patched`: the upstream huggingface-skills folder, with its listed file patched as the copy will patch it: line 1 `#!/usr/bin/env bash`, the rest and the mode unchanged;
+- `hf-exec-plant`: the same, with that file made executable;
+- `ralph-noexec-plant`: the upstream ralph-loop, with `hooks/stop-hook.sh` patched the same way and its executable bit cleared.
+
+Red runs, before the edit:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; P=$R/scripts/compare-plugins.sh
+HF=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.huggingface-skills.outPath")
+RL=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.claude-plugins-official.outPath")/plugins/ralph-loop
+f=skills/hugging-face-tool-builder/references/find_models_by_paper.sh
+for d in hf-patched hf-exec-plant ralph-noexec-plant; do [ ! -e "$M/work/$d" ] || { echo "STOP: $M/work/$d exists"; exit 2; }; done
+cp -r "$HF" "$M/work/hf-patched"; chmod -R u+w "$M/work/hf-patched"
+{ echo '#!/usr/bin/env bash'; tail -n +2 "$HF/$f"; } >"$M/work/hf-patched/$f"
+cp -r "$M/work/hf-patched" "$M/work/hf-exec-plant"; chmod 755 "$M/work/hf-exec-plant/$f"
+cp -r "$RL" "$M/work/ralph-noexec-plant"; chmod -R u+w "$M/work/ralph-noexec-plant"
+{ echo '#!/usr/bin/env bash'; tail -n +2 "$RL/hooks/stop-hook.sh"; } >"$M/work/ralph-noexec-plant/hooks/stop-hook.sh"; chmod 644 "$M/work/ralph-noexec-plant/hooks/stop-hook.sh"
+ls -l "$M/work/hf-patched/$f" "$M/work/hf-exec-plant/$f" "$M/work/ralph-noexec-plant/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "red: a patched file not executable upstream is refused" --expect 1 --expect-text "patched file not executable: $f" -- "$P" tree "$M/work/hf-patched" "$HF" --patched "$f" "$HF/$f"
+"$R/scripts/run-check.sh" "$L" "red: a patched file made executable is not seen" --expect 0 --expect-text "hf-exec-plant matches" -- "$P" tree "$M/work/hf-exec-plant" "$HF" --patched "$f" "$HF/$f"
+```
+Expected:
+1. The three modes, in the listing's order: `-rwxr-xr-x` (`hf-exec-plant`), `-rw-r--r--` (`hf-patched`), `-rw-r--r--` (`ralph-noexec-plant`).
+2. FAIL with one line, `patched file not executable: skills/hugging-face-tool-builder/references/find_models_by_paper.sh` (131 files compared), then `as expected`.
+3. PASS `…/hf-exec-plant matches …` (131 files compared), then `as expected`: today's rule does not see it.
+
+Measured on 2026-12-15 with the script as `996c211` left it, on copies in a scratch folder: these three outcomes.
+
+Then the edit, by the implementer: for a `--patched` file, the executable bit of LINKED's copy must equal UPSTREAM_FILE's. A difference is the line `executable bit differs: RELPATH (linked X, upstream Y)`, in the form of the other files' line. The header comment says so.
+
+Green, and the controls:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; P=$R/scripts/compare-plugins.sh
+HF=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.huggingface-skills.outPath")
+RL=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.claude-plugins-official.outPath")/plugins/ralph-loop
+f=skills/hugging-face-tool-builder/references/find_models_by_paper.sh
+"$R/scripts/run-check.sh" "$L" "Task 7b: a patched file not executable upstream passes" -- "$P" tree "$M/work/hf-patched" "$HF" --patched "$f" "$HF/$f"
+"$R/scripts/run-check.sh" "$L" "control: a patched file made executable is seen" --expect 1 --expect-text "executable bit differs: $f (linked yes, upstream no)" -- "$P" tree "$M/work/hf-exec-plant" "$HF" --patched "$f" "$HF/$f"
+"$R/scripts/run-check.sh" "$L" "control: a patched file that lost its executable bit is seen" --expect 1 --expect-text "executable bit differs: hooks/stop-hook.sh (linked no, upstream yes)" -- "$P" tree "$M/work/ralph-noexec-plant" "$RL" --patched hooks/stop-hook.sh "$RL/hooks/stop-hook.sh"
+chmod -R u+w "$M/work/hf-patched" "$M/work/hf-exec-plant" "$M/work/ralph-noexec-plant"; rm -rf "${M:?}/work/hf-patched" "${M:?}/work/hf-exec-plant" "${M:?}/work/ralph-noexec-plant"
+```
+Expected:
+1. PASS `…/hf-patched matches …` (131 files compared).
+2. FAIL with exactly one difference line, `executable bit differs: skills/hugging-face-tool-builder/references/find_models_by_paper.sh (linked yes, upstream no)`, then `as expected`.
+3. FAIL with exactly one difference line, `executable bit differs: hooks/stop-hook.sh (linked no, upstream yes)`, then `as expected`.
+
+Then the commit:
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/compare-plugins.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+fix(scripts): compare-plugins, a patched file keeps its upstream executable bit
+
+Spec item 2 (decision 8 for every plugin): each patched file's executable bit equals its upstream
+file's. huggingface-skills' patched file is not executable upstream.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: no `mode change` line, and nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 2: The patch test, and its red run**
+
+`scripts/test-plugin-patch.sh`, with no argument, and `scripts/test-plugin-patch.nix` test the three copies as Task 7's test tested ralph-loop:
+- `real` of each copy builds, and `compare-plugins.sh tree REAL UPSTREAM`, with `--patched RELPATH UPSTREAM/RELPATH` for each of its listed files, passes: line 1 changed, nothing else, and each executable bit as upstream's.
+- Each plant is checked to hold its defect before it is built (COULD NOT RUN otherwise), and is refused with the guard's own message, found in the build's log:
+  - ralph-loop, Task 7's five: `hooks/stop-hook.sh` with `#!/usr/bin/env bash`; `scripts/setup-ralph-loop.sh` with `#!/bin/sh`; `hooks/stop-hook.sh` with `#!/bin/bash` and a carriage return; `scripts/setup-ralph-loop.sh` missing; `hooks/stop-hook.sh` missing;
+  - plugin-dev: one listed file missing, one with `#!/bin/sh`, one with `#!/bin/bash` and a carriage return;
+  - huggingface-skills: its file missing, with `#!/usr/bin/env bash`, and with `#!/bin/bash` and a carriage return.
+- It ends with PASS, naming the 3 copies and the 11 plants refused, or with FAIL and one `WRONG:` line per problem.
+
+Delete Task 7's test in the same commit as this one (step 3). Then the red run (heavy, small builds):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/test-plugin-patch.sh"; chmod 644 "$R/scripts/test-plugin-patch.nix"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch test, red" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "red: plugin-dev and huggingface-skills are not patched yet" --expect 1 --expect-text "TEXT" -- "$R/scripts/test-plugin-patch.sh"
+```
+Run the last command with Bash `run_in_background: true`. TEXT is fixed when the test is written, before this run, and the report gives it with the test: one of the test's own messages for what is missing before step 4, for example its `… does not exist` line for a file that step 4 writes, or its `WRONG:` line for a plugin-dev plant that builds. It is never a Nix evaluation error, and it is never taken from this run's output. Expected: FAIL with that message, then `as expected`. A red for another reason, a Nix evaluation error among them, is not this step's red: stop.
+
+- [ ] **Step 3: Commit the patch test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/test-plugin-patch.sh scripts/test-plugin-patch.nix
+git -C "$R" rm -q scripts/test-ralph-loop-patch.sh scripts/test-ralph-loop-patch.nix
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+test(claude-code): the line-1 patch test for the three copies, before the patch
+
+ralph-loop, plugin-dev and huggingface-skills (design, decision 8 and fact 17). It takes over
+test-ralph-loop-patch and its five plants.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `create mode 100755 scripts/test-plugin-patch.sh`, `create mode 100644 scripts/test-plugin-patch.nix`, `delete mode 100755 scripts/test-ralph-loop-patch.sh` and `delete mode 100644 scripts/test-ralph-loop-patch.nix`; then nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 4: The patch, green, and its commit**
+
+The implementer writes the patch of plugin-dev and huggingface-skills, changes `claude-code/ralph-loop.nix` as the behaviour above says (its comment at least), and runs the test green (heavy, small builds):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch test" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 7b: the line-1 patch test" -- "$R/scripts/test-plugin-patch.sh"
+```
+Run it with Bash `run_in_background: true`. Expected: PASS, naming the 3 copies and the 11 plants refused, and `heavy-job: done, status 0`.
+
+Then the commit. Stage the implementer's files by their paths, never `-A`:
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add claude-code/ralph-loop.nix   # and the new Nix file or files of the patch, by their paths
+git -C "$R" diff --cached --summary; git -C "$R" diff --cached --stat
+git -C "$R" commit -F - <<'EOF'
+feat(claude-code): the line-1 patch for plugin-dev and huggingface-skills
+
+Line 1 of their 11 #!/bin/bash files of fact 17 becomes #!/usr/bin/env bash, as for ralph-loop's two.
+Each copy refuses to build when a listed file is missing or its line 1 is not exactly #!/bin/bash, so an
+upstream change cannot leave a listed file silently unpatched; a new file that breaks decision 8 is
+caught by decision 8's check (design, decision 8).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: the stat names only files under `claude-code/`; then nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 5: Mutation: with every line-1 guard TEMPORARILY disabled, the patch test must go red**
+
+This is a planted defect, not a fix: the production files must come back byte-identical to the commit. The implementer writes `$M/work/mutate-patch-guard.sh` on the model of Task 7, step 8: it copies each file it plants aside, restores it in its EXIT trap, checks with `git diff --quiet` that the restored files equal the commit, prints the count of planted lines, and runs the test through `run-check.sh` with `--expect 1` and the `WRONG:` text of one line-1 plant. Then:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/mutate-patch-guard.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch mutation test" --eta 10 --uses cpu -- "$M/work/mutate-patch-guard.sh"
+```
+Run it with Bash `run_in_background: true`, then `git -C /home/francois/Devel/nix/dothome status --porcelain; echo "porcelain-end"`.
+
+Expected:
+1. The count of planted lines: one per line-1 guard.
+2. The test fails: `WRONG: … built` for the seven line-1 plants (ralph-loop 3, plugin-dev 2, huggingface-skills 2), and the four missing-file plants still refused.
+3. `as expected`, then the restored message.
+4. A clean tree.
+
+If the mutation run reports PASS, the test cannot see the defect: stop.
+
+- [ ] **Step 6: Decision 8's check test, and its red run**
+
+`scripts/test-plugin-programs.sh`, with no argument, and `scripts/test-plugin-programs.nix`:
+- When `claude-code/check-plugin-programs.sh` does not exist, the test fails at once, before any build, with `…/claude-code/check-plugin-programs.sh does not exist`.
+- The 14 plugins as Task 8 declares them (the three patched copies, superpowers, and the 10 other Anthropic plugins as they are) each pass the check, in a build. huggingface-skills is among them as the control of two readings: its `.mcp.json` (one server, a `url`, under `mcpServers`) is read and counted, and its `.github/workflows/` is not a case: the test asserts that this folder holds at least one file (COULD NOT RUN otherwise), never how many (5 at phase 1's revision, 8 at fact 1's heads, where phase 2 runs this test again), and huggingface-skills' pass shows that none of them is a finding.
+- Each plant fails its build, and the build's log names the plant (its file, or its manifest key) with the right kind of line. The test tells the kinds by one rule (the plan review's a7): a finding line is a line of the build's log that starts with `NAME: `, the plant's plugin name, once the prefix that Nix puts before a builder's lines is taken off; it is a not-handled line when it holds `not a defect of the plugin`, and a break line otherwise. The check's last line starts with `FAIL:`, so it is never a finding line, although it holds `not handled by this check yet`. For the plants of item 7, a not-handled line that names the plant and no break line; for the plants of items 1 to 6, a break line that names the plant and no not-handled line; for the last, one of each. Each plant is checked to hold what it plants before it is built (COULD NOT RUN otherwise). Each is a copy of one of the 14 with one planted change (two for the last). These hosts are fixed: the quoted hook in superpowers' `hooks/hooks.json`; the changed `hooks/run-hook.cmd` in superpowers, one line appended; the hook file without a `#!` line in explanatory-output-style: the plant sets its hook command to `${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh` (its form at phase 1's revision) and removes that file's line 1. Phase 2 runs this test again on the new revisions (its Task 9, step 3), where that hook is `bash "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh"`, which runs no file by its path: so each plant writes its own defect, and never relies on the form upstream gives a file at phase 1's revision. The other hosts are the implementer's, with one rule: the files of the three line-1 plants, and the `#!/bin/sh` file of the plant with two refusals, are files that no command starts, so that rule 1 refuses them and rule 3 never does (step 9 relies on it). The plants (spec step 1, item 2):
+  1. three files whose line 1 is `#!/bin/bash`, `#!/bin/sh` and `#!/usr/bin/python3`;
+  2. in `hooks/hooks.json`, a hook command `/bin/sh -c x`, and one in the quoted form superpowers uses, `"/bin/sh" -c x`;
+  3. the command `/bin/sh -c x` in the manifest's `hooks`, and in a hooks file that the manifest names;
+  4. an MCP server command `/bin/sh` in `.mcp.json`, in each of its two shapes (the servers at its top level, and under its `mcpServers` key); one in the manifest's `mcpServers` object; and one in a file that the manifest's `mcpServers` names by its path;
+  5. ``!`/bin/sh -c x` `` in an `.md` under `commands/`, and in a `SKILL.md`; a ```` ```! ```` block starting `/bin/sh`;
+  6. a hook command that starts a plugin file with no `#!` line and not named;
+  7. not handled, each refused with its `not handled by this check yet` line: an `.lsp.json` at the plugin's root; a manifest `lspServers`; a `monitors/monitors.json` at the root; a manifest `monitors`; a manifest `experimental.monitors`; a file under the root's `workflows/`; a manifest `workflows`; a manifest `commands`, a manifest `agents` and a manifest `skills`, one plant each; `hooks` in a skill's front matter; `mcpServers` and `shell` in an agent's; `hooks` in a command's; an `.mcp.json` whose `mcpServers` is a list; a `headersHelper` on an MCP server in `.mcp.json`, a server with a `url` and `"headersHelper": "/bin/sh -c x"`; a `settings.json` at the plugin's root holding `"subagentStatusLine": {"type": "command", "command": "/bin/sh -c x"}`, its line giving `subagentStatusLine` as the reason; a manifest `mcpServers` that is an array holding one server whose command is `/bin/sh`, with no break line for it; a manifest `mcpServers` naming an MCPB file, `"./server.mcpb"`, which does not exist: its line, and no COULD NOT RUN; a changed `hooks/run-hook.cmd`, its line saying that the pinned file changed (Q2); a hook command whose first word is `"$CLAUDE_PLUGIN_ROOT/hooks/x.sh"`, a `$` without braces in a word that also holds a `/` (Q2); a hook command whose first word is `"${CLAUDE_PLUGIN_ROOT}/hooks/${H}.sh"`, and one whose first word is `"${CLAUDE_PLUGIN_ROOT}/../x.sh"`, one plant each, each with no break line for it: a check that sent them to rule 3 would find no such file and name a break (the plan review's A1); a manifest `hooks` that is an array holding one inline hooks object whose command is `/bin/sh -c x`, with no break line for it; a `plugin.json` at the plugin's root, `{"name": "planted"}`; a manifest key `"plantedKey": 1`; an MCP server in `.mcp.json` with a `url` and `"plantedKey": 1`; a hook in `hooks/hooks.json` with `"plantedKey": 1` beside its `type` and `command`; and, so that each level the check reads has a plant that only its reading catches (Q1; the plan review of 2026-12-15), one plant each, each planting the unknown thing only, so that no other rule refuses it: a `hooks/hooks.json` with `"plantedKey": 1` at its top level, beside `hooks`; an event `"PlantedEvent"` in a `hooks/hooks.json`, holding one matcher, `{"matcher": "*", "hooks": [{"type": "command", "command": "true"}]}`, valid in all else, its command a program name; a matcher in a `hooks/hooks.json` with `"plantedKey": 1` beside its `matcher` and `hooks`; a hook whose `type` is `"plantedType"`, with one other key, `"command": "true"`, a key of the `command` schema and a program name, so that only the reading of the type refuses it; and a manifest `"experimental": {"plantedKey": 1}`, with nothing else under `experimental`;
+  8. one plant with two refusals, a `#!/bin/sh` file (a break) and an `.lsp.json` at the root (not handled): the log names both, each with its own kind of line.
+- It ends with PASS, naming the 14 plugins passed and the 49 plants refused, or with FAIL and one `WRONG:` line per problem.
+
+Red run (the check does not exist, so nothing is built):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/test-plugin-programs.sh"; chmod 644 "$R/scripts/test-plugin-programs.nix"
+"$R/scripts/run-check.sh" "$L" "red: decision 8's check does not exist" --expect 1 --expect-text "/home/francois/Devel/nix/dothome/claude-code/check-plugin-programs.sh does not exist" -- "$R/scripts/test-plugin-programs.sh"
+```
+Expected: `FAIL: …/claude-code/check-plugin-programs.sh does not exist`, then `as expected`.
+
+- [ ] **Step 7: Commit the check's test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/test-plugin-programs.sh scripts/test-plugin-programs.nix
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+test(claude-code): decision 8's check test, before the check
+
+The 14 plugins as declared must pass; each of the spec's 25 planted cases, two more MCP ones (the
+second shape of .mcp.json, a file that the manifest's mcpServers names), an .mcp.json in a shape the
+check does not read, a manifest commands, agents and skills key (the user's decision, 2026-12-15), a
+headersHelper on an MCP server, a settings.json and a plugin.json at the plugin's root, a manifest
+mcpServers array, hooks array and MCPB file, a first word holding $, two words starting
+${CLAUDE_PLUGIN_ROOT}/ that hold ${H} or a .. segment (the plan review, 2026-12-15), a key not known
+in the manifest, under its experimental, in an MCP server, at a hooks file's top level, in a matcher
+and in a hook, an event name and a hook type not known (the user's decisions, 2026-12-15), and one
+plant with two refusals must fail the build and be named, each with its kind of line: a break of
+decision 8, or a case not handled by the check yet (design, decision 8; step 1, item 2).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `create mode 100755 scripts/test-plugin-programs.sh` and `create mode 100644 scripts/test-plugin-programs.nix`; then nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 8: The check, green, alone, and its commit**
+
+The implementer writes `claude-code/check-plugin-programs.sh` and the Nix file that runs it, then runs the test green (heavy, small builds):
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check test (63 small builds)" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 7b: decision 8's check test" -- "$R/scripts/test-plugin-programs.sh"
+```
+Run it with Bash `run_in_background: true`. Expected: PASS, naming the 14 plugins passed and the 49 plants refused, and `heavy-job: done, status 0`.
+
+Then the check alone, in its three outcomes:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+SP=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.superpowers.outPath")
+OFF=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.claude-plugins-official.outPath")
+X=(nix shell --inputs-from "$R" nixpkgs#jq --command "$R/claude-code/check-plugin-programs.sh")
+"$R/scripts/run-check.sh" "$L" "Task 7b: decision 8's check, alone, passes superpowers" -- "${X[@]}" superpowers "$SP"
+"$R/scripts/run-check.sh" "$L" "control: alone, it names ralph-loop's two upstream scripts" --expect 1 --expect-text "scripts/setup-ralph-loop.sh" -- "${X[@]}" ralph-loop "$OFF/plugins/ralph-loop"
+"$R/scripts/run-check.sh" "$L" "control: alone, a folder that does not exist cannot be checked" --expect 2 --expect-text "/nonexistent" -- "${X[@]}" none /nonexistent
+```
+Expected:
+1. PASS, with its counts.
+2. FAIL, with break lines that name `hooks/stop-hook.sh` and `scripts/setup-ralph-loop.sh` and nothing else, and no `not handled` line: their line 1 `#!/bin/bash` (rule 1), and the hook and the ```` ```! ```` block that start them (rule 3). Then `as expected`.
+3. COULD NOT RUN naming `/nonexistent`, then `as expected`.
+
+Then two more controls alone, on folders written here and deleted at the end: a manifest whose `mcpServers` names a file that does not exist, and a manifest whose `mcpServers` names the root's `.mcp.json`, whose one server's command is `/bin/sh`:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+X=(nix shell --inputs-from "$R" nixpkgs#jq --command "$R/claude-code/check-plugin-programs.sh")
+for d in p8-missing p8-once; do [ ! -e "$M/work/$d" ] || { echo "STOP: $M/work/$d exists"; exit 2; }; done
+mkdir -p "$M/work/p8-missing/.claude-plugin" "$M/work/p8-once/.claude-plugin"
+printf '%s\n' '{"name": "p8-missing", "mcpServers": "./missing.json"}' >"$M/work/p8-missing/.claude-plugin/plugin.json"
+printf '%s\n' '{"name": "p8-once", "mcpServers": "./.mcp.json"}' >"$M/work/p8-once/.claude-plugin/plugin.json"
+printf '%s\n' '{"one": {"command": "/bin/sh", "args": ["-c", "x"]}}' >"$M/work/p8-once/.mcp.json"
+"$R/scripts/run-check.sh" "$L" "control: alone, a file that the manifest's mcpServers names and that does not exist cannot be checked" --expect 2 --expect-text "missing.json" -- "${X[@]}" p8-missing "$M/work/p8-missing"
+"$R/scripts/run-check.sh" "$L" "control: alone, a manifest mcpServers that names the root's .mcp.json reads it once" --expect 1 --expect-text "FAIL: 1 break(s) of decision 8, 0 case(s) not handled by this check yet" -- "${X[@]}" p8-once "$M/work/p8-once"
+rm -r "${M:?}/work/p8-missing" "${M:?}/work/p8-once"; ls -d "$M/work/p8-missing" "$M/work/p8-once" 2>&1
+```
+Expected:
+1. COULD NOT RUN naming `missing.json`, then `as expected`.
+2. FAIL, with one break line, naming `.mcp.json` and `/bin/sh`, and the last line `FAIL: 1 break(s) of decision 8, 0 case(s) not handled by this check yet`: a check that read the file twice would count 2. Then `as expected`.
+3. `ls` says there is no such file or folder, twice.
+
+Then the commit:
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add claude-code/check-plugin-programs.sh   # and the Nix file that runs it, by its path
+git -C "$R" diff --cached --summary; git -C "$R" diff --cached --stat
+git -C "$R" commit -F - <<'EOF'
+feat(claude-code): decision 8's check on every declared plugin
+
+No file or command of a declared plugin starts a program by its absolute path, except through
+/usr/bin/env; superpowers' hooks/run-hook.cmd is named and pinned by its sha256 (design, decision 8).
+What the check does not read or cannot judge fails it too, with a line saying that it is not handled
+yet, that it is not a defect of the plugin, and that claude-code/check-plugin-programs.sh must be
+extended: a first word holding $ or =, a ${CLAUDE_PLUGIN_ROOT}/ word with a .. segment, a changed
+pinned file, a key, an event name or a hook type outside the lists it knows for the manifest, the
+MCP servers and the hooks (the user's decisions, 2026-12-15), LSP servers, monitors, workflows,
+front-matter hooks, mcpServers or shell, the manifest's commands, agents and skills keys, a plugin's
+own settings.json or root plugin.json, an MCP server's headersHelper, and MCP servers or hooks in
+another shape. Each plugin's derivation runs it on the tree home-manager links; it also runs alone
+on any folder. Its header comment states its known limits (a later command, a later line of a ```!
+block, a grouped, negated or wrapped program, eval, source, ., builtin or coproc, code given inline
+to an interpreter, a program word with a / in a #!/usr/bin/env line) and that no plugin beyond these
+14 is added before the check handles them (the user's decision, 2026-12-15).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `create mode 100755 claude-code/check-plugin-programs.sh`, and the stat names only files under `claude-code/`; then nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 9: Mutation: with the `#!` rule TEMPORARILY disabled, the check's test must go red**
+
+A planted defect, not a fix, as in step 5: `$M/work/mutate-plugin-programs.sh` disables only rule 1 of the check, restores the file in its EXIT trap, checks with `git diff --quiet` that it equals the commit, prints the count of planted lines, and runs the test through `run-check.sh` with `--expect 1` and the `WRONG:` text of the `#!/bin/sh` plant. Then:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/mutate-plugin-programs.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check mutation test (63 small builds)" --eta 15 --uses cpu -- "$M/work/mutate-plugin-programs.sh"
+```
+Run it with Bash `run_in_background: true`, then `git -C /home/francois/Devel/nix/dothome status --porcelain; echo "porcelain-end"`.
+
+Expected:
+1. The count of planted lines.
+2. The test fails: `WRONG:` for the three line-1 plants and for the plant with two refusals (its `#!/bin/sh` file is no longer named, while its `.lsp.json` still is); the other 45 plants still refused. If another plant turns WRONG, the report says why.
+3. `as expected`, then the restored message.
+4. A clean tree.
+
+If the mutation run reports PASS, the test cannot see the defect: stop.
+
+- [ ] **Step 9b: Mutation: with the not-handled wording TEMPORARILY taken out, the check's test must go red**
+
+A planted defect, not a fix, as in step 9 (the plan review's a8): `$M/work/mutate-plugin-kinds.sh` takes the text `not a defect of the plugin` out of the lines the check writes for a case not handled, and only that, so that those lines read as break lines; it restores the file in its EXIT trap, checks with `git diff --quiet` that it equals the commit, prints the count of planted lines, and runs the test through `run-check.sh` with `--expect 1` and the `WRONG:` text of the `.lsp.json` plant. It shows that the test's reading of the kind of a line can fail. Then:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/mutate-plugin-kinds.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check kind mutation test (63 small builds)" --eta 15 --uses cpu -- "$M/work/mutate-plugin-kinds.sh"
+```
+Run it with Bash `run_in_background: true`, then `git -C /home/francois/Devel/nix/dothome status --porcelain; echo "porcelain-end"`.
+
+Expected:
+1. The count of planted lines.
+2. The test fails: `WRONG:` for each of the 33 plants of item 7, and for the plant with two refusals (its `.lsp.json` line now reads as a break); the 15 plants of items 1 to 6 still refused, and the 14 plugins still pass. If another plant turns WRONG, the report says why.
+3. `as expected`, then the restored message.
+4. A clean tree.
+
+If this mutation run reports PASS, the test cannot tell a case not handled from a break: stop.
+
+---
+
 ### Task 8: The module (end of spec item 1)
 
 **Files:**
@@ -3549,6 +3957,12 @@ Expected: FAIL `programs.claude-code.enable is false`, then `as expected`.
 It reads the working tree on purpose (no `?rev=`), as step 4's green does, so that steps 2 and 3 are the only difference between the red and the green.
 
 - [ ] **Step 2: Write `claude-code.nix`**
+
+**Amended on 2026-12-15 (decision 8 for every plugin, Task 7b).** The draft below was written before Task 7b. Where it differs from this behaviour, the behaviour holds, and the implementer adapts the draft to Task 7b's Nix files:
+- plugin-dev is no longer linked as it is: like ralph-loop, it is Task 7b's patched copy, and so is huggingface-skills, from the root of its input;
+- each of the 14 values is the derivation of Task 7b that runs decision 8's check on the tree it outputs, named `claude-plugin-NAME`: the 10 other Anthropic plugins, superpowers, and the three patched copies. No value is a bare store path any more;
+- a comment beside the plugin list (`plugins = …`) says, in one or two lines, that no plugin beyond these 14 is added before decision 8's check is extended to handle its known limits (Task 7b, "Known limits"; the user's decision of 2026-12-15); the implementer words it;
+- the rest is as in the draft: the package, and the 14 attribute names, each equal to the plugin's manifest name.
 
 ```nix
 # Claude Code and its plugins, each pinned by flake.lock: `nix flake update <input>` moves one deliberately.
@@ -3619,6 +4033,77 @@ A different package path means fact 3 does not hold through this input: stop.
 
 These evaluations read the working tree on purpose (no `?rev=`): the module is evaluated before its commit (step 5), which is why step 3 stages `claude-code.nix`.
 
+- [ ] **Step 4b: Each declared plugin builds through decision 8's check, and fails on a planted break (heavy, small builds)**
+
+Spec item 1: each of the 14 passes decision 8's check, and a plugin that breaks it does not build. This step builds each value of `programs.claude-code.plugins` as declared, then with its input replaced by a copy that holds one planted file, `PLANTED-decision-8.sh`, whose line 1 is `#!/bin/sh`. Measured on 2026-12-15 in a scratch flake: `nix build` with `--override-input NAME path:COPY` builds a `flake = false` input from the copy, and leaves `flake.lock` as it was.
+
+Write `$M/work/plugin-wiring.sh`:
+```bash
+#!/usr/bin/env bash
+# Task 8, step 4b: each value of programs.claude-code.plugins must build as declared, and must fail, naming the
+# planted file, when its input is a copy holding PLANTED-decision-8.sh (line 1 #!/bin/sh). The copies are in
+# $M/work, deleted at exit. Outcomes as the scripts': PASS 0, FAIL 1, COULD NOT RUN 2.
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+D="$M/reference/declared-plugins.txt"
+W="$M/work/plugin-wiring"
+F=PLANTED-decision-8.sh
+A="git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins"
+[ -s "$D" ] || { echo "COULD NOT RUN: no names in $D"; exit 2; }
+mkdir "$W" || { echo "COULD NOT RUN: cannot make $W (does it exist already?)"; exit 2; }
+trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "${W:?}"' EXIT
+for i in claude-plugins-official superpowers huggingface-skills; do
+  src=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.$i.outPath" </dev/null) && [ -d "$src" ] \
+    || { echo "COULD NOT RUN: cannot evaluate the input $i"; exit 2; }
+  { cp -r "$src" "$W/$i" && chmod -R u+w "$W/$i"; } || { echo "COULD NOT RUN: cannot copy $src"; exit 2; }
+done
+problems=0 count=0
+while read -r n; do
+  case $n in
+    superpowers | huggingface-skills) i=$n; dir="$W/$n" ;;
+    *) i=claude-plugins-official; dir="$W/$i/plugins/$n" ;;
+  esac
+  [ -d "$dir" ] || { echo "COULD NOT RUN: no folder $dir for $n"; exit 2; }
+  count=$((count + 1))
+  if nix build --no-link "$A.$n" </dev/null >"$W/$n.log" 2>&1; then
+    echo "ok: $n builds as declared"
+  else
+    echo "WRONG: $n does not build as declared; last lines:"; tail -n 20 "$W/$n.log" | sed 's/^/    /'; problems=$((problems + 1))
+  fi
+  { printf '#!/bin/sh\necho planted\n' >"$dir/$F" && chmod 755 "$dir/$F"; } || { echo "COULD NOT RUN: cannot plant $dir/$F"; exit 2; }
+  if nix build --no-link "$A.$n" --override-input "$i" "path:$W/$i" </dev/null >"$W/$n.plant.log" 2>&1; then
+    echo "WRONG: $n built with $F planted in its input"; problems=$((problems + 1))
+  elif grep -qF -- "$F" "$W/$n.plant.log"; then
+    echo "ok: $n refused, naming $F"
+  else
+    echo "WRONG: $n failed without naming $F; last lines:"; tail -n 20 "$W/$n.plant.log" | sed 's/^/    /'; problems=$((problems + 1))
+  fi
+  rm "$dir/$F"
+done <"$D"
+[ "$count" -eq 14 ] || { echo "COULD NOT RUN: $count names in $D, 14 expected"; exit 2; }
+if [ "$problems" -eq 0 ]; then echo "PASS: the $count declared plugins build through decision 8's check, and each fails on a planted break"; exit 0; fi
+echo "FAIL: $problems problem(s) among the $count declared plugins"; exit 1
+```
+Run it:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$M/work/plugin-wiring.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: the 14 plugins through decision 8's check (28 small builds)" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "Task 8: each declared plugin builds through decision 8's check" -- "$M/work/plugin-wiring.sh"
+```
+Run the last command with Bash `run_in_background: true`. Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+rm "$M/work/plugin-wiring.sh"; ls -d "$M/work/plugin-wiring" 2>&1
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. 14 `ok: NAME builds as declared` lines and 14 `ok: NAME refused, naming PLANTED-decision-8.sh` lines, PASS, and `heavy-job: done, status 0`.
+2. `ls` says there is no such file or folder.
+3. Between the porcelain command and `porcelain-end`, only the two files step 3 staged: `A  claude-code.nix` and `M  flake.nix`.
+
+A plugin that does not build as declared, or builds with the planted file: stop. The check does not reach it, or rejects what it must accept.
+
 - [ ] **Step 5: Commit**
 
 ```bash
@@ -3629,8 +4114,9 @@ git -C "$R" diff --cached --stat
 git -C "$R" commit -F - <<'EOF'
 feat(claude-code): Claude Code and 14 plugins from home-manager
 
-programs.claude-code with the sadjow flake's package and 14 plugins linked from the pinned inputs:
-superpowers, huggingface-skills, 11 Anthropic plugins as they are, and ralph-loop patched.
+programs.claude-code with the sadjow flake's package and 14 plugins from the pinned inputs, each built
+through decision 8's check: superpowers and 10 Anthropic plugins as they are, and ralph-loop, plugin-dev
+and huggingface-skills with line 1 of their 13 #!/bin/bash files rewritten (design, decision 8, fact 17).
 flake.nix passes its inputs to the module through a closure.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -3647,6 +4133,7 @@ Expected: nothing between the porcelain command and `porcelain-end`.
 **Files:**
 - Create: `scripts/check-plugin-list.sh`
 - Create: `scripts/test-ralph-stop-hook.sh`
+- Create: `scripts/test-plugin-script.sh`
 - Create: `scripts/probe-session-skills.sh`
 - Create: `scripts/plugin-action.sh`
 - Create: `scripts/check-synced-skills.sh`
@@ -3765,6 +4252,24 @@ if grep -q 'bad interpreter' "$WORK/hook.out"; then fail "$hook: bad interpreter
 [ "$status" -eq 0 ] || fail "$hook exited with status $status"
 pass "$hook ran by its path and exited 0"
 ```
+
+- [ ] **Step 2b: Write `scripts/test-plugin-script.sh` (spec item 7)**
+
+Added on 2026-12-15 (decision 8 for every plugin). There is no draft: the implementer writes it on the model of `test-ralph-stop-hook.sh` above, and step 7 runs it red and controls it before anything relies on it.
+- Usage: `test-plugin-script.sh [--status N] SCRIPT UNPATCHED_UPSTREAM TEXT [ARG]...`.
+- The positive control first: UNPATCHED_UPSTREAM, copied into the scratch folder with mode 755, run with the ARGs in an empty folder, with its input from `/dev/null`, must fail with "bad interpreter". Otherwise: `COULD NOT RUN: control: the unpatched script did not fail with bad interpreter (status S)`. When it fires: `control: the unpatched script fails as expected (status S): <its first line>`.
+- `FAIL: no script at SCRIPT` when SCRIPT does not exist.
+- SCRIPT is then run by its path, with the ARGs, in a new empty folder, with its input from `/dev/null`. Each problem gets its own line, then FAIL:
+  - `SCRIPT: bad interpreter`;
+  - `SCRIPT exited with status S (126 or 127: it did not run)`;
+  - with `--status N`: `SCRIPT exited with status S, expected N`;
+  - `SCRIPT: its output lacks: TEXT`, TEXT being matched as a fixed string;
+  - `SCRIPT wrote in its folder: NAME…`, the names it left there.
+- Otherwise PASS `SCRIPT ran by its path: status S, its text found, nothing written`.
+
+Its two uses (Task 15, step 4):
+- plugin-dev's `skills/plugin-settings/scripts/parse-frontmatter.sh`, with no argument and the text `<settings-file.md> [field-name]`. It is the plugin-dev script the spec asks the plan to choose: its usage branch (`show_usage`, then `exit 0`) runs before any read or write. Measured on 2026-12-15 on copies in a scratch folder: patched, it printed `Usage: … <settings-file.md> [field-name]` with status 0 and wrote nothing; its upstream file gave status 127 and `bad interpreter: /bin/bash: no such file or directory` when run from zsh, and, run from bash 5.3 as the test runs it, status 126 and `…/parse-frontmatter.sh: /bin/bash: bad interpreter: No such file or directory` (measured again the same day).
+- ralph-loop's `scripts/setup-ralph-loop.sh`, with `--status 0`, the argument `--help` and the text `Ralph Loop - Interactive self-referential development loop`. Its help branch exits before its first write (`mkdir -p .claude`). Measured the same day: patched, status 0, the help printed, nothing written; upstream, "bad interpreter", with status 127 from zsh and 126 from bash 5.3.
 
 - [ ] **Step 3: Write `scripts/probe-session-skills.sh`**
 
@@ -3992,28 +4497,56 @@ if [ "$problems" -eq 0 ]; then pass "the session lists the $total skills synced 
 fail "$problems of the $total skills synced from claude.ai are not listed by the session"
 ```
 
-- [ ] **Step 6: The upstream ralph scripts as a reference, from git and independent of the GitHub tarball**
+- [ ] **Step 6: The upstream copies of the 13 patched files, as a reference, and their list**
 
+The 13 files of spec fact 17 are listed in `$M/reference/patched-files.txt`, one `NAME RELPATH` line each, and each is saved under `$M/reference/upstream-patched/NAME/RELPATH` with its upstream executable bit. The 12 of claude-plugins-official come from its git clone at `d53f6ca4`, with their mode from `git ls-tree`, independent of the tarball Nix fetched. huggingface-skills is not in that clone: its file comes from the input Nix fetched, and is compared with the marketplace's own copy in the cache, which Claude Code cloned without Nix.
 ```bash
-M=/home/francois/.local/state/claude-code-plugins-migration
-MP=/home/francois/.claude/plugins/marketplaces/claude-plugins-official
-REV=d53f6ca4cdb000c671dfdc1c181b021e97c25505
-mkdir "$M/reference/ralph-loop-upstream"
-git -C "$MP" show "${REV}:plugins/ralph-loop/hooks/stop-hook.sh" > "$M/reference/ralph-loop-upstream/stop-hook.sh"
-git -C "$MP" show "${REV}:plugins/ralph-loop/scripts/setup-ralph-loop.sh" > "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh"
-git -C "$MP" hash-object --no-filters "$M/reference/ralph-loop-upstream/stop-hook.sh"
-git -C "$MP" hash-object --no-filters "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh"
-head -n 1 "$M/reference/ralph-loop-upstream/stop-hook.sh" "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh"
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+MP=/home/francois/.claude/plugins/marketplaces/claude-plugins-official; C=/home/francois/.claude/plugins/cache/claude-plugins-official
+REV=d53f6ca4cdb000c671dfdc1c181b021e97c25505; N="$M/reference/patched-files.txt"; U="$M/reference/upstream-patched"
+if [ -e "$N" ] || [ -e "$U" ]; then echo "STOP: $N or $U exists"; exit 2; fi
+printf '%s\n' 'ralph-loop hooks/stop-hook.sh' 'ralph-loop scripts/setup-ralph-loop.sh' \
+  'plugin-dev skills/agent-development/scripts/validate-agent.sh' \
+  'plugin-dev skills/hook-development/examples/load-context.sh' \
+  'plugin-dev skills/hook-development/examples/validate-bash.sh' \
+  'plugin-dev skills/hook-development/examples/validate-write.sh' \
+  'plugin-dev skills/hook-development/scripts/hook-linter.sh' \
+  'plugin-dev skills/hook-development/scripts/test-hook.sh' \
+  'plugin-dev skills/hook-development/scripts/validate-hook-schema.sh' \
+  'plugin-dev skills/plugin-settings/examples/read-settings-hook.sh' \
+  'plugin-dev skills/plugin-settings/scripts/parse-frontmatter.sh' \
+  'plugin-dev skills/plugin-settings/scripts/validate-settings.sh' \
+  'huggingface-skills skills/hugging-face-tool-builder/references/find_models_by_paper.sh' >"$N"
+HF=$(nix eval --raw --impure --expr "(builtins.getFlake \"git+file://$R\").inputs.huggingface-skills.outPath") || { echo "COULD NOT RUN: cannot evaluate the huggingface-skills input"; exit 2; }
+while read -r n p; do
+  mkdir -p "$(dirname "$U/$n/$p")"
+  if [ "$n" = huggingface-skills ]; then
+    cp "$HF/$p" "$U/$n/$p"
+    cmp "$U/$n/$p" "$C/huggingface-skills/1.0.1/$p" && echo "same as the cache's copy: $n $p"
+  else
+    git -C "$MP" show "${REV}:plugins/$n/$p" >"$U/$n/$p"
+    [ "$(git -C "$MP" ls-tree "$REV" -- "plugins/$n/$p" | cut -c 1-6)" = 100755 ] && chmod 755 "$U/$n/$p"
+  fi
+  if [ "$(head -n 1 "$U/$n/$p")" = '#!/bin/bash' ]; then l1=yes; else l1=no; fi
+  echo "$(git -C "$MP" hash-object --no-filters "$U/$n/$p") $(stat -c %a "$U/$n/$p") line-1-is-#!/bin/bash:$l1 $n $p"
+done <"$N"
+wc -l <"$N"
 ```
-Expected: the hashes `7edf13b72411e3045595847718383b2b6aac9230` and `d4f6e0fa259c6295bbea405a37257e9afc29d587` (the blobs at `d53f6ca4`), and `#!/bin/bash` as line 1 of each.
+Expected, each line `BLOB MODE line-1-is-#!/bin/bash:yes NAME RELPATH`, with mode 755 for the 12 files of claude-plugins-official, and these blobs, read at `d53f6ca4` and `73246ad6` on 2026-12-15:
+- ralph-loop: `hooks/stop-hook.sh` `7edf13b72411e3045595847718383b2b6aac9230`; `scripts/setup-ralph-loop.sh` `d4f6e0fa259c6295bbea405a37257e9afc29d587`.
+- plugin-dev, under `skills/`: `agent-development/scripts/validate-agent.sh` `ca4dfd4b92d9e40bd7218803b8e0930ff5ee17d5`; `hook-development/examples/load-context.sh` `9754f321a7d6f7a1e9f23a0e4f74a84c5f81a35c`; `hook-development/examples/validate-bash.sh` `e36432441f6d541ac3a76a3cffdffa1edfa671d0`; `hook-development/examples/validate-write.sh` `e665193329add13afda0355a6603e2b40c3034df`; `hook-development/scripts/hook-linter.sh` `64f6041effc1c9ab182241b31814878952a3456e`; `hook-development/scripts/test-hook.sh` `527b119c4465a99b1d4f81f880ab76f69e0329bc`; `hook-development/scripts/validate-hook-schema.sh` `fed0a1f1d47b8efe9dff01796cc661b1582c1e85`; `plugin-settings/examples/read-settings-hook.sh` `8f84ed69eabebc632872316a42671a86ff0a64ce`; `plugin-settings/scripts/parse-frontmatter.sh` `f247571baeabe6ec0e6899dd953ea98e13d78d2d`; `plugin-settings/scripts/validate-settings.sh` `e34e4323119fbc3050dd83177a7ca5faae68f5dd`.
+- huggingface-skills: first `same as the cache's copy: …`, then `93e923a9e9be10f56d54868f837e163095e9d87f`, mode `444` (not executable, as upstream).
+- Then `13`.
+
+Measured on 2026-12-15 with this block, `$M` replaced by a scratch folder: these 13 lines and these values.
 
 - [ ] **Step 7: Red runs and controls**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
-chmod 755 "$R/scripts/check-plugin-list.sh" "$R/scripts/test-ralph-stop-hook.sh" "$R/scripts/probe-session-skills.sh" "$R/scripts/plugin-action.sh" "$R/scripts/check-synced-skills.sh"
-UP="$M/reference/ralph-loop-upstream/stop-hook.sh"
+chmod 755 "$R/scripts/check-plugin-list.sh" "$R/scripts/test-ralph-stop-hook.sh" "$R/scripts/test-plugin-script.sh" "$R/scripts/probe-session-skills.sh" "$R/scripts/plugin-action.sh" "$R/scripts/check-synced-skills.sh"
+UP="$M/reference/upstream-patched/ralph-loop/hooks/stop-hook.sh"
 "$R/scripts/run-check.sh" "$L" "red: no @skills-dir plugin is listed before the switch" --expect 1 --expect-text "@skills-dir: absent, expected not loaded, taken by" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "control: plugin list without names" --expect 2 --expect-text "cannot read the names file /nonexistent" -- "$R/scripts/check-plugin-list.sh" after-switch /nonexistent
 "$R/scripts/run-check.sh" "$L" "red: no linked ralph-loop hook before the switch" --expect 1 --expect-text "FAIL: no hook at" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$UP"
@@ -4029,6 +4562,21 @@ rm -r "$M/work/details-red"
 mkdir "$M/work/synced-empty" "$M/work/synced-empty/x"; printf '{"skills": []}\n' > "$M/work/synced-empty/x/manifest.json"
 "$R/scripts/run-check.sh" "$L" "control: the synced skills check with an empty manifest" --expect 2 --expect-text "manifest.json lists no skill" -- "$R/scripts/check-synced-skills.sh" /nonexistent "$M/work/synced-empty"
 rm -r "$M/work/synced-empty"
+U="$M/reference/upstream-patched"; PF="$U/plugin-dev/skills/plugin-settings/scripts/parse-frontmatter.sh"; T='<settings-file.md> [field-name]'
+"$R/scripts/run-check.sh" "$L" "red: no linked plugin-dev script before the switch" --expect 1 --expect-text "no script at /home/francois/.claude/skills/plugin-dev/" -- "$R/scripts/test-plugin-script.sh" /home/francois/.claude/skills/plugin-dev/skills/plugin-settings/scripts/parse-frontmatter.sh "$PF" "$T"
+"$R/scripts/run-check.sh" "$L" "red: no linked ralph-loop setup script before the switch" --expect 1 --expect-text "no script at /home/francois/.claude/skills/ralph-loop/" -- "$R/scripts/test-plugin-script.sh" --status 0 /home/francois/.claude/skills/ralph-loop/scripts/setup-ralph-loop.sh "$U/ralph-loop/scripts/setup-ralph-loop.sh" 'Ralph Loop - Interactive self-referential development loop' --help
+{ echo '#!/usr/bin/env bash'; tail -n +2 "$PF"; } >"$M/work/pf-ok.sh"; chmod 755 "$M/work/pf-ok.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "<settings-file.md> [field-name]"' 'echo x > written' >"$M/work/pf-writes.sh"; chmod 755 "$M/work/pf-writes.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "<settings-file.md> [field-name]"' 'exit 126' >"$M/work/pf-126.sh"; chmod 755 "$M/work/pf-126.sh"
+cp "$PF" "$M/work/pf-up.sh"; chmod 755 "$M/work/pf-up.sh"
+"$R/scripts/run-check.sh" "$L" "control: a correctly patched script passes" -- "$R/scripts/test-plugin-script.sh" "$M/work/pf-ok.sh" "$PF" "$T"
+"$R/scripts/run-check.sh" "$L" "control: a script control that cannot fire makes the check unable to run" --expect 2 --expect-text "control: the unpatched script did not fail with bad interpreter" -- "$R/scripts/test-plugin-script.sh" "$M/work/pf-ok.sh" "$M/work/pf-ok.sh" "$T"
+"$R/scripts/run-check.sh" "$L" "control: a missing text is seen" --expect 1 --expect-text "its output lacks: no such text" -- "$R/scripts/test-plugin-script.sh" "$M/work/pf-ok.sh" "$PF" 'no such text'
+"$R/scripts/run-check.sh" "$L" "control: a script that writes in its folder is seen" --expect 1 --expect-text "wrote in its folder: written" -- "$R/scripts/test-plugin-script.sh" "$M/work/pf-writes.sh" "$PF" "$T"
+"$R/scripts/run-check.sh" "$L" "control: a script that cannot run is seen" --expect 1 --expect-text "exited with status 126 (126 or 127: it did not run)" -- "$R/scripts/test-plugin-script.sh" "$M/work/pf-126.sh" "$PF" "$T"
+"$R/scripts/run-check.sh" "$L" "control: a script with a bad interpreter is seen" --expect 1 --expect-text "$M/work/pf-up.sh: bad interpreter" -- "$R/scripts/test-plugin-script.sh" "$M/work/pf-up.sh" "$PF" "$T"
+"$R/scripts/run-check.sh" "$L" "control: a status other than --status is seen" --expect 1 --expect-text "exited with status 0, expected 3" -- "$R/scripts/test-plugin-script.sh" --status 3 "$M/work/pf-ok.sh" "$PF" "$T"
+rm "$M/work/pf-ok.sh" "$M/work/pf-writes.sh" "$M/work/pf-126.sh" "$M/work/pf-up.sh"
 ```
 Expected:
 1. The first FAIL has 14 lines `WRONG: NAME@skills-dir: absent, expected not loaded, taken by NAME@claude-plugins-official`, while the 15 marketplace entries, rust-analyzer-lsp (user scope and 3 projects) and the builtin are `ok`.
@@ -4040,18 +4588,27 @@ Expected:
 7. FAIL: 14 "not installed" lines (claude plugin details says each NAME@skills-dir is not found).
 8. `COULD NOT RUN: unknown action frobnicate`, then `as expected`.
 9. `COULD NOT RUN: …/work/synced-empty/x/manifest.json lists no skill`, then `as expected`: the manifest is read before the session output, and an empty one never gives a PASS with nothing checked.
+10. The control line "the unpatched script fails as expected (status 126)…", then `FAIL: no script at /home/francois/.claude/skills/plugin-dev/…`, then `as expected`.
+11. The same for ralph-loop's setup script.
+12. PASS: `…/pf-ok.sh ran by its path: status 0, its text found, nothing written`.
+13. `COULD NOT RUN: control: the unpatched script did not fail with bad interpreter (status 0)`, then `as expected`.
+14. FAIL with `its output lacks: no such text`, then `as expected`.
+15. FAIL with `wrote in its folder: written`, then `as expected`.
+16. FAIL with `exited with status 126 (126 or 127: it did not run)`, then `as expected`.
+17. FAIL with `…/work/pf-up.sh: bad interpreter`, the test's own line (bash's own message reads `…/work/pf-up.sh: /bin/bash: bad interpreter`), beside its status line (126) and the missing text; then `as expected`. A bad interpreter also gives the `126 or 127` line, so this is the one control that goes wrong if the test stops looking for `bad interpreter`.
+18. FAIL with `exited with status 0, expected 3`, then `as expected`.
 
 - [ ] **Step 8: Commit**
 
 ```bash
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
-git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/probe-session-skills.sh scripts/plugin-action.sh scripts/check-synced-skills.sh scripts/test-plugin-tools.sh
+git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/test-plugin-script.sh scripts/probe-session-skills.sh scripts/plugin-action.sh scripts/check-synced-skills.sh scripts/test-plugin-tools.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
 feat(scripts): the after-switch checks, and plugin-action for the marketplace entries
 
-check-plugin-list, test-ralph-stop-hook and probe-session-skills, each seen red before the switch;
+check-plugin-list, test-ralph-stop-hook, test-plugin-script and probe-session-skills, each seen red before the switch;
 check-synced-skills, which a session passes before and after the switch;
 plugin-action enables or uninstalls the old marketplace entries one by one: an entry already
 enabled is skipped, and one not installed is refused before any enable;
@@ -4339,20 +4896,46 @@ The `--override-input` names the commit step 1 built (`?rev=` from its record), 
 
 - [ ] **Step 3: The byte comparison with the cache copies (spec item 2), then its positive controls**
 
+The 13 patched files of `$M/reference/patched-files.txt` (Task 9, step 6) are compared with their upstream copies in `$M/reference/upstream-patched`, executable bit included.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
 LR="$(cat "$M/builds/item2/system-hm.path")/home-files/.claude/skills"; ls "$LR"
-"$R/scripts/run-check.sh" "$L" "item 2: the 14 linked plugins equal their cache copies, ralph-loop's two scripts patched" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp --patched ralph-loop hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh" --patched ralph-loop scripts/setup-ralph-loop.sh "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh" "@$M/reference/declared-plugins.txt"
-"$R/scripts/run-check.sh" "$L" "control: without the patch rule, exactly ralph-loop's two scripts differ" --expect 1 --expect-text "content differs: hooks/stop-hook.sh" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
+pat=(); while read -r n p; do pat+=(--patched "$n" "$p" "$M/reference/upstream-patched/$n/$p"); done <"$M/reference/patched-files.txt"
+[ "${#pat[@]}" -eq 52 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "item 2: the 14 linked plugins equal their cache copies, the 13 files of fact 17 patched" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "${pat[@]}" "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "control: without the patch rule, exactly the 13 patched files differ" --expect 1 --expect-text "content differs: skills/plugin-settings/scripts/parse-frontmatter.sh" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$LR" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "@$M/reference/declared-plugins.txt"
 SPE=$(nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "obra"; repo = "superpowers"; rev = "eccd45305a06aacccbd1d96f384b30e626a25ca0"; }).outPath')
 "$R/scripts/run-check.sh" "$L" "control: the linked superpowers differs from another revision" --expect 1 --expect-text "5 difference(s) between" -- "$R/scripts/compare-plugins.sh" tree "$LR/superpowers" "$SPE"
+PD="$M/work/plugin-dev-exec-plant"; [ ! -e "$PD" ] || { echo "STOP: $PD exists"; exit 2; }
+cp -rL "$LR/plugin-dev" "$PD"; chmod -R u+w "$PD"; chmod a-x "$PD/skills/plugin-settings/scripts/parse-frontmatter.sh"
+pd=(); while read -r n p; do if [ "$n" = plugin-dev ]; then pd+=(--patched "$p" "$M/reference/upstream-patched/$n/$p"); fi; done <"$M/reference/patched-files.txt"
+[ "${#pd[@]}" -eq 30 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give plugin-dev's 10 files"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "control: a patched file with its executable bit cleared is seen" --expect 1 --expect-text "executable bit differs: skills/plugin-settings/scripts/parse-frontmatter.sh" -- "$R/scripts/compare-plugins.sh" tree "$PD" "$C/plugin-dev/d53f6ca4cdb0" "${pd[@]}"
+rm -rf "${PD:?}"
 ```
 Expected:
 1. `ls` shows the 14 names.
 2. The comparison: PASS, `14 plugins match their cache copies`.
-3. The first control is a FAIL whose only problems are two `content differs` lines under ralph-loop, for `hooks/stop-hook.sh` and `scripts/setup-ralph-loop.sh`; the other 13 plugins are PASS.
+3. The first control is a FAIL whose only problems are 13 `content differs` lines, the files of `patched-files.txt`: two under ralph-loop, ten under plugin-dev and one under huggingface-skills. The 11 other plugins PASS, and the FAIL line says `3 problem(s) among 14 plugins`.
 4. The second control is a FAIL listing the same five `.github/` files as Task 3.
+5. The third control is a FAIL with exactly one difference line, `executable bit differs: skills/plugin-settings/scripts/parse-frontmatter.sh (linked no, upstream yes)`, then `as expected` (spec item 2: "a copy with one executable bit cleared").
+
+- [ ] **Step 3b: Decision 8's check on the 14 linked plugins, and its test at this commit (spec item 2; heavy, small builds)**
+
+The builds of step 1 ran the check on each plugin, since home-manager links the checked trees. Here it also runs alone on each linked folder of the built generation, then its test (Task 7b) builds the 14 and every plant again at the commit step 1 built.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+LR="$(cat "$M/builds/item2/system-hm.path")/home-files/.claude/skills"
+while read -r n; do "$R/scripts/run-check.sh" "$L" "item 2: decision 8's check on the linked $n" -- nix shell --inputs-from "$R" nixpkgs#jq --command "$R/claude-code/check-plugin-programs.sh" "$n" "$LR/$n" </dev/null; done <"$M/reference/declared-plugins.txt"
+[ "$(git -C "$R" rev-parse HEAD)" = "$(cat "$M/builds/item2/commit")" ] && echo "HEAD is the commit built at step 1"; git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: 14 PASS, each with the check's counts, huggingface-skills' naming 1 MCP server and the 13 others none; "HEAD is the commit built at step 1"; nothing between the porcelain command and `porcelain-end`. Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check test at the item 2 commit" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 2: decision 8's check passes the 14 plugins and refuses each plant" -- "$R/scripts/test-plugin-programs.sh"
+```
+Run it with Bash `run_in_background: true`. Expected: the test's PASS (14 plugins passed, 49 plants refused), and `heavy-job: done, status 0`.
 
 - [ ] **Step 4: The `claude plugin details` reference for the 14 (spec item 2), for item 7**
 
@@ -4625,7 +5208,9 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 "$R/scripts/run-check.sh" "$L" "item 4: Claude Code only from home-manager in the built system" -- "$R/scripts/check-claude-install.sh" toplevel "$(cat "$M/builds/item4/system.path")" "$CC" francois hm-only
-"$R/scripts/run-check.sh" "$L" "item 4: the linked plugins of this system equal their cache copies" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$(cat "$M/builds/item4/system-hm.path")/home-files/.claude/skills" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp --patched ralph-loop hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh" --patched ralph-loop scripts/setup-ralph-loop.sh "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh" "@$M/reference/declared-plugins.txt"
+pat=(); while read -r n p; do pat+=(--patched "$n" "$p" "$M/reference/upstream-patched/$n/$p"); done <"$M/reference/patched-files.txt"
+[ "${#pat[@]}" -eq 52 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "item 4: the linked plugins of this system equal their cache copies" -- "$R/scripts/compare-plugins.sh" linked --linked-root "$(cat "$M/builds/item4/system-hm.path")/home-files/.claude/skills" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "${pat[@]}" "@$M/reference/declared-plugins.txt"
 echo "item 2 home-manager generation: $(cat "$M/builds/item2/system-hm.path")"; echo "item 4 home-manager generation: $(cat "$M/builds/item4/system-hm.path")"
 ```
 Expected:
@@ -4698,7 +5283,9 @@ Expected: PASS: each `NAME@skills-dir` `not loaded, taken by NAME@claude-plugins
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
-"$R/scripts/run-check.sh" "$L" "item 6: the live ~/.claude/skills links equal their cache copies" -- "$R/scripts/compare-plugins.sh" linked --linked-root /home/francois/.claude/skills --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp --patched ralph-loop hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh" --patched ralph-loop scripts/setup-ralph-loop.sh "$M/reference/ralph-loop-upstream/setup-ralph-loop.sh" "@$M/reference/declared-plugins.txt"
+pat=(); while read -r n p; do pat+=(--patched "$n" "$p" "$M/reference/upstream-patched/$n/$p"); done <"$M/reference/patched-files.txt"
+[ "${#pat[@]}" -eq 52 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "item 6: the live ~/.claude/skills links equal their cache copies" -- "$R/scripts/compare-plugins.sh" linked --linked-root /home/francois/.claude/skills --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp "${pat[@]}" "@$M/reference/declared-plugins.txt"
 ```
 Expected: PASS. This is the red run of Task 9, now green.
 
@@ -4764,7 +5351,9 @@ mkdir "$M/reference/details-skills-dir"
 "$R/scripts/run-check.sh" "$L" "item 7: same components as the item 2 reference" -- "$R/scripts/plugin-details.sh" compare "$M/reference/details" claude-plugins-official "$M/reference/details-skills-dir" skills-dir "@$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "item 7: a new session shows the skills under their plugin prefix" -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-after-deletion.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "item 7: the skills synced from claude.ai are still listed" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-after-deletion.jsonl" /home/francois/.claude/skills/synced
-"$R/scripts/run-check.sh" "$L" "item 7: the linked ralph-loop Stop hook runs by its path" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "item 7: the linked ralph-loop Stop hook runs by its path" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$M/reference/upstream-patched/ralph-loop/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "item 7: plugin-dev's parse-frontmatter.sh runs by its linked path" -- "$R/scripts/test-plugin-script.sh" /home/francois/.claude/skills/plugin-dev/skills/plugin-settings/scripts/parse-frontmatter.sh "$M/reference/upstream-patched/plugin-dev/skills/plugin-settings/scripts/parse-frontmatter.sh" '<settings-file.md> [field-name]'
+"$R/scripts/run-check.sh" "$L" "item 7: ralph-loop's setup script prints its help by its linked path" -- "$R/scripts/test-plugin-script.sh" --status 0 /home/francois/.claude/skills/ralph-loop/scripts/setup-ralph-loop.sh "$M/reference/upstream-patched/ralph-loop/scripts/setup-ralph-loop.sh" 'Ralph Loop - Interactive self-referential development loop' --help
 ```
 Expected, all PASS:
 1. Each `@skills-dir` entry `enabled`, each of the 15 marketplace entries `disabled` at user scope (installed, with no entry), rust-analyzer-lsp (user scope and 3 projects) and the builtin `enabled`.
@@ -4774,6 +5363,8 @@ Expected, all PASS:
 5. Each plugin with skills shows a count above 0, loaded from under `~/.claude/skills`, or the NOTE if Task 10 showed that the init message names no folders.
 6. One `anthropic-skills:<name>: listed` line for each name of the manifest as it is then (15 on 2026-12-14), then PASS.
 7. The control line "unpatched hook fails as expected", then PASS.
+8. The control line "the unpatched script fails as expected (status 126)…", the script's usage text, then PASS `…/parse-frontmatter.sh ran by its path: status 0, its text found, nothing written`.
+9. The same control line, the help text, then PASS `…/setup-ralph-loop.sh ran by its path: status 0, its text found, nothing written`.
 
 - [ ] **Step 5: If any check of step 4 fails or could not run**
 
@@ -4857,7 +5448,7 @@ An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one fr
 1. **From Task 11's push on, before the deletion (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
-   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The script commits stay, as the user decided. They are every commit of this plan whose files all lie under `scripts/`, except the ralph-loop patch test's commit, which is reverted with the derivation it imports: the `feat(scripts)` and `fix(scripts)` commits of Tasks 1 to 9b, with the fix commits implementers add to them, such as `996c211` and `b9e8cd5`. This definition, not a count, decides, since implementers may add more. They stay because nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+   - In dothome, revert the eight commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), decision 8's check and its test, the line-1 patch of the three copies and its two tests (Task 7's and Task 7b's), the ralph-loop derivation, and the flake's new inputs. Each test goes with the code it imports: `scripts/test-ralph-loop-patch.nix`, `scripts/test-plugin-patch.nix` and `scripts/test-plugin-programs.nix` import files under `claude-code/`. The block reverts nothing unless the commits since `eac837d` that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` file, are exactly the listed ones. The script commits stay, as the user decided. They are every commit of this plan whose files all lie under `scripts/` and include no `scripts/*.nix` file (the test commits are reverted with the code they import): the `feat(scripts)` and `fix(scripts)` commits of Tasks 1 to 9b and of Task 7b's step 1, with the fix commits implementers add to them, such as `996c211` and `b9e8cd5`. This definition, not a count, decides, since implementers may add more. They stay because nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The deletion (from Task 15, step 3):** the block of "The deletion's undo (stage 2)" below, which writes the 15 entries back with `plugin-action.sh enable @$M/reference/marketplace-entries.txt` (spec, Undo), skipping an entry already enabled. Before step 3, nothing was deleted.
 3. **The uninstall (from Task 16, step 4):** the block of "The uninstall's undo (stage 3)" below, which puts back from `$M/backups/plugins-before-uninstall.tar.gz`, with `restore-plugins.sh` (Task 9b), the 15 install records, the 6 data folders and the cache folders that the cleanup has deleted since, and leaves `settings.json` and every other file under `~/.claude/plugins/` as they are. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
 
@@ -4994,13 +5585,17 @@ if printf '%s\n' "$hm" | grep -qxF -- 'ActiveState=active' && printf '%s\n' "$hm
 ```
 Expected: no STOP; the same profile link twice and the same path twice, the three lines of `systemctl show` with `ActiveState=active`, `Result=success` and `ExecMainStatus=0` (as at Task 13, step 2), then "the system is back at the generation it ran before Task 13" and "home-manager succeeded". A STOP means an activation is still running: wait, then run the check again. DIFFERENT or COULD NOT RUN stops the undo and goes to the user. A DIFFERENT that names a list under `/run/nixos` means that an activation ended before its jobs were done, killed or failed after its activation script had already pointed `/run/current-system` to the generation. switch-to-configuration never stops home-manager-francois.service, whose unit has `X-StopIfChanged=false`: it records the unit in `restart-list` and restarts it only after the activation script (`main.rs` of the running system's nixpkgs 27.05: the record at lines 746 to 751, the activation script at line 2231, the restarts at lines 2523 to 2548). Without the two lines that read these lists, the generation check and Task 13's home-manager run would both pass while the links under `~/.claude` are not back. On this machine, five activations between 2026-06-29 and 2026-08-28 ended that way, in a panic (status 101) 1 to 2 seconds after systemd's re-execution, which comes after the activation script. The user may then run the explicit switch's second command above, with `<N>` the number of the recorded generation, and the session runs the check again. Only a list that is not empty counts: a successful run can leave an empty `reload-list` behind (`unrecord_unit`, lines 859 to 876). `/run/nixos` is created with mode 0755 (lines 1804 to 1806); one that exists but cannot be searched gives COULD NOT RUN.
 
-**The reverts (stage 1).** One revert per commit, newest first, for the four commits of stage 1: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block first finds every commit on the branch by its subject, and needs exactly one for each: a subject found 0 or 2 times stops it before anything is reverted. Only then does it revert them, in the list's order. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
+**The reverts (stage 1).** One revert per commit, newest first, for the eight commits of stage 1: `git revert --no-commit`, then a commit whose message has rule 6's form. A plain `git revert` would commit git's own message without rule 6's closing lines: the session's shell sets `GIT_EDITOR` to `true`, so no editor opens, and `git revert` has no option that adds them (only `--signoff`). The block first finds every commit on the branch by its subject, and needs exactly one for each: a subject found 0 or 2 times stops it before anything is reverted. It then checks that these are exactly the commits since `eac837d` that change what is built: those that change a file outside `scripts/` and `docs/`, and those that change a `scripts/*.nix` test set, which imports files under `claude-code/`. Any other difference stops it before anything is reverted, naming each commit. Only then does it revert them, in the list's order. It refuses a working tree that is not clean, since with `--no-commit` whatever is staged would go into the revert's commit, and it stops at the first problem.
 ```bash
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 [ -z "$(git -C "$R" status --porcelain)" ] || { echo "COULD NOT RUN: the working tree is not clean; nothing is reverted"; git -C "$R" status --porcelain; exit 2; }
 subjects=(
   'feat(claude-code): Claude Code and 14 plugins from home-manager'
+  "feat(claude-code): decision 8's check on every declared plugin"
+  "test(claude-code): decision 8's check test, before the check"
+  'feat(claude-code): the line-1 patch for plugin-dev and huggingface-skills'
+  'test(claude-code): the line-1 patch test for the three copies, before the patch'
   'feat(claude-code): ralph-loop with #!/usr/bin/env bash on its two scripts'
   'test(claude-code): the ralph-loop patch test, before the patch'
   'feat(flake): pin claude-code and the plugin sources as inputs'
@@ -5012,6 +5607,14 @@ for S in "${subjects[@]}"; do
   [ "$n" -eq 1 ] || { echo "COULD NOT RUN: $n commit(s) on the branch with the subject '$S', 1 expected; nothing is reverted"; exit 2; }
   echo "found $C $S"; shas+=("$C")
 done
+built=$(git -C "$R" log --format=%H eac837d..claude-code-plugins -- . ':(exclude)scripts' ':(exclude)docs') && tests=$(git -C "$R" log --format=%H eac837d..claude-code-plugins -- 'scripts/*.nix') || { echo "COULD NOT RUN: git log could not list the commits that change what is built; nothing is reverted"; exit 2; }
+listed=$(printf '%s\n' "${shas[@]}" | LC_ALL=C sort); found=$(printf '%s\n%s\n' "$built" "$tests" | sed '/^$/d' | LC_ALL=C sort -u)
+if [ "$listed" != "$found" ]; then
+  LC_ALL=C comm -13 <(printf '%s\n' "$listed") <(printf '%s\n' "$found") | while read -r C; do echo "  not in the list: $(git -C "$R" log -1 --format='%h %s' "$C")"; done
+  LC_ALL=C comm -23 <(printf '%s\n' "$listed") <(printf '%s\n' "$found") | while read -r C; do echo "  in the list, but changes nothing that is built: $(git -C "$R" log -1 --format='%h %s' "$C")"; done
+  echo "COULD NOT RUN: the commits that change what is built are not exactly the listed ones; nothing is reverted"; exit 2
+fi
+echo "the list holds every commit that changes what is built (${#shas[@]})"
 for C in "${shas[@]}"; do
   S=$(git -C "$R" log -1 --format=%s "$C")
   echo "revert $C $S"
@@ -5024,17 +5627,17 @@ This reverts commit $C.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2" || { echo "COULD NOT RUN: the commit of the revert of $C failed; nothing more is reverted"; exit 2; }
 done
-git -C "$R" log -4 --format='%h %s%n%(trailers:only,unfold)'; git -C "$R" status --porcelain; echo "porcelain-end"
+git -C "$R" log -8 --format='%h %s%n%(trailers:only,unfold)'; git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
 1. "on the branch claude-code-plugins".
-2. Four lines "found <sha> <subject>", newest first: each subject found once, before any revert.
-3. For each of the four commits, newest first: "revert <sha> <subject>", the staged change (`--stat --summary`: a commit that created files shows `delete mode` lines for them), and git's line `[claude-code-plugins <sha>] Revert "…"`.
-4. The four reverts, newest first (the revert of "feat(flake): pin claude-code and the plugin sources as inputs" on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
+2. Eight lines "found <sha> <subject>", newest first: each subject found once, before any revert. Then "the list holds every commit that changes what is built (8)": the commits since `eac837d` that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, are exactly these eight.
+3. For each of the eight commits, newest first: "revert <sha> <subject>", the staged change (`--stat --summary`: a commit that created files shows `delete mode` lines for them, and Task 7b's patch test commit, which deleted Task 7's test, shows `create mode` lines for those two files), and git's line `[claude-code-plugins <sha>] Revert "…"`.
+4. The eight reverts, newest first (the revert of "feat(flake): pin claude-code and the plugin sources as inputs" on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
 
-A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
+A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times, or a commit that changes what is built and is not listed, such as a fix an implementer added to one of these files (nothing is reverted then; the user decides whether its subject joins the list, in its place, newest first), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
-Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9b again: the scripts of the kept script commits would already exist, and the red steps would no longer be red.
+Redoing phase 1 after these reverts starts with a revert of the eight reverts, newest first, not with Tasks 1 to 9b again: the scripts of the kept script commits would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
@@ -5073,13 +5676,14 @@ Expected: SAME. DIFFERENT stops the undo and goes to the user.
 - Runs `nix flake update superpowers claude-plugins-official huggingface-skills`, then `check-lock-pins.sh` with the new revisions plus `--unchanged-since`, so Claude Code stays at `1d5632bc`.
 - Before any build, it reads and reports:
   - each plugin's skill names, before and after;
-  - the plugin layout, and the first line of ralph-loop's two scripts;
+  - the plugin layout, line 1 of the 13 patched files, and every break of decision 8 at the new revisions (decision 8's check, run alone on each new folder);
   - any minimum Claude Code version a manifest asks for.
 - Then the same builds with `build-configs.sh`. The byte comparison gets a new reference: `compare-plugins.sh` would gain a mode against the updated upstream trees, since the cache stays at the old revisions.
 - Then the user's merge of the branch into master, the push after asking, `nix flake update home-fcaddet` through pkexec, the user's switch, `probe-session-skills.sh` and `check-synced-skills.sh` for the new session, and `test-ralph-stop-hook.sh` again.
 
 **Phase 3 (spec "Step 3: serena"):**
+- Starts by extending decision 8's check to handle its known limits (Task 7b, "Known limits"): serena is added beyond the 14, and the user's rule of 2026-12-15 is that no plugin beyond them is added before the check handles these cases.
 - Adds `github:oraios/serena` as an input. Whether it follows nixpkgs is decided by building it both ways under heavy-job and comparing.
-- Declares `programs.claude-code.mcpServers.serena`, with the arguments read from `external_plugins/serena/.mcp.json` at the pinned revision.
+- Declares `programs.claude-code.mcpServers.serena`, with `serena` as command, by its name (decision 8), its package in the user's profile, and the arguments read from `external_plugins/serena/.mcp.json` at the pinned revision. Decision 8's check also reads the generated plugin `claude-code-home-manager`.
 - Checks that the server starts and that `mcp__plugin_hm_serena__…` tools appear in a new session.
 - Then measures whether serena downloads language servers at run time.
