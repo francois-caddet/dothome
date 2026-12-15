@@ -46,7 +46,9 @@
 #                    the project path or its files. Then a listed repository, outside H, whose settings.json is a
 #                    symbolic link to nothing: a link counts as existing, so "cannot read: PATH (claude.json): it
 #                    cannot be opened for reading" and COULD NOT RUN naming it, no skipped line for it, and "skipped:
-#                    ... settings.local.json (does not exist)" beside it
+#                    ... settings.local.json (does not exist)" beside it. Then a folder under H that its owner can
+#                    enter but not list (mode 0300), holding a repository that neither source lists, with an entry:
+#                    COULD NOT RUN "the home search could not read every folder", no FOUND line
 #   shallow          --depth 5, so the control repository H/work/deep/er/ctl-b is beyond it: COULD NOT RUN "the home
 #                    search did not reach", naming its settings.json
 #   no-control       --control names an id with a user-scope record only: COULD NOT RUN "no project-scope record of ID"
@@ -58,7 +60,8 @@
 #                    value not in the output
 # In every case the planted account value of .claude.json is not in the output, and the scratch home is unchanged after
 # the run: a listing of each entry's path, type, mode, size and modification time, and the sha256 of each file the test
-# can read (not the mode-000 file), taken before and after. Each assertion that fails gets its own WRONG line.
+# can read (not the mode-000 file), taken before and after (around the chmod for unreadable's mode-0300 run, which that
+# listing cannot read either). Each assertion that fails gets its own WRONG line.
 # PASS when every case gives its expected result; FAIL names the others; COULD NOT RUN when a case cannot be set up or
 # its plant did not happen.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
@@ -172,9 +175,18 @@ listing() {
     if [ -r "$p" ]; then printf '%s\t%s\n' "${p#"$dir"/}" "$(sha256sum <"$p" | cut -c1-64)"; fi
   done <"$out.files" | LC_ALL=C sort >>"$out"
 }
+# The scratch home's listings $d/list.before and $d/list.after: the same, or a WRONG line naming what changed.
+home_unchanged() {
+  local changed
+  if ! cmp -s "$d/list.before" "$d/list.after"; then
+    changed=$({ diff "$d/list.before" "$d/list.after" || true; } | sed -n 's/^[<>] //p' | cut -f1 | LC_ALL=C sort -u | sed 's|^$|.|' | paste -sd ' ')
+    wrong "the scratch home changed during the run: $changed"
+  fi
+}
 # OUT DEPTH CONTROL NAME_ARGUMENT...: runs the script under test on H with the case's environment; its status goes to
 # st. The paths it passes are checked first; the scratch home must be unchanged after the run, and the planted account
-# value must not be in the output.
+# value must not be in the output. With OWN_LISTING set, the caller lists H and calls home_unchanged itself.
+OWN_LISTING=""
 st=0
 run_script() {
   local out=$1 depth=$2 ctl=$3 a changed
@@ -184,7 +196,9 @@ run_script() {
     case $a in @*) paths+=("${a#@}") ;; esac
   done
   inside "${paths[@]}" || could_not_run "case $cname: a path it would pass is outside the scratch folder; nothing was run"
-  listing "$H" "$d/list.before" || could_not_run "case $cname: cannot list the scratch home"
+  if [ -z "$OWN_LISTING" ]; then
+    listing "$H" "$d/list.before" || could_not_run "case $cname: cannot list the scratch home"
+  fi
   st=0
   HOME="$H" CLAUDE_CONFIG_DIR="$H/.claude" TMPDIR="$d/tmp" TEST_SCRATCH_DIR="$WORK" \
     "$WORK/src/check-repo-settings.sh" --home "$H" --claude-json "$H/.claude.json" \
@@ -192,10 +206,9 @@ run_script() {
     </dev/null >"$out" 2>&1 || st=$?
   sed 's/^/    /' "$out"
   echo "    check-repo-settings.sh ended with status $st"
-  listing "$H" "$d/list.after" || could_not_run "case $cname: cannot list the scratch home after the run"
-  if ! cmp -s "$d/list.before" "$d/list.after"; then
-    changed=$({ diff "$d/list.before" "$d/list.after" || true; } | sed -n 's/^[<>] //p' | cut -f1 | LC_ALL=C sort -u | sed 's|^$|.|' | paste -sd ' ')
-    wrong "the scratch home changed during the run: $changed"
+  if [ -z "$OWN_LISTING" ]; then
+    listing "$H" "$d/list.after" || could_not_run "case $cname: cannot list the scratch home after the run"
+    home_unchanged
   fi
   if grep -qF -- "$ACCOUNT" "$out"; then wrong "the planted account value is in the output"; fi
 }
@@ -387,6 +400,28 @@ if grep -qF -- "skipped: $DLR/.claude/settings.json" "$d/out"; then wrong "a ski
 want_line "skipped: $DLR/.claude/settings.local.json (does not exist)"
 listing "$d/elsewhere" "$d/elsewhere.after" || could_not_run "case $cname: cannot list $d/elsewhere after the run"
 cmp -s "$d/elsewhere.before" "$d/elsewhere.after" || wrong "the repositories outside H changed during the run"
+# Then a folder under H that its owner can enter but not list (mode 0300), holding a repository that neither source
+# lists, with an entry: the home search cannot read that folder, which must stop the run rather than hide the entry.
+# The test's listing of H cannot read it either, so H is listed before the chmod and after the mode is restored.
+nls="$H/work/nolist"
+put "$nls/repo/.claude/settings.json" "{\"enabledPlugins\": {\"$P3@$CPO\": true}}"
+claude_json "${BASE_PROJECTS[@]}"
+reached 6 >"$d/reached"
+grep -qx 'work/nolist/repo/.claude/settings.json' "$d/reached" || could_not_run "case $cname: the search at depth 6 does not reach $nls/repo"
+listing "$H" "$d/list.before" || could_not_run "case $cname: cannot list the scratch home"
+chmod 0300 "$nls" || could_not_run "case $cname: cannot set mode 0300 on $nls"
+if ls -- "$nls" >/dev/null 2>&1 || [ ! -f "$nls/repo/.claude/settings.json" ]; then
+  could_not_run "case $cname: $nls can still be listed, or cannot be entered"
+fi
+OWN_LISTING=1
+run_script "$d/out" 6 "$CTL" "$P1" "$P2" "$P3"
+OWN_LISTING=""
+chmod 755 "$nls" || could_not_run "case $cname: cannot make $nls readable again"
+listing "$H" "$d/list.after" || could_not_run "case $cname: cannot list the scratch home after the run"
+home_unchanged
+[ "$st" = 2 ] || wrong "the folder that cannot be listed: status $st, not 2"
+want_cnr "the home search could not read every folder under $HR"
+no_found
 end
 
 begin shallow
