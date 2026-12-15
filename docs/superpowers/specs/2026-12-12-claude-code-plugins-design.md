@@ -239,8 +239,14 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
      the manifest names, and the manifest's `hooks`), the MCP server commands (`.mcp.json` and the manifest's
      `mcpServers`), and the ``!`…` `` lines and ```` ```! ```` blocks of `commands/*.md` and of each `SKILL.md`. Files
      for other tools, such as superpowers' `hooks/hooks-cursor.json` for Cursor, are not read.
-   - A plugin file such a command starts must have a `#!/usr/bin/env` line 1, or be named as one without a `#!` line
-     whose own commands follow the rule: today only superpowers' `hooks/run-hook.cmd` (fact 17).
+   - The check fails closed on every other component that Claude Code 2.1.337 runs commands from: LSP servers
+     (`.lsp.json`, the manifest's `lspServers`), monitors (`monitors/monitors.json`, the manifest's `monitors` or
+     `experimental.monitors`), and `hooks`, `mcpServers` or `shell` in a skill's or agent's frontmatter. None of the
+     14 has one today; a plugin that has one does not build, and the user decides.
+   - When a command's first word, quotes aside, is a file of the plugin, that file must have a `#!/usr/bin/env`
+     line 1, or be named as one without a `#!` line. Today only superpowers' `hooks/run-hook.cmd` (fact 17) is named,
+     exempted by name and pinned by its sha256: if upstream changes it, the build fails and the user decides, as for
+     the 13 files' line 1. The check does not parse its body.
    - Where upstream breaks the rule, a derivation rewrites line 1 of the files it names from exactly `#!/bin/bash` to
      `#!/usr/bin/env bash`; today these are fact 17's 13 files.
    - The home configuration does not build if a declared plugin breaks the rule: a named file whose line 1 is not
@@ -342,13 +348,19 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    - each of the 14 linked plugin directories, compared through its links with its cache copy and ignoring `.in_use`
      and `__pycache__`, is byte-identical, except the 13 files of fact 17. Each of those equals its upstream file
      at the pinned revision with line 1 replaced, and nothing else differs. Each file's executable bit equals its
-     upstream file's. Positive control: the same comparison against a different revision, or a different plugin,
-     must report differences;
+     upstream file's. Positive controls: the same comparison against a different revision, or a different plugin,
+     must report differences, and so must a copy with one executable bit cleared;
    - decision 8's check passes on the 14 plugins as declared, and fails on each of these plants, naming it in the
-     message: a file with line 1 `#!/bin/bash`, one with `#!/bin/sh` and one with `#!/usr/bin/python3`; a hook
-     command `/bin/sh -c x`, and one in the quoted form superpowers uses (`"/bin/sh" -c x`); an MCP server command
-     `/bin/sh`; a command line ``!`/bin/sh -c x` `` in a `commands/*.md`; a hook command that starts a plugin file
-     with no `#!` line and not named in decision 8.
+     message:
+     - files with line 1 `#!/bin/bash`, `#!/bin/sh` and `#!/usr/bin/python3`;
+     - in `hooks/hooks.json`, a hook command `/bin/sh -c x`, and one in the quoted form superpowers uses
+       (`"/bin/sh" -c x`); the same command in the manifest's `hooks`, and in a hooks file the manifest names;
+     - an MCP server command `/bin/sh`, in `.mcp.json` and in the manifest's `mcpServers`;
+     - ``!`/bin/sh -c x` `` in a `commands/*.md` and in a `SKILL.md`, and a ```` ```! ```` block starting `/bin/sh`;
+     - a hook command that starts a plugin file with no `#!` line and not named in decision 8, and a changed
+       `hooks/run-hook.cmd`;
+     - an `.lsp.json`, a `monitors/monitors.json`, and a `hooks` entry in a skill's frontmatter (the fail-closed
+       rule).
 3. Push dothome to GitHub, after asking the user.
 4. In `/etc/nixos`, after numbered backups (`pkexec`, the directory belongs to root): remove `claude-code` from
    `environment.systemPackages`, remove the overlay line and the `claude-code` input from `flake.nix`, run
@@ -391,7 +403,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    - one of plugin-dev's patched scripts, chosen in the plan as one that writes nothing when run with no argument, run
      by its linked path the same way in a scratch folder, shows that it ran: its own usage text, an exit status
      other than 126 and 127, and no "bad interpreter". Positive control: its upstream file, run the same way, gives
-     "bad interpreter".
+     "bad interpreter";
+   - ralph-loop's linked `scripts/setup-ralph-loop.sh`, which its command runs by its path, run with `--help` in a
+     scratch folder, prints its help ("Ralph Loop - Interactive self-referential development loop"), exits with
+     code 0 and writes nothing (its help branch exits before any write). Positive control: the upstream file, run
+     the same way, gives "bad interpreter".
 
    If a check fails: `claude plugin enable <name>@claude-plugins-official --scope user` for the 15 entries writes them
    back and restores the previous state (fact 9).
