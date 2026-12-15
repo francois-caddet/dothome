@@ -3,9 +3,10 @@
 # claude-code/plugin-dev.nix and claude-code/huggingface-skills.nix each copy their upstream folder and rewrite line 1
 # of their listed files from exactly #!/bin/bash to #!/usr/bin/env bash. Nothing else changes: no other byte, and no
 # executable bit (huggingface-skills' file stays not executable). Each copy's derivation is named claude-plugin-NAME.
-# Its guard (described in claude-code/line1-patch.nix) refuses each plant, with the message this test checks.
-# The test set is scripts/test-plugin-patch.nix: each copy patched from the locked upstream, and eleven planted
-# defects. Each plant is first checked to hold its defect (COULD NOT RUN if not), so that a refusal comes from that
+# Its guard (described in claude-code/line1-patch.nix) refuses each plant, and an empty list of files at evaluation,
+# with the message this test checks.
+# The test set is scripts/test-plugin-patch.nix: each copy patched from the locked upstream, eleven planted defects,
+# and line1-patch.nix given an empty list (only evaluated, never built). Each plant is first checked to hold its defect (COULD NOT RUN if not), so that a refusal comes from that
 # defect. A copy whose file does not exist is a WRONG line, and its builds are not run.
 # Usage: test-plugin-patch.sh (no argument). PASS names the 3 copies and the 11 plants refused; FAIL gives one WRONG
 # line per problem. It builds small derivations: run it through heavy-job (--uses cpu).
@@ -64,6 +65,22 @@ for n in "${plants[@]}"; do
   nix eval --impure --raw --expr "$set_expr.patched.$n.drvPath" >/dev/null 2>"$WORK/eval.log" \
     || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "the test set does not evaluate (patched.$n)"; }
 done
+
+# An empty list of files: line1-patch.nix refuses it at evaluation, with its guard's message. Only the name is read,
+# so nothing is built, even when the list is accepted.
+empty_ok=0
+m="planted-empty: the list of files to patch is empty; line1-patch.nix patches at least one file"
+if nix eval --impure --raw --expr "$set_expr.empty.name" >"$WORK/empty.out" 2>"$WORK/empty.log"; then
+  echo "WRONG: line1-patch.nix accepts an empty list of files (it evaluates to $(cat "$WORK/empty.out"))"
+  problems=$((problems + 1))
+elif grep -qF -- "error: $m" "$WORK/empty.log"; then
+  echo "ok: an empty list of files is refused at evaluation: $m"
+  empty_ok=1
+else
+  echo "WRONG: an empty list of files fails to evaluate without the guard's message ($m); last lines:"
+  tail -n 20 "$WORK/empty.log" | sed 's/^/    /'
+  problems=$((problems + 1))
+fi
 
 # build ATTRIBUTE: its output path in $WORK/ATTRIBUTE.out, nix's messages, the builder's whole log among them (-L),
 # in $WORK/ATTRIBUTE.log.
@@ -165,8 +182,8 @@ for n in "${plants[@]}"; do
 done
 
 if [ "$problems" -eq 0 ]; then
-  [ "$copies_ok" -eq 3 ] && [ "$refused_ok" -eq 11 ] \
-    || could_not_run "no problem found, yet $copies_ok of 3 copies and $refused_ok of 11 plants were checked"
+  [ "$copies_ok" -eq 3 ] && [ "$refused_ok" -eq 11 ] && [ "$empty_ok" -eq 1 ] \
+    || could_not_run "no problem found, yet $copies_ok of 3 copies, $refused_ok of 11 plants and $empty_ok of 1 empty list were checked"
   pass "the 3 copies (${copies[*]}) are patched at exactly line 1 of their 13 listed files, and the 11 planted defects are refused (${refused[*]})"
 fi
 fail "$problems problem(s) with the line-1 patch of the three copies"

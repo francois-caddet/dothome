@@ -6,6 +6,8 @@
 #   real.NAME        the copy NAME patched from the locked upstream
 #   plants.PLANT     that upstream with the defect planted
 #   patched.PLANT    the plant patched by its copy's file, which must refuse to build it
+#   empty            claude-code/line1-patch.nix given an empty list of files, which it must refuse at evaluation; the
+#                    test reads only its name, so nothing is built
 { repo }:
 let
   dothome = builtins.getFlake "git+file://${repo}";
@@ -73,13 +75,19 @@ let
     );
   patch = copy: src: pkgs.callPackage (/. + "${repo}/claude-code/${copy}.nix") { inherit src; };
   plants = lib.mapAttrs plant plantSpecs;
+  # Called as the copies' files call it, with an empty list.
+  empty = import (/. + "${repo}/claude-code/line1-patch.nix") { inherit (pkgs) runCommand lib; } {
+    name = "planted-empty";
+    src = upstream.ralph-loop;
+    files = [ ];
+  };
 in
 {
   spec = {
     inherit upstream listed;
     plants = plantSpecs;
   };
-  inherit plants;
+  inherit plants empty;
   real = lib.mapAttrs patch upstream;
   patched = lib.mapAttrs (name: s: patch s.copy plants.${name}) plantSpecs;
 }
