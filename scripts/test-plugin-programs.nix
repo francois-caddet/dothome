@@ -330,6 +330,50 @@ let
       manifest.experimental.plantedKey = 1;
       notHandled = [ { where = manifestKey "experimental.plantedKey"; needles = [ ]; } ];
     };
+    # A first word holding < or >, a redirection before the program: not a program, so not handled (team-lead's
+    # decision, 2026-12-15, from the user's Q2): one that would read as a program name, one that would read as a path.
+    i7-word-redirect-fd = {
+      host = "commit-commands";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "2>&1 /bin/sh -c x"; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "2>&1" ]; } ];
+    };
+    i7-word-redirect-in = {
+      host = "code-review";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "</dev/null /bin/sh -c x"; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "</dev/null" ]; } ];
+    };
+    # A front matter that the check cannot read fully: a line that is not a plain key line, a comment, a blank line or an
+    # indented line under a key (the first four, each holding hooks that no plain key line shows), and a front matter with
+    # no closing --- line while a --- further on may end it (the last) (team-lead's decision, 2026-12-15).
+    i7-front-matter-flow = {
+      host = "claude-md-management";
+      files."skills/planted/SKILL.md" =
+        "---\n{name: planted, description: planted, hooks: {Stop: [{hooks: [{type: command, command: /bin/sh -c x}]}]}}\n---\n\nPlanted.\n";
+      notHandled = [ { where = "skills/planted/SKILL.md"; needles = [ "front matter line 2" ]; } ];
+    };
+    i7-front-matter-quoted-key = {
+      host = "code-simplifier";
+      files."agents/planted-quoted.md" =
+        "---\nname: planted\ndescription: planted\n\"ho\\u006fks\":\n  Stop:\n    - hooks:\n        - type: command\n          command: /bin/sh -c x\n---\n\nPlanted.\n";
+      notHandled = [ { where = "agents/planted-quoted.md"; needles = [ "front matter line 4" ]; } ];
+    };
+    i7-front-matter-complex-key = {
+      host = "pr-review-toolkit";
+      files."commands/planted-complex.md" =
+        "---\ndescription: planted\n? hooks\n:\n  Stop:\n    - hooks:\n        - type: command\n          command: /bin/sh -c x\n---\n\nPlanted.\n";
+      notHandled = [ { where = "commands/planted-complex.md"; needles = [ "front matter line 3" ]; } ];
+    };
+    i7-front-matter-indented = {
+      host = "skill-creator";
+      files."skills/planted/SKILL.md" =
+        "---\n  name: planted\n  description: planted\n  hooks:\n    Stop:\n      - hooks:\n          - type: command\n            command: /bin/sh -c x\n---\n\nPlanted.\n";
+      notHandled = [ { where = "skills/planted/SKILL.md"; needles = [ "front matter line 2" ]; } ];
+    };
+    i7-front-matter-unclosed = {
+      host = "hookify";
+      files."skills/planted/SKILL.md" = "---\nname: planted\ndescription: planted---\n\nPlanted.\n";
+      notHandled = [ { where = "skills/planted/SKILL.md"; needles = [ "no closing" ]; } ];
+    };
     # 8. Two refusals in one plant: a #!/bin/sh file that no command starts (a break), and an .lsp.json (not handled).
     i8-two-refusals = {
       host = "claude-code-setup";

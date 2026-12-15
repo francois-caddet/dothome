@@ -24,8 +24,10 @@
 # 2. Every command that the plugin has Claude Code run starts with a program name, /usr/bin/env or
 #    ${CLAUDE_PLUGIN_ROOT}/..., quotes aside. Its first word (up to the first blank outside quotes, quotes removed) is
 #    read in this order: /usr/bin/env passes; a word that starts with ${CLAUDE_PLUGIN_ROOT}/ and whose rest holds no $,
-#    no = and no .. segment goes to rule 3; any other word that holds a $ or a =, and a ${CLAUDE_PLUGIN_ROOT}/ word with
-#    a .. segment, is a case not handled; any other word that holds a / is a break; any other word is a program name.
+#    no =, no <, no > and no .. segment goes to rule 3; any other word that holds a $, a =, a < or a > (a variable, an
+#    assignment or a redirection before the program, such as FOO=1 x or 2>&1 /bin/sh), and a ${CLAUDE_PLUGIN_ROOT}/ word
+#    with a .. segment, is a case not handled; any other word that holds a / is a break; any other word is a program
+#    name.
 #    The commands: the command of each command hook in hooks/hooks.json, in a hooks file that the manifest
 #    (.claude-plugin/plugin.json) names in hooks, and in the manifest's inline hooks object; the command of each MCP
 #    server in .mcp.json (its servers at the top level, or under one mcpServers key) and in the manifest's mcpServers
@@ -41,6 +43,12 @@
 #    settings.json (subagentStatusLine) and plugin.json, each at the plugin's root only; the manifest's lspServers,
 #    monitors, experimental.monitors, workflows, commands, agents and skills; a hooks, mcpServers or shell key in the
 #    front matter of a SKILL.md, of an .md under agents/ or of an .md under commands/; a headersHelper on an MCP server.
+#    A front matter runs from a first line --- to the next line that starts with ---. Its lines are read as plain key
+#    lines (KEY: at the line's start, KEY made of letters, digits, _, . and -), comments, blank lines, and indented lines
+#    under a key line (its continuation). What else it holds is a case not handled, so that a front matter the check
+#    cannot read fully never passes: any other line at its top level (a flow style {...}, a quoted key such as
+#    "hooks":, a complex key ? ...), an indented line with no line above it at the top level, and a front matter with
+#    no closing --- line while a --- further on may end it.
 # 5. Known keys: any key outside these lists (Claude Code 2.1.337's schemas) is a case not handled, one line per key:
 #    the manifest's, an MCP server's, a hooks file's top level, the event names, a matcher's, and each hook type's
 #    (see the jq lists below; an unknown hook type is one case not handled, its keys unread).
@@ -57,8 +65,7 @@
 #   - code given inline to an interpreter (python3 -c, node -e, perl -e);
 #   - the program after a wrapper: env, /usr/bin/env, exec, nohup, xargs, timeout, nice, command, sudo, doas, setsid,
 #     stdbuf, time, or a shell given -c;
-#   - a #!/usr/bin/env line whose program word holds a /, such as #!/usr/bin/env /bin/sh;
-#   - a leading redirection, such as 2>&1 /bin/sh, whose first word reads as a program name.
+#   - a #!/usr/bin/env line whose program word holds a /, such as #!/usr/bin/env /bin/sh.
 # The rule of the work: no plugin beyond the 14 that dothome declares is added before this check is extended to handle
 # these limits (the user's decision, 2026-12-15).
 # Tested by scripts/test-plugin-programs.sh.
@@ -403,7 +410,7 @@ check_command() {
     '${CLAUDE_PLUGIN_ROOT}/'*)
       rest=${W#'${CLAUDE_PLUGIN_ROOT}/'}
       case $rest in
-        *'$'* | *=*) ;;
+        *'$'* | *=* | *'<'* | *'>'*) ;;
         *)
           case /$rest/ in
             */../*)
@@ -417,8 +424,8 @@ check_command() {
       ;;
   esac
   case $W in
-    *'$'* | *=*)
-      not_handled "$where" "the command $(shown "$text") has the first word $(shown "$W"), which holds a \$ or a =: this check cannot judge what it starts"
+    *'$'* | *=* | *'<'* | *'>'*)
+      not_handled "$where" "the command $(shown "$text") has the first word $(shown "$W"), which holds a \$, a =, a < or a > (a variable, an assignment or a redirection before the program): this check cannot judge what it starts"
       ;;
     */*)
       brk "$where" "the command $(shown "$text") starts $(shown "$W"), a program by its path: decision 8 wants a program name, /usr/bin/env or \${CLAUDE_PLUGIN_ROOT}/"
@@ -502,19 +509,50 @@ for rel in "${FILES[@]}"; do
   esac
   case /$rel in */SKILL.md) commands=yes front_matter=yes ;; esac
   if [ "$front_matter" = yes ]; then
-    # The keys at the top level of the front matter: from a first line ---, to the next line starting with ---.
-    awk 'NR == 1 { sub(/\r$/, ""); if ($0 !~ /^---[ \t]*$/) exit; next }
+    # The front matter (rule 4): from a first line ---, to the next line that starts with ---. Each finding is KIND, a
+    # tab, the line's number, a tab and its text: key (a plain key line hooks, mcpServers or shell), line (a line at the
+    # top level that is not a plain key line, a comment or a blank line), indented (an indented line with no line above
+    # it at the top level), unclosed (no closing line, while a --- further on may end the front matter).
+    awk 'NR == 1 { sub(/\r$/, ""); if ($0 !~ /^---[ \t]*$/) { none = 1; exit }; next }
       { sub(/\r$/, "") }
-      /^---/ { exit }
-      /^["'\'']?(hooks|mcpServers|shell)["'\'']?[ \t]*:/ { k = $0; sub(/^["'\'']?/, "", k); sub(/["'\'']?[ \t]*:.*$/, "", k); print k }' \
-      "$DIR/$rel" >"$work/front-matter" || could_not_run "cannot read $rel"
-    while IFS= read -r key; do
-      case $key in
-        hooks) why="it does not read hooks set in a front matter" ;;
-        mcpServers) why="it does not read MCP servers set in a front matter" ;;
-        *) why="it does not read a shell set in a front matter, which picks the program that runs its commands" ;;
+      /^---/ { closed = 1; exit }
+      { n++; text[n] = $0; at[n] = NR; if (index($0, "---")) dashes = 1 }
+      END {
+        if (none || NR == 0) exit
+        if (!closed) { if (dashes) printf "unclosed\t1\t\n"; exit }
+        top = 0
+        for (i = 1; i <= n; i++) {
+          l = text[i]
+          if (l ~ /^[ \t]*$/ || l ~ /^[ \t]*#/) continue
+          if (l ~ /^[ \t]/) { if (!top) { printf "indented\t%d\t%s\n", at[i], l; top = 1 }; continue }
+          top = 1
+          if (l ~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*[ \t]*:([ \t]|$)/) {
+            k = l; sub(/[ \t]*:.*$/, "", k)
+            if (k == "hooks" || k == "mcpServers" || k == "shell") printf "key\t%d\t%s\n", at[i], k
+          } else printf "line\t%d\t%s\n", at[i], l
+        }
+      }' "$DIR/$rel" >"$work/front-matter" || could_not_run "cannot read $rel"
+    while IFS=$'\t' read -r fm_kind fm_line fm_text; do
+      case $fm_kind in
+        key)
+          case $fm_text in
+            hooks) why="it does not read hooks set in a front matter" ;;
+            mcpServers) why="it does not read MCP servers set in a front matter" ;;
+            *) why="it does not read a shell set in a front matter, which picks the program that runs its commands" ;;
+          esac
+          not_handled "$rel: front matter key $fm_text" "$why"
+          ;;
+        line)
+          not_handled "$rel: front matter line $fm_line" "a front matter line it cannot read, $(shown "$fm_text"): it reads only plain key lines, comments, blank lines and indented lines under a key"
+          ;;
+        indented)
+          not_handled "$rel: front matter line $fm_line" "an indented front matter line with no line above it at the top level, $(shown "$fm_text"), which it cannot read"
+          ;;
+        unclosed)
+          not_handled "$rel: front matter" "a front matter with no closing --- line, while a --- further on may end it, which it cannot read"
+          ;;
+        *) could_not_run "an unknown front matter record for $rel: $(shown "$fm_kind")" ;;
       esac
-      not_handled "$rel: front matter key $key" "$why"
     done <"$work/front-matter"
   fi
   if [ "$commands" = yes ]; then
