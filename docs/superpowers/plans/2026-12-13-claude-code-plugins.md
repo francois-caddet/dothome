@@ -1997,6 +1997,8 @@ So Task 2 starts again from step 1, which writes the script below over the untra
 
 Step 6 runs four controls red against `HEAD`, step 7 makes five replacements with the Edit tool, step 8 runs the controls green with those of steps 2, 3 and 5, and step 9 commits and runs the four at `HEAD`. Step 1's sha256 stays the record of what step 1 wrote: step 7 changes the file after it.
 
+**Third run.** Steps 5 to 9 ran on 2026-12-15, every outcome as its step gives it, and step 9 committed the fixes as `a942bd1` (the script's sha256 there is `f2e1f3ed6cb462112ece1193c41eec103c6c84122375f13767f641c0c6d88d06`). The code quality review of that commit then found that no control removes a field from a lock, and step 10 adds one, written after the code. Step 10 is the next to run, before Task 3's step 5.
+
 - [ ] **Step 1: Write `scripts/check-lock-pins.sh`**
 
 The file is there from the first run, untracked. Read it with the Read tool, then write the block below with the Write tool, which replaces the whole file: the Write tool's description says that it refuses to overwrite a file that was not read first.
@@ -2399,11 +2401,32 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: `scripts/check-lock-pins.sh is the file of HEAD <the commit above>`, `real jq: …`, the four outcomes of step 8, each `as expected`, and nothing between the porcelain command and `porcelain-end`. Either check at the head of the block that prints COULD NOT RUN ends it with `exit 2` (the Bash tool reports exit code 2) before the stand-in and every control, and the work stops (rule 3).
 
+- [ ] **Step 10: A control of a removed field, added after the code review**
+
+The code quality review of step 9's commit (`a942bd1`) planted one defect in the report of a changed path: it kept only the fields the new entry gains, `($la - $lb)`, at `scripts/check-lock-pins.sh:142`. Under that defect, every control of steps 2, 3, 5 and 8 still gives what it expects (17 outcomes, measured on a copy), because their planted locks add or change fields and none removes one. A field that only the old lock holds is then not named: the line ends in `()`. This control was written after the code, so it is not test-first, and the script does not change. Its planted lock is today's lock without the `original.ref` (`future-26.11`) of the node that `nixvim/systems` reaches, and nothing else changed, so `nixvim/systems` is the only changed path. Under the defect, its line ends in `()`, which the expected text does not hold.
+
+It runs on the script as step 9 committed it (the block's first line checks that the file is still that of `a942bd1`), so Task 2 does not run again. It runs before Task 6 rewrites `flake.lock`: nix may rename nodes then, and `systems` is the node's name today.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+if git -C "$R" diff --quiet a942bd1 -- scripts/check-lock-pins.sh; then echo "scripts/check-lock-pins.sh is the file of a942bd1"; else echo "COULD NOT RUN: scripts/check-lock-pins.sh is not the file of a942bd1; nothing is run"; exit 2; fi
+K="$R/scripts/check-lock-pins.sh"; SY=d36eeed142f88b5a636f2e3856a53c61654cf29b
+nix run --inputs-from "$R" nixpkgs#jq -- 'del(.nodes.systems.original.ref)' "$R/flake.lock" > "$M/work/removed-field.lock"
+"$R/scripts/run-check.sh" "$L" "control: --unchanged-since names a field removed from the new lock" --expect 1 --expect-text "since $R/flake.lock: nixvim/systems: $SY became $SY (original.ref)" -- "$K" "$M/work/removed-field.lock" --unchanged-since "$R/flake.lock"
+rm "$M/work/removed-field.lock"
+```
+Expected: `scripts/check-lock-pins.sh is the file of a942bd1`, then `WRONG: since /home/francois/Devel/nix/dothome/flake.lock: nixvim/systems: d36eeed142f88b5a636f2e3856a53c61654cf29b became d36eeed142f88b5a636f2e3856a53c61654cf29b (original.ref)`, with no other path, FAIL, and `as expected`. The first check, if it prints COULD NOT RUN, ends the block with `exit 2` (the Bash tool reports exit code 2) before anything is planted or logged. That, or any other outcome, stops the work (rule 3).
+
 ---
 
 ### Task 3: The plugin comparison (open point 5)
 
-**Files:** Create `scripts/compare-plugins.sh`.
+**Files:** Create `scripts/compare-plugins.sh` (step 1; its two fixes in step 7).
+
+**What has run.** Steps 1 to 4 ran on 2026-12-15: the ten controls of step 3 gave what they expected, and step 4 committed the script as `964a2ce`, byte for byte the block of step 1. The code quality review then found two things, and the user decided both:
+1. Five branches that no control of step 3 sees. Step 5 adds a control for each, written after the code.
+2. Two tool calls inside a test, where a tool that dies reads as a difference. Steps 6 to 9 fix them, test first.
+
+Step 5 is the next to run, after Task 2's step 10. Step 1's block stays the record of what step 1 wrote: step 7 changes the file after it.
 
 - [ ] **Step 1: Write `scripts/compare-plugins.sh`**
 
@@ -2607,7 +2630,7 @@ Expected:
 7. `COULD NOT RUN: line 1 of the upstream file …/ralph-loop/d53f6ca4cdb0/hooks/stop-hook.sh is not exactly #!/bin/bash`, then `as expected`.
 8. FAIL: 13 "in the cache, not configured" lines, and `superpowers: FAIL, no linked folder`.
 9. `COULD NOT RUN: cmp could not compare …/ralph-unreadable-plant/hooks/stop-hook.sh with …/hooks/stop-hook.sh (status 2)`, then `as expected`. A bare `cmp -s` would read the same plant as the FAIL `content differs: hooks/stop-hook.sh`.
-10. `COULD NOT RUN: cannot read the linked file …/ralph-unreadable-plant/hooks/stop-hook.sh`, then `as expected`. The output also holds `content differs: scripts/setup-ralph-loop.sh`: that script is not under `--patched` in this control, and control 3 shows the cache copy differs from upstream. Without the readability check, the same plant would read as the FAIL `line 1 of hooks/stop-hook.sh is not exactly #!/usr/bin/env bash`.
+10. `COULD NOT RUN: cannot read the linked file …/ralph-unreadable-plant/hooks/stop-hook.sh`, then `as expected`. The output also holds `content differs: scripts/setup-ralph-loop.sh`: that script is not under `--patched` in this control, and control 3 shows the cache copy differs from upstream. Without the readability check (line 70 at `964a2ce`), the same plant would still be COULD NOT RUN, never a FAIL. At `964a2ce`, head would fail at line 72 and its empty line 1 would print a spurious `line 1 of hooks/stop-hook.sh is not exactly #!/usr/bin/env bash`, then tail would fail at line 77: `COULD NOT RUN: tail could not read …/ralph-unreadable-plant/hooks/stop-hook.sh`. After step 7's fix, the failed head would stop the script at once: `COULD NOT RUN: compare-plugins.sh stopped before reaching a verdict (status 1)`. Either way, without that check this control would go red only through its expected text.
 
 - [ ] **Step 4: Commit**
 
@@ -2625,6 +2648,187 @@ EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 5: Controls of five branches, added after the code review**
+
+These seven controls were written after the script had been written, run and committed (`964a2ce`), when the code quality review found five branches of `scripts/compare-plugins.sh` that no control of step 3 sees: with any one of them deleted, every control of step 3 still gives what it expects, and a real difference reads as PASS. They are not test-first, and the script does not change in this step. Each plant is a copy under `$M/work`, made and removed by the block:
+- `ralph-patched` is the upstream ralph-loop with `hooks/stop-hook.sh` patched as Task 7 patches it: line 1 is `#!/usr/bin/env bash`, every later line is unchanged, and the file stays executable. `ralph-appended-plant` adds one line at the end of that file, and `ralph-noexec-plant` removes its executable bit.
+- `ralph-missing-plant` is the cache's ralph-loop without `commands/help.md`.
+- `one-cache` holds hookify as a cache with one plugin, and `one-linked` holds the same plugin as a linked root. Before the seventh control, one of its files becomes unreadable.
+- `superpowers-root` is a linked root that holds the cache's superpowers.
+
+The controls, and the branch each one sees (line numbers at `964a2ce`):
+1. The correctly patched copy passes. No control of step 3 shows the patched form passing.
+2. A line appended after line 1 of a patched file is seen: the comparison after line 1 (line 79), which Task 7's patch test relies on.
+3. A patched file without its executable bit is seen: line 83.
+4. A file missing from the linked copy is seen: the loop over the files only in the reference (line 54).
+5. Linked mode passes on one plugin and its cache copy.
+6. A cache plugin that is not configured is named: the name-set check (lines 115 to 120). Step 3's eighth control names a wrong name set in its label, but its expected text is the line of its missing folder (line 126), and that folder alone makes it FAIL: without the name-set check, it still gives what it expects.
+7. One plugin that cannot be compared makes linked mode COULD NOT RUN: line 142. Without it, linked mode passes with that plugin not compared.
+
+With its branch deleted, each of the second, third, fourth, sixth and seventh controls gives PASS, so it goes red by its status as well as by its text. The first and fifth show that the plants pass when nothing is planted in them.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+C=/home/francois/.claude/plugins/cache/claude-plugins-official; P="$R/scripts/compare-plugins.sh"
+OFF=$(nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "anthropics"; repo = "claude-plugins-official"; rev = "d53f6ca4cdb000c671dfdc1c181b021e97c25505"; }).outPath'); if [ -d "$OFF/plugins/ralph-loop" ]; then echo "upstream: $OFF"; else echo "COULD NOT RUN: no upstream tree at '$OFF'; nothing is run"; exit 2; fi
+U="$OFF/plugins/ralph-loop"; PW="$M/work/ralph-patched"
+cp -r "$U" "$PW"; chmod -R u+w "$PW"; { echo '#!/usr/bin/env bash'; tail -n +2 "$U/hooks/stop-hook.sh"; } > "$PW/hooks/stop-hook.sh"
+cp -r "$PW" "$M/work/ralph-appended-plant"; echo '# appended' >> "$M/work/ralph-appended-plant/hooks/stop-hook.sh"
+cp -r "$PW" "$M/work/ralph-noexec-plant"; chmod -x "$M/work/ralph-noexec-plant/hooks/stop-hook.sh"
+cp -r "$C/ralph-loop/d53f6ca4cdb0" "$M/work/ralph-missing-plant"; rm "$M/work/ralph-missing-plant/commands/help.md"
+mkdir -p "$M/work/one-cache/hookify" "$M/work/one-linked" "$M/work/superpowers-root"
+cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-cache/hookify/"; cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-linked/hookify"; cp -r "$C/superpowers/5.0.5" "$M/work/superpowers-root/superpowers"
+"$R/scripts/run-check.sh" "$L" "control: a correctly patched copy passes" -- "$P" tree "$PW" "$U" --patched hooks/stop-hook.sh "$U/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a line appended after line 1 of a patched file is seen" --expect 1 --expect-text "after line 1, hooks/stop-hook.sh differs from $U/hooks/stop-hook.sh" -- "$P" tree "$M/work/ralph-appended-plant" "$U" --patched hooks/stop-hook.sh "$U/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a patched file without its executable bit is seen" --expect 1 --expect-text "patched file not executable: hooks/stop-hook.sh" -- "$P" tree "$M/work/ralph-noexec-plant" "$U" --patched hooks/stop-hook.sh "$U/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a file missing from the linked copy is seen" --expect 1 --expect-text "only in reference: commands/help.md" -- "$P" tree "$M/work/ralph-missing-plant" "$C/ralph-loop/d53f6ca4cdb0"
+"$R/scripts/run-check.sh" "$L" "control: linked mode passes on one plugin and its cache copy" -- "$P" linked --linked-root "$M/work/one-linked" --cache-root "$M/work/one-cache" hookify
+"$R/scripts/run-check.sh" "$L" "control: linked mode names a cache plugin that is not configured" --expect 1 --expect-text "in the cache, not configured: hookify" -- "$P" linked --linked-root "$M/work/superpowers-root" --cache-root "$C" --exclude-cache serena --exclude-cache rust-analyzer-lsp superpowers
+chmod 000 "$M/work/one-linked/hookify/README.md"
+"$R/scripts/run-check.sh" "$L" "control: a plugin that cannot be compared makes linked mode COULD NOT RUN" --expect 2 --expect-text "1 plugin(s) could not be compared (0 other problem(s))" -- "$P" linked --linked-root "$M/work/one-linked" --cache-root "$M/work/one-cache" hookify
+rm -rf "$PW" "$M/work/ralph-appended-plant" "$M/work/ralph-noexec-plant" "$M/work/ralph-missing-plant" "$M/work/one-cache" "$M/work/one-linked" "$M/work/superpowers-root"
+```
+Expected:
+1. `upstream: /nix/store/…-source`, then `PASS: …/ralph-patched matches …/plugins/ralph-loop (9 files compared)` and `outcome: status 0, PASS`.
+2. `after line 1, hooks/stop-hook.sh differs from …/plugins/ralph-loop/hooks/stop-hook.sh`, then FAIL `1 difference(s) between …/ralph-appended-plant and …/plugins/ralph-loop (9 files compared)`, then `as expected`.
+3. `patched file not executable: hooks/stop-hook.sh`, then FAIL `1 difference(s) between …/ralph-noexec-plant and …/plugins/ralph-loop (9 files compared)`, then `as expected`.
+4. `only in reference: commands/help.md`, then FAIL `1 difference(s) between …/ralph-missing-plant and …/ralph-loop/d53f6ca4cdb0 (8 files compared)`, then `as expected`.
+5. `hookify: PASS`, then `PASS: 1 plugins match their cache copies` and `outcome: status 0, PASS`.
+6. `the configured plugins are not the cache's plugins minus the excluded ones:`, then 13 lines `in the cache, not configured: …`, hookify among them (the cache's 16 plugins without serena, rust-analyzer-lsp and superpowers). Then `superpowers: PASS`, FAIL `1 problem(s) among 1 plugins`, then `as expected`.
+7. The indented line `COULD NOT RUN: cmp could not compare …/one-linked/hookify/README.md with …/one-cache/hookify/d53f6ca4cdb0/README.md (status 2)`, then `hookify: COULD NOT RUN`, then `COULD NOT RUN: 1 plugin(s) could not be compared (0 other problem(s))`, then `as expected`.
+
+If the check of the upstream tree prints COULD NOT RUN, it ends the block with `exit 2` (the Bash tool reports exit code 2) before anything is planted or logged. That, or any other outcome, stops the work (rule 3): a PASS in the second, third, fourth, sixth or seventh control is the branch it watches not working.
+
+- [ ] **Step 6: Two controls of a tool that dies inside a test, red against `HEAD`**
+
+At `964a2ce`, two tool calls sit inside a test, where `set -e` does not act, so a tool that dies reads as a difference instead of COULD NOT RUN:
+1. Line 72, `if [ "$(head -n 1 "$linked/$p")" != '#!/usr/bin/env bash' ]`: a head that dies on a correctly patched file gives an empty line 1, and the FAIL "line 1 of … is not exactly #!/usr/bin/env bash".
+2. Line 115, `if ! cmp -s "$WORK/declared" "$WORK/expected"`: a cmp that dies reads as a wrong name set, a heading with no name under it, and a FAIL that counts it as a problem.
+
+Steps 6 to 9 fix both, test first: step 6 runs two controls red against `HEAD`, step 7 makes three replacements with the Edit tool, step 8 runs the controls green with those of steps 3 and 5, and step 9 commits and runs the two at `HEAD`.
+
+Each control runs the script as step 4 committed it (the block's first line checks that the file is still that of `964a2ce`), and expects the output of the defect:
+- A stand-in `head` and a stand-in `cmp` in `$M/work/stand-in-tools` exit 137, as a killed tool does, when one of their arguments matches the shell pattern that `KILL_ARG` names, and run the real tool otherwise. The first control kills head only on the linked patched file (line 72; line 68 reads the upstream file). The second kills cmp only on the list of configured names (line 115; the comparison of each plugin, in its own process, never names a file `declared`).
+- The plants are built as step 5 builds them: the correctly patched copy, and hookify as a cache with one plugin and as a linked root. Step 5's first and fifth controls pass the same plants, so each FAIL below comes from the dead tool alone.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+if git -C "$R" diff --quiet 964a2ce -- scripts/compare-plugins.sh; then echo "scripts/compare-plugins.sh is the file of 964a2ce"; else echo "COULD NOT RUN: scripts/compare-plugins.sh is not the file of 964a2ce; nothing is run"; exit 2; fi
+C=/home/francois/.claude/plugins/cache/claude-plugins-official; P="$R/scripts/compare-plugins.sh"; F="$M/work/stand-in-tools"
+OFF=$(nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "anthropics"; repo = "claude-plugins-official"; rev = "d53f6ca4cdb000c671dfdc1c181b021e97c25505"; }).outPath'); if [ -d "$OFF/plugins/ralph-loop" ]; then echo "upstream: $OFF"; else echo "COULD NOT RUN: no upstream tree at '$OFF'; nothing is run"; exit 2; fi
+for t in head cmp; do if [ -x "/run/current-system/sw/bin/$t" ]; then echo "real $t: /run/current-system/sw/bin/$t"; else echo "COULD NOT RUN: no /run/current-system/sw/bin/$t; nothing is run"; exit 2; fi; done
+mkdir "$F"; for t in head cmp; do printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_ARG:-}" ]; then case $a in $KILL_ARG) echo "stand-in '"$t"': exit 137 on the argument $a" >&2; exit 137 ;; esac; fi; done' "exec /run/current-system/sw/bin/$t \"\$@\"" > "$F/$t"; chmod 755 "$F/$t"; done
+U="$OFF/plugins/ralph-loop"; PW="$M/work/ralph-patched"
+cp -r "$U" "$PW"; chmod -R u+w "$PW"; { echo '#!/usr/bin/env bash'; tail -n +2 "$U/hooks/stop-hook.sh"; } > "$PW/hooks/stop-hook.sh"
+mkdir -p "$M/work/one-cache/hookify" "$M/work/one-linked"; cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-cache/hookify/"; cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-linked/hookify"
+"$R/scripts/run-check.sh" "$L" "red: a head that dies on a patched file reads as a wrong line 1" --expect 1 --expect-text 'line 1 of hooks/stop-hook.sh is not exactly #!/usr/bin/env bash' -- env PATH="$F:$PATH" KILL_ARG="$PW/hooks/stop-hook.sh" "$P" tree "$PW" "$U" --patched hooks/stop-hook.sh "$U/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "red: a cmp that dies on the name lists reads as a wrong name set" --expect 1 --expect-text "the configured plugins are not the cache's plugins minus the excluded ones:" -- env PATH="$F:$PATH" KILL_ARG='*/declared' "$P" linked --linked-root "$M/work/one-linked" --cache-root "$M/work/one-cache" hookify
+rm -rf "$F" "$PW" "$M/work/one-cache" "$M/work/one-linked"
+```
+Expected:
+1. `scripts/compare-plugins.sh is the file of 964a2ce`, `upstream: /nix/store/…-source`, `real head: /run/current-system/sw/bin/head` and `real cmp: /run/current-system/sw/bin/cmp`.
+2. The first: `stand-in head: exit 137 on the argument …/ralph-patched/hooks/stop-hook.sh`, `line 1 of hooks/stop-hook.sh is not exactly #!/usr/bin/env bash`, FAIL `1 difference(s) between …/ralph-patched and …/plugins/ralph-loop (9 files compared)`, then `as expected`.
+3. The second: `stand-in cmp: exit 137 on the argument …/declared`, the line `the configured plugins are not the cache's plugins minus the excluded ones:` with no name under it, `hookify: PASS`, FAIL `1 problem(s) among 1 plugins`, then `as expected`.
+
+Each check at the head of the block ends it with `exit 2` when it prints COULD NOT RUN: the Bash tool then reports exit code 2, and nothing after the check has run (no stand-in, no plant, no control, nothing written to the log). That, or a NOT AS EXPECTED (the script is not the one of step 4, or a stand-in did not fire), stops the work (rule 3).
+
+Record of this step: line 68 also runs head inside a test, on the upstream file, and is not changed. A head that dies there gives COULD NOT RUN already, through its `could_not_run`, but with the message "line 1 of the upstream file … is not exactly #!/bin/bash", which names the wrong cause; the user left that message out of scope.
+
+- [ ] **Step 7: The two fixes, with the Edit tool**
+
+Three replacements in `scripts/compare-plugins.sh`, each matching once. The result has the sha256 `e4cc576616fa13db269d4a5c0dee7a08f3193d079d1070b01fbaf32bacf71876`, which step 8 checks.
+
+Edit A, the local variables of `cmd_tree`, which gain `first`. Replace:
+```bash
+  local diffs=0 compared=0 p up
+```
+with:
+```bash
+  local diffs=0 compared=0 p up first
+```
+
+Edit B, the test of line 1 of a patched file (line 72). Replace:
+```bash
+    if [ "$(head -n 1 "$linked/$p")" != '#!/usr/bin/env bash' ]; then
+```
+with:
+```bash
+    # head is assigned before its test: set -e stops the script when head fails, while inside the test a failed head
+    # would give an empty line 1, read as a difference.
+    first=$(head -n 1 "$linked/$p")
+    if [ "$first" != '#!/usr/bin/env bash' ]; then
+```
+
+Edit C, the comparison of the configured names with the cache's (line 115). `same_bytes` is the script's own wrapper of cmp: status 0 or 1 as cmp gives it, and COULD NOT RUN for any other status. Replace:
+```bash
+  if ! cmp -s "$WORK/declared" "$WORK/expected"; then
+```
+with:
+```bash
+  if ! same_bytes "$WORK/declared" "$WORK/expected"; then
+```
+
+- [ ] **Step 8: The controls of step 6 green on the working tree, and steps 3 and 5 again**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+bash -n "$R/scripts/compare-plugins.sh" && echo "syntax ok"
+sha256sum "$R/scripts/compare-plugins.sh"; git -C "$R" diff --stat -- scripts/compare-plugins.sh
+C=/home/francois/.claude/plugins/cache/claude-plugins-official; P="$R/scripts/compare-plugins.sh"; F="$M/work/stand-in-tools"
+OFF=$(nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "anthropics"; repo = "claude-plugins-official"; rev = "d53f6ca4cdb000c671dfdc1c181b021e97c25505"; }).outPath'); if [ -d "$OFF/plugins/ralph-loop" ]; then echo "upstream: $OFF"; else echo "COULD NOT RUN: no upstream tree at '$OFF'; nothing is run"; exit 2; fi
+for t in head cmp; do if [ -x "/run/current-system/sw/bin/$t" ]; then echo "real $t: /run/current-system/sw/bin/$t"; else echo "COULD NOT RUN: no /run/current-system/sw/bin/$t; nothing is run"; exit 2; fi; done
+mkdir "$F"; for t in head cmp; do printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_ARG:-}" ]; then case $a in $KILL_ARG) echo "stand-in '"$t"': exit 137 on the argument $a" >&2; exit 137 ;; esac; fi; done' "exec /run/current-system/sw/bin/$t \"\$@\"" > "$F/$t"; chmod 755 "$F/$t"; done
+U="$OFF/plugins/ralph-loop"; PW="$M/work/ralph-patched"
+cp -r "$U" "$PW"; chmod -R u+w "$PW"; { echo '#!/usr/bin/env bash'; tail -n +2 "$U/hooks/stop-hook.sh"; } > "$PW/hooks/stop-hook.sh"
+mkdir -p "$M/work/one-cache/hookify" "$M/work/one-linked"; cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-cache/hookify/"; cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-linked/hookify"
+"$R/scripts/run-check.sh" "$L" "control: a head that dies on a patched file is COULD NOT RUN" --expect 2 --expect-text "compare-plugins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_ARG="$PW/hooks/stop-hook.sh" "$P" tree "$PW" "$U" --patched hooks/stop-hook.sh "$U/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a cmp that dies on the name lists is COULD NOT RUN" --expect 2 --expect-text "/expected (status 137)" -- env PATH="$F:$PATH" KILL_ARG='*/declared' "$P" linked --linked-root "$M/work/one-linked" --cache-root "$M/work/one-cache" hookify
+rm -rf "$F" "$PW" "$M/work/one-cache" "$M/work/one-linked"
+```
+Expected:
+1. `syntax ok`; the sha256 `e4cc576616fa13db269d4a5c0dee7a08f3193d079d1070b01fbaf32bacf71876`, the one step 7 gives; the diff stat `scripts/compare-plugins.sh | 9 ++++++---`, `1 file changed, 6 insertions(+), 3 deletions(-)`; `upstream: /nix/store/…-source`, `real head: …` and `real cmp: …`. Another sha256 stops the work (rule 3). If a check at the head prints COULD NOT RUN, it ends the block with `exit 2` (the Bash tool reports exit code 2) before the stand-ins, the plants and every control, and the work stops (rule 3).
+2. The first: the stand-in's line, then `COULD NOT RUN: compare-plugins.sh stopped before reaching a verdict (status 137)`, then `as expected`. The head that the stand-in kills is now in an assignment, so `set -e` stops the script and the exit trap gives COULD NOT RUN.
+3. The second: the stand-in's line, then `COULD NOT RUN: cmp could not compare …/declared with …/expected (status 137)`, then `as expected`.
+
+Then run the blocks of step 3 (with the three paths of step 2) and of step 5 again, unchanged. Expected: every outcome as those steps give it, and the same text, line for line: the fixes change what the script does only when head fails on line 1 of a patched file or cmp fails on the name lists, and no control of steps 3 and 5 makes either fail there (the cmp that fails in step 3's ninth control and in step 5's seventh compares two files, at line 59). Step 3's tenth control still prints `cannot read the linked file`, since its plant stops at line 70, before the changed lines.
+
+- [ ] **Step 9: Commit the fixes; the committed version passes**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/compare-plugins.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+fix(scripts): compare-plugins stops when head or cmp fails in a test
+
+Line 1 of a patched file is assigned before its test, so set -e stops the script when head
+fails, instead of reading an empty line 1 as a difference. The configured names are compared
+with the cache's through same_bytes, so a cmp that fails is COULD NOT RUN, not a wrong name set.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `on the branch claude-code-plugins`; `git diff --cached --summary` prints nothing (the file keeps its mode); the commit's line and `1 file changed, 6 insertions(+), 3 deletions(-)`; nothing between the porcelain command and `porcelain-end`.
+
+Then the two controls on the committed file:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+if git -C "$R" diff --quiet HEAD -- scripts/compare-plugins.sh; then echo "scripts/compare-plugins.sh is the file of HEAD $(git -C "$R" rev-parse --short HEAD)"; else echo "COULD NOT RUN: scripts/compare-plugins.sh differs from HEAD; nothing is run"; exit 2; fi
+C=/home/francois/.claude/plugins/cache/claude-plugins-official; P="$R/scripts/compare-plugins.sh"; F="$M/work/stand-in-tools"
+OFF=$(nix eval --raw --impure --expr '(builtins.fetchTree { type = "github"; owner = "anthropics"; repo = "claude-plugins-official"; rev = "d53f6ca4cdb000c671dfdc1c181b021e97c25505"; }).outPath'); if [ -d "$OFF/plugins/ralph-loop" ]; then echo "upstream: $OFF"; else echo "COULD NOT RUN: no upstream tree at '$OFF'; nothing is run"; exit 2; fi
+for t in head cmp; do if [ -x "/run/current-system/sw/bin/$t" ]; then echo "real $t: /run/current-system/sw/bin/$t"; else echo "COULD NOT RUN: no /run/current-system/sw/bin/$t; nothing is run"; exit 2; fi; done
+mkdir "$F"; for t in head cmp; do printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_ARG:-}" ]; then case $a in $KILL_ARG) echo "stand-in '"$t"': exit 137 on the argument $a" >&2; exit 137 ;; esac; fi; done' "exec /run/current-system/sw/bin/$t \"\$@\"" > "$F/$t"; chmod 755 "$F/$t"; done
+U="$OFF/plugins/ralph-loop"; PW="$M/work/ralph-patched"
+cp -r "$U" "$PW"; chmod -R u+w "$PW"; { echo '#!/usr/bin/env bash'; tail -n +2 "$U/hooks/stop-hook.sh"; } > "$PW/hooks/stop-hook.sh"
+mkdir -p "$M/work/one-cache/hookify" "$M/work/one-linked"; cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-cache/hookify/"; cp -r "$C/hookify/d53f6ca4cdb0" "$M/work/one-linked/hookify"
+"$R/scripts/run-check.sh" "$L" "control: a head that dies on a patched file is COULD NOT RUN (at HEAD)" --expect 2 --expect-text "compare-plugins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_ARG="$PW/hooks/stop-hook.sh" "$P" tree "$PW" "$U" --patched hooks/stop-hook.sh "$U/hooks/stop-hook.sh"
+"$R/scripts/run-check.sh" "$L" "control: a cmp that dies on the name lists is COULD NOT RUN (at HEAD)" --expect 2 --expect-text "/expected (status 137)" -- env PATH="$F:$PATH" KILL_ARG='*/declared' "$P" linked --linked-root "$M/work/one-linked" --cache-root "$M/work/one-cache" hookify
+rm -rf "$F" "$PW" "$M/work/one-cache" "$M/work/one-linked"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `scripts/compare-plugins.sh is the file of HEAD <the commit above>`, `upstream: /nix/store/…-source`, `real head: …` and `real cmp: …`, the outcomes of step 8's two controls, each `as expected`, and nothing between the porcelain command and `porcelain-end`. Each check at the head of the block that prints COULD NOT RUN ends it with `exit 2` (the Bash tool reports exit code 2) before the stand-ins, the plants and every control, and the work stops (rule 3).
 
 ---
 
@@ -4252,7 +4456,7 @@ An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one fr
 1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
-   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The eleven script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The twelve script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The disable (from Task 15, step 3):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`. Before step 3, nothing was disabled.
 3. **The uninstall (from Task 16, step 4):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
 
@@ -4381,7 +4585,7 @@ Expected:
 
 A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
-Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the eleven kept commits would already exist, and the red steps would no longer be red.
+Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the twelve kept commits would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
