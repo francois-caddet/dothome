@@ -2219,7 +2219,7 @@ Expected: nothing between the porcelain command and `porcelain-end`.
 These three controls were written after the script had been written, run and committed (`9939812`), when the code quality review found that no control gives `--except-under`. They are not test-first, and the script does not change. Step 3's third control gives `--except`, while Task 12's step 7 gates the system build on a PASS that uses `--except-under claude-code`. The review planted four defects, one at a time, in the line that applies `--except-under` (`scripts/check-lock-pins.sh:126` at `9939812`), and each passed every control of steps 2 and 3. These controls tell them apart:
 - if line 126 matched a text prefix (`nixvim` hiding `nixvim-x`), the second control would PASS: NOT AS EXPECTED;
 - if it matched the segment anywhere in a path (`flake-parts` hiding `nixvim/flake-parts`), the third would PASS: NOT AS EXPECTED;
-- if it hid only the exact path, as `--except` does, or if the line were deleted, the first would FAIL: NOT AS EXPECTED, and so would the second, since `nixvim/flake-parts` and `nixvim/systems` would then come before `nixvim-x` in the list of changed paths.
+- if it hid only the exact path, as `--except` does, or if the line were deleted, the first would FAIL: run-check prints `outcome: status 1, FAIL`, with no NOT AS EXPECTED since that control expects nothing, and a FAIL where a PASS is expected stops the work (rule 3). The second would be NOT AS EXPECTED, since `nixvim/flake-parts` and `nixvim/systems` would then come before `nixvim-x` in the list of changed paths.
 
 The planted locks are built from today's lock as step 3 builds its own. The old one adds a root input `nixvim-x` that names the node of `nixvim/systems`; the new one sets the locked rev of that node and of the node of `nixvim/flake-parts` to forty zeros. So exactly three of the old lock's 13 input paths change: `nixvim-x`, `nixvim/systems` and `nixvim/flake-parts`. Each expected text is the start of the script's message for changed paths, `since <old lock>: `, followed by one path with its two revs: only the report of that path, at the head of the list, prints it.
 ```bash
@@ -2248,9 +2248,9 @@ Each control runs the script as step 4 committed it in `9939812` (the block's fi
 - A planted lock, `planted-keys.lock`, built from today's lock as step 3 builds its own, sets the locked rev of `nixpkgs` to forty zeros (three paths reach that node), adds `original.rev` to `home-manager`, and changes `locked.lastModified` and `locked.narHash` of `vscode-extensions`. At `HEAD`, `home-manager` and `vscode-extensions` read "X became X" with no field named. Each expected text ends in the `;` and the start of the next path, which only a message without the field list prints.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
-if git -C "$R" diff --quiet 9939812 -- scripts/check-lock-pins.sh; then echo "scripts/check-lock-pins.sh is the file of 9939812"; else echo "COULD NOT RUN: scripts/check-lock-pins.sh is not the file of 9939812"; fi
+if git -C "$R" diff --quiet 9939812 -- scripts/check-lock-pins.sh; then echo "scripts/check-lock-pins.sh is the file of 9939812"; else echo "COULD NOT RUN: scripts/check-lock-pins.sh is not the file of 9939812; nothing is run"; exit 2; fi
 K="$R/scripts/check-lock-pins.sh"; F="$M/work/stand-in-jq"; HM=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e; VS=ec4826f478d712466d55a1ba97ddaf5644fae52b
-J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell"; fi
+J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell; nothing is run"; exit 2; fi
 mkdir "$F"; printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_FILTER:-}" ] && [ "$a" = "$KILL_FILTER" ]; then echo "stand-in jq: exit 137 on the filter $a" >&2; exit 137; fi; done' "exec $J \"\$@\"" > "$F/jq"; chmod 755 "$F/jq"
 nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x" | .nodes["vscode-extensions"].locked.lastModified = 0 | .nodes["vscode-extensions"].locked.narHash = "sha256-planted"' "$R/flake.lock" > "$M/work/planted-keys.lock"
 "$R/scripts/run-check.sh" "$L" "red: --unpinned reads a jq that dies as a pinned original" --expect 1 --expect-text 'WRONG: home-manager: original {"owner":"nix-community","repo":"home-manager","type":"github"} is pinned to a rev' -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].original | has("rev")' "$K" "$R/flake.lock" --unpinned home-manager
@@ -2265,7 +2265,7 @@ Expected:
 3. The second: `stand-in jq: exit 137 on the filter .nodes[$n].flake == false`, `WRONG: nixvim/systems is locked as a flake`, FAIL, then `as expected`.
 4. The third and the fourth print the same line, `WRONG: since /home/francois/Devel/nix/dothome/flake.lock: home-manager: 8eb1f6c… became 8eb1f6c…;home-manager/nixpkgs: c555305… became 0000…;nixpkgs: c555305… became 0000…;vscode-extensions: ec4826f… became ec4826f…;vscode-extensions/nixpkgs: c555305… became 0000…`, then FAIL and `as expected`.
 
-A COULD NOT RUN, or a NOT AS EXPECTED (the script is not the one of step 4, or the stand-in did not fire), stops the work (rule 3).
+Each of the two checks at the head of the block ends it with `exit 2` when it prints COULD NOT RUN: the Bash tool then reports exit code 2, and nothing after the check has run (no stand-in, no planted lock, no control, nothing written to the log). That, or a NOT AS EXPECTED (the script is not the one of step 4, or the stand-in did not fire), stops the work (rule 3).
 
 - [ ] **Step 7: The two fixes, with the Edit tool**
 
@@ -2342,7 +2342,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 bash -n "$R/scripts/check-lock-pins.sh" && echo "syntax ok"
 git -C "$R" diff --stat -- scripts/check-lock-pins.sh
 K="$R/scripts/check-lock-pins.sh"; F="$M/work/stand-in-jq"; HM=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e; VS=ec4826f478d712466d55a1ba97ddaf5644fae52b
-J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell"; fi
+J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell; nothing is run"; exit 2; fi
 mkdir "$F"; printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_FILTER:-}" ] && [ "$a" = "$KILL_FILTER" ]; then echo "stand-in jq: exit 137 on the filter $a" >&2; exit 137; fi; done' "exec $J \"\$@\"" > "$F/jq"; chmod 755 "$F/jq"
 nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x" | .nodes["vscode-extensions"].locked.lastModified = 0 | .nodes["vscode-extensions"].locked.narHash = "sha256-planted"' "$R/flake.lock" > "$M/work/planted-keys.lock"
 "$R/scripts/run-check.sh" "$L" "control: --unpinned, a jq that dies is COULD NOT RUN" --expect 2 --expect-text "check-lock-pins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].original | has("rev")' "$K" "$R/flake.lock" --unpinned home-manager
@@ -2352,7 +2352,7 @@ nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "000000000
 rm -r "$F" "$M/work/planted-keys.lock"
 ```
 Expected:
-1. `syntax ok`; the diff stat `scripts/check-lock-pins.sh | 23 +++++++++++++++++------`, `1 file changed, 17 insertions(+), 6 deletions(-)`; `real jq: …`. Each nix command here prints `warning: Git tree '/home/francois/Devel/nix/dothome' is dirty`: the change is not committed yet.
+1. `syntax ok`; the diff stat `scripts/check-lock-pins.sh | 23 +++++++++++++++++------`, `1 file changed, 17 insertions(+), 6 deletions(-)`; `real jq: …`. Each nix command here prints `warning: Git tree '/home/francois/Devel/nix/dothome' is dirty`: the change is not committed yet. If the jq check prints COULD NOT RUN instead, it ends the block with `exit 2` (the Bash tool reports exit code 2) before the stand-in and every control, and the work stops (rule 3).
 2. The first two: the stand-in's line, then `COULD NOT RUN: check-lock-pins.sh stopped before reaching a verdict (status 137)`, then `as expected`. Only the jq that the stand-in kills exits 137, and it is the one in the new assignment.
 3. The third and the fourth print the same line, `WRONG: since …/flake.lock: home-manager: 8eb1f6c… became 8eb1f6c… (original.rev);home-manager/nixpkgs: c555305… became 0000… (locked.rev);nixpkgs: c555305… became 0000… (locked.rev);vscode-extensions: ec4826f… became ec4826f… (locked.lastModified, locked.narHash);vscode-extensions/nixpkgs: c555305… became 0000… (locked.rev)`, then FAIL and `as expected`.
 
@@ -2385,9 +2385,9 @@ Expected: `on the branch claude-code-plugins`; `git diff --cached --summary` pri
 Then the four controls on the committed file:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
-if git -C "$R" diff --quiet HEAD -- scripts/check-lock-pins.sh; then echo "scripts/check-lock-pins.sh is the file of HEAD $(git -C "$R" rev-parse --short HEAD)"; else echo "COULD NOT RUN: scripts/check-lock-pins.sh differs from HEAD"; fi
+if git -C "$R" diff --quiet HEAD -- scripts/check-lock-pins.sh; then echo "scripts/check-lock-pins.sh is the file of HEAD $(git -C "$R" rev-parse --short HEAD)"; else echo "COULD NOT RUN: scripts/check-lock-pins.sh differs from HEAD; nothing is run"; exit 2; fi
 K="$R/scripts/check-lock-pins.sh"; F="$M/work/stand-in-jq"; HM=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e; VS=ec4826f478d712466d55a1ba97ddaf5644fae52b
-J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell"; fi
+J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell; nothing is run"; exit 2; fi
 mkdir "$F"; printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_FILTER:-}" ] && [ "$a" = "$KILL_FILTER" ]; then echo "stand-in jq: exit 137 on the filter $a" >&2; exit 137; fi; done' "exec $J \"\$@\"" > "$F/jq"; chmod 755 "$F/jq"
 nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x" | .nodes["vscode-extensions"].locked.lastModified = 0 | .nodes["vscode-extensions"].locked.narHash = "sha256-planted"' "$R/flake.lock" > "$M/work/planted-keys.lock"
 "$R/scripts/run-check.sh" "$L" "control: --unpinned, a jq that dies is COULD NOT RUN (at HEAD)" --expect 2 --expect-text "check-lock-pins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].original | has("rev")' "$K" "$R/flake.lock" --unpinned home-manager
@@ -2397,7 +2397,7 @@ nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "000000000
 rm -r "$F" "$M/work/planted-keys.lock"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
-Expected: `scripts/check-lock-pins.sh is the file of HEAD <the commit above>`, `real jq: …`, the four outcomes of step 8, each `as expected`, and nothing between the porcelain command and `porcelain-end`.
+Expected: `scripts/check-lock-pins.sh is the file of HEAD <the commit above>`, `real jq: …`, the four outcomes of step 8, each `as expected`, and nothing between the porcelain command and `porcelain-end`. Either check at the head of the block that prints COULD NOT RUN ends it with `exit 2` (the Bash tool reports exit code 2) before the stand-in and every control, and the work stops (rule 3).
 
 ---
 
@@ -3807,7 +3807,7 @@ rm -r "$M/work/fake-ref"
 S=/home/francois/.claude/skills/synced
 "$R/scripts/run-check.sh" "$L" "control: before the switch, the session lists the synced skills" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-before-switch.jsonl" "$S"
 N1=$(nix run --inputs-from "$R" nixpkgs#jq -- -r '.skills[0].name' "$(find "$S" -mindepth 2 -maxdepth 2 -name manifest.json)"); echo "planted absence: anthropic-skills:$N1"
-nix run --inputs-from "$R" nixpkgs#jq -- -c --arg s "anthropic-skills:$N1" 'if .type == "system" and .subtype == "init" then .skills -= [$s] | .slash_commands -= [$s] else . end' "$M/work/probe-before-switch.jsonl" > "$M/work/probe-no-synced.jsonl"
+nix run --inputs-from "$R" nixpkgs#jq -- -c --arg s "anthropic-skills:$N1" 'def name_of: if type == "object" then (.name // "") else tostring end; if .type == "system" and .subtype == "init" then .skills |= map(select(name_of != $s)) | .slash_commands |= map(select(name_of != $s)) else . end' "$M/work/probe-before-switch.jsonl" > "$M/work/probe-no-synced.jsonl"
 "$R/scripts/run-check.sh" "$L" "control: a synced skill missing from the session is seen" --expect 1 --expect-text "anthropic-skills:$N1: WRONG: absent" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-no-synced.jsonl" "$S"
 rm "$M/work/probe-no-synced.jsonl"
 ```
@@ -3816,7 +3816,7 @@ Expected:
 2. The first control: PASS.
 3. The second control: FAIL, with "the reference lists skills" and "the reference lists agents".
 4. The synced skills: one `anthropic-skills:<name>: listed` line for each name of the manifest (15 on 2026-12-14), then PASS.
-5. `planted absence: anthropic-skills:<the manifest's first name>`; then a FAIL whose line for that name says `WRONG: absent from the session`, every other name listed; then `as expected`.
+5. `planted absence: anthropic-skills:<the manifest's first name>`; then a FAIL whose line for that name says `WRONG: absent from the session`, every other name listed; then `as expected`. The plant removes from both lists every entry that check-synced-skills.sh reads as that name, a plain name or an object whose `name` it is, so it holds for either form of the init message.
 
 If the red run instead PASSes with the NOTE, the init message names no plugin folders: the probe cannot tell the two copies apart by folder. Report this to the user, who decides whether item 7 relies on the disable alone for that point.
 
@@ -4252,7 +4252,7 @@ An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one fr
 1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
-   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The ten script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The eleven script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
 2. **The disable (from Task 15, step 3):** `plugin-action.sh enable @$M/reference/marketplace-entries.txt`, or put back `$M/backups/settings.json.before-disable`. Before step 3, nothing was disabled.
 3. **The uninstall (from Task 16, step 4):** extract `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/`, and put back `$M/backups/settings.json.before-uninstall`. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
 
@@ -4381,7 +4381,7 @@ Expected:
 
 A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
-Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the ten kept commits would already exist, and the red steps would no longer be red.
+Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the eleven kept commits would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
