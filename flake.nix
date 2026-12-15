@@ -9,6 +9,15 @@
     vscode-extensions.url = "github:nix-community/nix-vscode-extensions";
     vscode-extensions.inputs.nixpkgs.follows = "nixpkgs";
     flake-parts.url = "github:hercules-ci/flake-parts";
+    # Claude Code and its plugins (claude-code.nix). Pinned by flake.lock only: `nix flake update <name>` moves one.
+    claude-code.url = "github:sadjow/claude-code-nix";
+    claude-code.inputs.nixpkgs.follows = "nixpkgs";
+    superpowers.url = "github:obra/superpowers";
+    superpowers.flake = false;
+    claude-plugins-official.url = "github:anthropics/claude-plugins-official";
+    claude-plugins-official.flake = false;
+    huggingface-skills.url = "github:huggingface/skills";
+    huggingface-skills.flake = false;
   };
 
   outputs = inputs@{ flake-parts, ... }:
