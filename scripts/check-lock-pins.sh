@@ -9,7 +9,9 @@
 #   --unchanged-since OLDLOCK [--except PATH | --except-under PATH]...
 #                          every input path of OLDLOCK resolves here to the same locked and original source, except
 #                          PATH itself (--except) or PATH and all under it (--except-under). Added inputs are allowed.
-#                          Node names are ignored: nix renames nodes when it rewrites a lock.
+#                          Node names are ignored: nix renames nodes when it rewrites a lock. A changed path reads
+#                          "PATH: OLDREV became NEWREV (FIELDS)": its locked rev before and after, and every field of
+#                          its locked and original entries that differs, such as original.rev or locked.narHash.
 # PATH is an input path from the root, its segments separated by "/": home-fcaddet/claude-code/nixpkgs.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
@@ -36,6 +38,8 @@ def paths_from($l; $node; $prefix):
   ($l.nodes[$node].inputs // {}) | to_entries[]
   | ($prefix + [.key]) as $p
   | $p, (if (.value | type) == "string" then paths_from($l; .value; $p) else empty end);
+def leaves:
+  [paths(if type == "object" or type == "array" then length == 0 else true end) as $q | [$q, getpath($q)]];
 '
 node_of() { jq -r --arg p "$1" "$defs"'. as $l | node_at($l; $p | split("/")) // "-"' "$lock"; }
 need_value() { if [ $# -lt 2 ] || [ -z "$2" ]; then could_not_run "$1 needs a value"; fi; }
@@ -65,7 +69,10 @@ while [ $# -gt 0 ]; do
       node=$(node_of "$ipath")
       if [ "$node" = - ]; then bad "$ipath is not in $lock"; continue; fi
       original=$(jq -c --arg n "$node" '.nodes[$n].original' "$lock")
-      if [ "$(jq -r --arg n "$node" '.nodes[$n].original | has("rev")' "$lock")" = false ]; then
+      # Each jq result is assigned before its test: set -e stops the script when a jq fails in an assignment, while
+      # inside the condition a failed jq would give an empty string, read as WRONG.
+      has_rev=$(jq -r --arg n "$node" '.nodes[$n].original | has("rev")' "$lock")
+      if [ "$has_rev" = false ]; then
         ok "$ipath: original $original has no rev"
       else
         bad "$ipath: original $original is pinned to a rev"
@@ -77,7 +84,8 @@ while [ $# -gt 0 ]; do
       shift 2
       node=$(node_of "$ipath")
       if [ "$node" = - ]; then bad "$ipath is not in $lock"; continue; fi
-      if [ "$(jq -r --arg n "$node" '.nodes[$n].flake == false' "$lock")" = true ]; then
+      not_flake=$(jq -r --arg n "$node" '.nodes[$n].flake == false' "$lock")
+      if [ "$not_flake" = true ]; then
         ok "$ipath is locked as a non-flake input"
       else
         bad "$ipath is locked as a flake"
@@ -129,9 +137,12 @@ while [ $# -gt 0 ]; do
         | ($was.nodes[$wn] | {locked, original}) as $before
         | node_at($new; $p) as $nn
         | if $nn == null then "\($ps): gone"
-          elif ($new.nodes[$nn] | {locked, original}) != $before
-            then "\($ps): \($before.locked.rev // "-") became \($new.nodes[$nn].locked.rev // "-")"
-          else empty end' "$lock" >"$WORK/changed"
+          else ($new.nodes[$nn] | {locked, original}) as $after
+            | select($after != $before)
+            | (($before | leaves) as $lb | ($after | leaves) as $la | ($lb - $la) + ($la - $lb)
+               | map(.[0] | map(tostring) | join(".")) | unique | join(", ")) as $fields
+            | "\($ps): \($before.locked.rev // "-") became \($after.locked.rev // "-") (\($fields))"
+          end' "$lock" >"$WORK/changed"
       if [ -s "$WORK/changed" ]; then
         bad "since $old: $(paste -sd ';' "$WORK/changed")"
       else
