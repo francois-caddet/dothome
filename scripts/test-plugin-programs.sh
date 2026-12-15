@@ -68,9 +68,19 @@ fi
 echo "planted: the ${#plants[@]} plants, each holding what it plants"
 
 # The 63 checked derivations, built together with --keep-going: 49 of them must fail, so the status is read for each,
-# from its output path, and its log from nix log.
+# from whether its output path is valid, and its log from nix log.
 nix build -L --impure --no-link --keep-going \
   --expr "builtins.attrValues $set_expr.plugins ++ builtins.attrValues $set_expr.checked" >"$WORK/build.log" 2>&1 || true
+# built PATH: 0 when PATH is a valid store path, a build that succeeded; 1 when it is not. A failed build can leave its
+# output folder on disk, not valid (measured 2026-12-15), so a folder that exists is not a build that succeeded.
+built() {
+  local invalid
+  invalid=$(nix-store --check-validity --print-invalid "$1" 2>"$WORK/validity.err") || {
+    sed 's/^/    /' "$WORK/validity.err" >&2
+    could_not_run "cannot tell whether $1 is a valid store path"
+  }
+  [ -z "$invalid" ]
+}
 # buildlog DRV FILE: the builder's log of DRV in FILE. None is COULD NOT RUN: the build did not run.
 buildlog() {
   nix log "$1" >"$2" 2>"$WORK/nix-log.err" || {
@@ -85,9 +95,9 @@ findings() { awk -v p="$1: " '(index($0, p) == 1 || /^(FAIL|PASS|COULD NOT RUN):
 passed=()
 for n in "${plugins[@]}"; do
   issues=()
-  fields plugins "$n" name drvPath outPath source
+  fields plugins "$n" name drvPath output source
   [ "$name" = "claude-plugin-$n" ] || issues+=("it is named $name, not claude-plugin-$n")
-  if [ ! -d "$outPath" ]; then
+  if ! built "$output"; then
     issues+=("it does not build")
     if nix log "$drvPath" >"$WORK/log-$n" 2>/dev/null; then findings "$n" "$WORK/log-$n"; fi
   else
@@ -99,7 +109,7 @@ for n in "${plugins[@]}"; do
       echo "    $pass_line"
     fi
     if [ "$n" = huggingface-skills ]; then
-      [ -n "$(find "$outPath/.github/workflows" -type f -print -quit 2>/dev/null)" ] \
+      [ -n "$(find "$output/.github/workflows" -type f -print -quit 2>/dev/null)" ] \
         || could_not_run "huggingface-skills' .github/workflows/ holds no file: it no longer tests that a workflows/ folder elsewhere than the root is not a case"
       case $pass_line in
         *" 1 MCP server(s) (0 with a command),"*) ;;
@@ -107,7 +117,7 @@ for n in "${plugins[@]}"; do
       esac
     fi
     status=0
-    "$REPO_ROOT/scripts/compare-plugins.sh" tree "$outPath" "$source" >"$WORK/compare-$n" 2>&1 || status=$?
+    "$REPO_ROOT/scripts/compare-plugins.sh" tree "$output" "$source" >"$WORK/compare-$n" 2>&1 || status=$?
     case $status in
       0) ;;
       1) sed 's/^/    /' "$WORK/compare-$n"; issues+=("its output differs from the tree it checks, $source") ;;
@@ -142,9 +152,9 @@ read_plant='
 refused=()
 for p in "${plants[@]}"; do
   issues=()
-  fields plants "$p" host name drvPath outPath
+  fields plants "$p" host name drvPath output
   [ "$name" = "claude-plugin-$host" ] || issues+=("it is named $name, not claude-plugin-$host")
-  if [ -e "$outPath" ]; then
+  if built "$output"; then
     issues+=("it built; the check did not refuse it")
   else
     buildlog "$drvPath" "$WORK/log-$p"

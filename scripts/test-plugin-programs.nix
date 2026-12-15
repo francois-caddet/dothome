@@ -392,7 +392,8 @@ let
     '';
   plants = lib.mapAttrs plantTree plantSpecs;
   checked = lib.mapAttrs (n: s: check s.host plants.${n}) plantSpecs;
-  info = d: { inherit (d) name drvPath outPath; };
+  # Not outPath: builtins.toJSON writes a set that holds an outPath as that path alone.
+  info = d: { inherit (d) name drvPath; output = d.outPath; };
   # A source with a passthru, which its checked derivation must keep (phase 2 reads security-guidance's). Never built.
   passthruProbe = check "passthru-probe" (
     pkgs.runCommand "passthru-probe-source" { passthru.plantedPassthru = "kept"; } "mkdir $out"
