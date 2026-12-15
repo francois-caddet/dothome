@@ -12,7 +12,8 @@ rounds and was approved by the user on 2026-12-14 (`e6e7716`). Amended 2026-12-1
 precedence was measured: fact 9, decision 9 (the 15 entries deleted, not disabled), step 1 items 6 to 8 and the undo;
 and in decision 6, the rules for `settings.json`, which another session edits too. Item 7's check of the repositories'
 own settings is an addition that follows from fact 9, not part of the user's choice itself. This amendment went
-through three review rounds; the third found one issue, fixed here. It awaits the user's approval.
+through three review rounds; the third found one issue, fixed here. It was approved by the user on 2026-12-15
+(`688f76b`).
 
 ## Problem
 
