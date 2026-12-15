@@ -29,7 +29,12 @@
 #                         bytes and mode; each other cache folder is kept, with its marker; every other entry of P is
 #                         as before the run (path, type, mode, and each file's sha256). Then, in a run of its own, -2's
 #                         whole cache folder deleted by the cleanup, at mode 750 in the archive: "made: PATH" for it, that
-#                         folder back at mode 750, the version folder put back as it was, and the same PASS and checks
+#                         folder back at mode 750, the version folder put back as it was, and the same PASS and checks.
+#                         Then the same stopped once: a stand-in cp first on PATH fails once for -2's version folder,
+#                         after its parent was made. The first run gives COULD NOT RUN "cannot copy", the made folder
+#                         already at 750 and no temporary folder left; a second run, with the real cp, gives PASS "put
+#                         back 0 data folders, 1 cache folders and the records of 3 plugins; kept 4 folders as they
+#                         were", the made folder still at 750, and clean's checks
 #   records-changed       a record planted in the live installed_plugins.json after the copy: COULD NOT RUN "changed
 #                         after the uninstall". Then, in a run of its own, a stand-in mktemp first on PATH appends one
 #                         byte to the live installed_plugins.json when the script makes the new one, as a concurrent
@@ -330,6 +335,60 @@ want_line "put back: $PR/cache/$CPO/$P2/2.0.0"
 want_line "PASS: put back 2 data folders, 1 cache folders and the records of 3 plugins; kept 2 folders as they were"
 m=$(stat -c %a -- "$P/cache/$CPO/$P2" 2>/dev/null) || m="(none)"
 [ "$m" = 750 ] || wrong "parent missing: the cache folder of $P2 has the mode $m, not the archive's 750"
+put_back_checks ""
+MADE_PARENT=""
+# Then the same, stopped once before the version folder is put back: a stand-in cp, first on PATH, fails once for that
+# folder, after its parent was made. A second run takes the made parent for one that was there, so the parent must
+# have the archive's mode when the first run stops; the second run, with the real cp, then passes.
+case_dirs "$WORK/cases/$cname/parent-missing-stopped"
+build_plugins
+chmod 750 "$P/cache/$CPO/$P2" || could_not_run "case $cname: cannot set mode 750 on the cache folder of $P2"
+[ "$(printf '%o' $((0777 & ~$(umask))))" != 750 ] \
+  || could_not_run "case $cname: mkdir gives mode 750 under this umask, the archive's, so the run could not tell them apart"
+take_archive
+play_uninstall "$P1" "$P2" "$P3"
+rm -rf -- "$P/cache/$CPO/$P2"
+[ ! -e "$P/cache/$CPO/$P2" ] || could_not_run "case $cname: the cache folder of $P2 is still there"
+copy_records
+chmod 600 "$P/installed_plugins.json" || could_not_run "case $cname: cannot set the live file's mode"
+change_outside
+real_cp=$(command -v cp) || could_not_run "case $cname: cp is not on PATH"
+case $real_cp in /*) ;; *) could_not_run "case $cname: cp is not a program file ($real_cp)" ;; esac
+mkdir -p "$d/bin" || could_not_run "case $cname: cannot make $d/bin"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf '# Stand-in cp of test-restore-plugins.sh: fails once when it copies the version folder of %s,\n' "$P2"
+  printf '# and is the real cp otherwise.\n'
+  printf 'real=%q\nmarker=%q\nwhich=%q\n' "$real_cp" "$d/cp-failed" "/plugins/cache/$CPO/$P2/2.0.0"
+  cat <<'EOF'
+for a in "$@"; do
+  case $a in
+    *"$which") if [ ! -e "$marker" ]; then : >"$marker" && exit 1; fi ;;
+  esac
+done
+exec "$real" "$@"
+EOF
+} >"$d/bin/cp" || could_not_run "case $cname: cannot write the stand-in cp"
+chmod 755 "$d/bin/cp" || could_not_run "case $cname: cannot make the stand-in cp executable"
+MADE_PARENT="cache/$CPO/$P2"
+listing "$P" "$d/list.before" || could_not_run "case $cname: cannot list the plugins folder"
+RUN_PATH="$d/bin:$PATH"
+run_script "$d/out" "$P1" "$P2" "$P3"
+RUN_PATH=""
+[ -e "$d/cp-failed" ] || could_not_run "case $cname: the stand-in cp did not fail"
+[ "$st" = 2 ] || wrong "stopped once, first run: status $st, not 2"
+want_cnr "cannot copy $PR/cache/$CPO/$P2/2.0.0 from the archive"
+want_line "made: $PR/cache/$CPO/$P2"
+m=$(stat -c %a -- "$P/cache/$CPO/$P2" 2>/dev/null) || m="(none)"
+[ "$m" = 750 ] || wrong "stopped once, after the first run: the made folder has the mode $m, not the archive's 750"
+find "$P" -name '.restore-plugins.*' >"$d/leftovers" || could_not_run "case $cname: cannot look for temporary folders"
+[ ! -s "$d/leftovers" ] || wrong "stopped once: temporary folders left: $(paste -sd ' ' "$d/leftovers")"
+run_script "$d/out" "$P1" "$P2" "$P3"
+[ "$st" = 0 ] || wrong "stopped once, second run: status $st, not 0"
+want_line "put back: $PR/cache/$CPO/$P2/2.0.0"
+want_line "PASS: put back 0 data folders, 1 cache folders and the records of 3 plugins; kept 4 folders as they were"
+m=$(stat -c %a -- "$P/cache/$CPO/$P2" 2>/dev/null) || m="(none)"
+[ "$m" = 750 ] || wrong "stopped once, after the second run: the made folder has the mode $m, not the archive's 750"
 put_back_checks ""
 MADE_PARENT=""
 end

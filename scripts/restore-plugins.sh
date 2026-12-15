@@ -26,8 +26,9 @@
 # regular file, both records files one JSON object with a plugins object, and each record of the names an object with
 # an installPath. The folders to put back are then taken out of the archive into the script's scratch folder, and each
 # must be a folder there.
-# Order of the changes: the missing parent folders, then each folder, copied next to its place under a temporary name
-# and renamed into it; then the parent folders get the archive's modes; then installed_plugins.json, last: the
+# Order of the changes: the missing parent folders, each given the archive's mode as soon as it is made (a second run
+# takes a made folder for one that was there, so a stop must leave it right); then each folder, copied next to its place
+# under a temporary name and renamed into it; then installed_plugins.json, last: the
 # archive's file is written in PLUGINS_DIR with the live file's mode, then renamed over it, after a last check that the
 # live file is still RECORDS_AFTER_UNINSTALL. A stop before that leaves the records out, as after the uninstall.
 # After the changes, each folder put back must be the archive's (each entry's path, type, mode and link target, and each
@@ -210,6 +211,8 @@ mode=$(stat -c %a -- "$live") || could_not_run "cannot read the mode of $live; $
 # its place.
 for p in "${PARENTS[@]}"; do
   mkdir -- "$p" || could_not_run "cannot make the parent folder $p; the folders listed above are back, the records are not"
+  chmod --reference="$X/plugins/${p#"$PR"/}" -- "$p" \
+    || could_not_run "cannot give $p the archive's mode; the folders listed above are back, the records are not: do not run it again; ask the user"
   echo "made: $p"
 done
 for r in "${PUT[@]}"; do
@@ -225,12 +228,6 @@ for r in "${PUT[@]}"; do
   rmdir -- "$h" || could_not_run "cannot remove the empty folder $h; the folders listed above and $r are back, the records are not"
   HOLDERS=("${HOLDERS[@]:0:${#HOLDERS[@]}-1}")
   echo "put back: $r"
-done
-# The parents' modes, from the deepest, once their folders are in.
-for ((i = ${#PARENTS[@]} - 1; i >= 0; i--)); do
-  p=${PARENTS[$i]}
-  chmod --reference="$X/plugins/${p#"$PR"/}" -- "$p" \
-    || could_not_run "cannot give $p the archive's mode; the folders listed above are back, the records are not"
 done
 for r in "${KEPT[@]}"; do echo "kept: $r (exists)"; done
 
