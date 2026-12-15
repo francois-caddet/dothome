@@ -239,10 +239,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
      the manifest names, and the manifest's `hooks`), the MCP server commands (`.mcp.json` and the manifest's
      `mcpServers`), and the ``!`…` `` lines and ```` ```! ```` blocks of `commands/*.md` and of each `SKILL.md`. Files
      for other tools, such as superpowers' `hooks/hooks-cursor.json` for Cursor, are not read.
-   - The check fails closed on every other component that Claude Code 2.1.337 runs commands from: LSP servers
-     (`.lsp.json`, the manifest's `lspServers`), monitors (`monitors/monitors.json`, the manifest's `monitors` or
-     `experimental.monitors`), and `hooks`, `mcpServers` or `shell` in a skill's or agent's frontmatter. None of the
-     14 has one today; a plugin that has one does not build, and the user decides.
+   - The check fails closed on the other components of Claude Code 2.1.337 known to run commands, or that may:
+     LSP servers (`.lsp.json`, the manifest's `lspServers`), monitors (`monitors/monitors.json`, the manifest's
+     `monitors` or `experimental.monitors`), workflows (`workflows/`, the manifest's `workflows`), and `hooks`,
+     `mcpServers` or `shell` in the frontmatter of a skill, an agent or a command. None of the 14 has one today; a
+     plugin that has one does not build, and the user decides.
    - When a command's first word, quotes aside, is a file of the plugin, that file must have a `#!/usr/bin/env`
      line 1, or be named as one without a `#!` line. Today only superpowers' `hooks/run-hook.cmd` (fact 17) is named,
      exempted by name and pinned by its sha256: if upstream changes it, the build fails and the user decides, as for
@@ -359,8 +360,9 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
      - ``!`/bin/sh -c x` `` in a `commands/*.md` and in a `SKILL.md`, and a ```` ```! ```` block starting `/bin/sh`;
      - a hook command that starts a plugin file with no `#!` line and not named in decision 8, and a changed
        `hooks/run-hook.cmd`;
-     - an `.lsp.json`, a `monitors/monitors.json`, and a `hooks` entry in a skill's frontmatter (the fail-closed
-       rule).
+     - for the fail-closed rule: an `.lsp.json` and a manifest `lspServers`; a `monitors/monitors.json`, a manifest
+       `monitors` and a manifest `experimental.monitors`; a `workflows/` file and a manifest `workflows`; `hooks` in
+       a skill's frontmatter, `mcpServers` and `shell` in an agent's, and `hooks` in a command's.
 3. Push dothome to GitHub, after asking the user.
 4. In `/etc/nixos`, after numbered backups (`pkexec`, the directory belongs to root): remove `claude-code` from
    `environment.systemPackages`, remove the overlay line and the `claude-code` input from `flake.nix`, run
