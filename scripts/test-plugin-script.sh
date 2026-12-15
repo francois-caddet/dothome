@@ -5,7 +5,10 @@
 # Positive control first: UNPATCHED_UPSTREAM, copied into the scratch folder with mode 755 and run the same way in an
 # empty folder of its own, must fail with "bad interpreter"; otherwise this check cannot tell, and says COULD NOT RUN.
 # Usage: test-plugin-script.sh [--status N] SCRIPT UNPATCHED_UPSTREAM TEXT [ARG]...
+#   SCRIPT must be an absolute path: it is run from the new folder, so a relative one would name another file.
 #   TEXT is matched as a fixed string in the script's output (stdout and stderr).
+# Both runs export LC_ALL=C in the shell that starts the program, since "bad interpreter" is the message of that
+# shell, translated in other locales; an LC_ALL=C prefix on the command would set it for the program only.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 usage="usage: test-plugin-script.sh [--status N] SCRIPT UNPATCHED_UPSTREAM TEXT [ARG]..."
 want=""
@@ -18,6 +21,7 @@ fi
 [ $# -ge 3 ] || could_not_run "$usage"
 script=$1 upstream=$2 text=$3
 shift 3
+case $script in /*) ;; *) could_not_run "SCRIPT must be an absolute path, got: $script" ;; esac
 [ -n "$text" ] || could_not_run "TEXT is empty"
 [ -r "$upstream" ] || could_not_run "cannot read $upstream"
 make_workdir
@@ -25,7 +29,7 @@ mkdir "$WORK/control-cwd" "$WORK/cwd"
 cp "$upstream" "$WORK/control.sh"
 chmod 755 "$WORK/control.sh"
 cstatus=0
-(cd "$WORK/control-cwd" && "$WORK/control.sh" "$@" </dev/null >"$WORK/control.out" 2>&1) || cstatus=$?
+(cd "$WORK/control-cwd" && export LC_ALL=C && "$WORK/control.sh" "$@" </dev/null >"$WORK/control.out" 2>&1) || cstatus=$?
 if ! grep -q 'bad interpreter' "$WORK/control.out" || [ "$cstatus" -eq 0 ]; then
   sed 's/^/    /' "$WORK/control.out"
   could_not_run "control: the unpatched script did not fail with bad interpreter (status $cstatus)"
@@ -33,7 +37,7 @@ fi
 echo "control: the unpatched script fails as expected (status $cstatus): $(head -n 1 "$WORK/control.out")"
 [ -e "$script" ] || fail "no script at $script"
 status=0
-(cd "$WORK/cwd" && "$script" "$@" </dev/null >"$WORK/script.out" 2>&1) || status=$?
+(cd "$WORK/cwd" && export LC_ALL=C && "$script" "$@" </dev/null >"$WORK/script.out" 2>&1) || status=$?
 sed 's/^/    /' "$WORK/script.out"
 problems=0
 if grep -q 'bad interpreter' "$WORK/script.out"; then

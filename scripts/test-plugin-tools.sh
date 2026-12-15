@@ -29,7 +29,7 @@
 #   disable               COULD NOT RUN "unknown action disable"; no call
 #   frobnicate            COULD NOT RUN "unknown action frobnicate"; no call. Task 9 runs this action on the real
 #                         configuration, so the refusal must come before any call.
-# Cases of check-plugin-list.sh, named FORM-as-MODE: four lists (forms), each read in the three modes, with the names
+# Cases of check-plugin-list.sh, named FORM-as-MODE: five lists (forms), each read in the three modes, with the names
 # planted-not-a-plugin-1 and -2, so that the marketplace entries are those two and serena; one list call each.
 #   switch       after the switch: each NAME@skills-dir not loaded, taken by NAME@claude-plugins-official (the error
 #                Claude Code prints); the three marketplace entries enabled at user scope
@@ -37,9 +37,15 @@
 #   uninstall    after the uninstall: each NAME@skills-dir enabled; none of the three marketplace entries listed
 #   other-error  as deletion, but -1@skills-dir has an error of another form, and -2@skills-dir the not-loaded form for
 #                another plugin's name: both "disabled, error: TEXT" (TEXT up to the first ". "), in every mode
+#   leftovers    as uninstall, but -1@skills-dir is listed ENABLED with two errors, first the not-loaded form for its own
+#                name, then another one: "enabled, error: TEXT" of the first (only a disabled copy is "not loaded");
+#                and -2@claude-plugins-official is still listed, at project scope only: "absent" at user scope, but
+#                "enabled" at any scope, so the mode after the uninstall, which checks any scope, sees it. It FAILs in
+#                every mode.
 #   Each form also lists rust-analyzer-lsp, enabled at user scope and in three projects, and
-#   cc-plugin-you-should-know@builtin, enabled. Each form PASSes its own mode only; in the others it FAILs. The ok and
-#   WRONG lines must be exactly the expected ones, one per entry checked (8), and the summary line must count them.
+#   cc-plugin-you-should-know@builtin, enabled. switch, deletion and uninstall each PASS their own mode only; otherwise
+#   a form FAILs. The ok and WRONG lines must be exactly the expected ones, one per entry checked (8), and the summary
+#   line must count them.
 # PASS when every case gives its expected result; FAIL names the others; COULD NOT RUN when a case cannot be set up.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
@@ -120,6 +126,14 @@ sd_error() {
     '{id: "\($n)@skills-dir", version: "unknown", scope: "user", enabled: false, installPath: "", errors: [$e],
       errorDetails: [{type: "generic-error"}]}'
 }
+# NAME ERROR...: a copy NAME@skills-dir listed as enabled, yet with these errors.
+sd_enabled_errors() {
+  local n=$1
+  shift
+  jq -n --arg n "$n" --arg h "$H" \
+    '{id: "\($n)@skills-dir", version: "unknown", scope: "user", enabled: true, installPath: "\($h)/.claude/skills/\($n)",
+      errors: $ARGS.positional, errorDetails: [$ARGS.positional[] | {type: "generic-error"}]}' --args "$@"
+}
 # NAME TAKER: the error of the copy NAME@skills-dir hidden by the installed plugin TAKER, in Claude Code 2.1.337's words.
 taken() {
   printf 'Not loaded — the name "%s" is already taken by an installed plugin (%s), which takes precedence. Give the plugin at ~/.claude/skills/%s a different "name" (in plugin.json or SKILL.md frontmatter) to load this copy.' "$1" "$2" "$1"
@@ -144,6 +158,9 @@ ERR1="$TEXT1. Fix it, or remove the folder, to load this copy."
 ERR2=$(taken "$P9" "$P9@$CPO")
 TEXT2="Not loaded — the name \"$P9\" is already taken by an installed plugin ($P9@$CPO), which takes precedence"
 [ "${ERR2#"$TEXT2. "}" != "$ERR2" ] || could_not_run "the planted error does not start with \"$TEXT2. \""
+ERR_OWN=$(taken "$P1" "$P1@$CPO")
+TEXT_OWN="Not loaded — the name \"$P1\" is already taken by an installed plugin ($P1@$CPO), which takes precedence"
+[ "${ERR_OWN#"$TEXT_OWN. "}" != "$ERR_OWN" ] || could_not_run "the planted error does not start with \"$TEXT_OWN. \""
 
 L=$WORK/lists
 to_list "$L/one-enabled.json" 8 < <(mp "$P1" user false; mp "$P2" user true; mp "$P3" user false; fixed)
@@ -156,6 +173,10 @@ to_list "$L/deletion.json" 10 < <(mp "$P1" user false; mp "$P2" user false; mp s
 to_list "$L/uninstall.json" 7 < <(sd_loaded "$P1"; sd_loaded "$P2"; fixed)
 to_list "$L/other-error.json" 10 < <(mp "$P1" user false; mp "$P2" user false; mp serena user false
   sd_error "$P1" "$ERR1"; sd_error "$P2" "$ERR2"; fixed)
+to_list "$L/leftovers.json" 8 < <(sd_enabled_errors "$P1" "$ERR_OWN" "$ERR1"; sd_loaded "$P2"
+  mp "$P2" project true /home/stand-in/project-a; fixed)
+[ "$(jq -r --arg id "$P1@skills-dir" '[.[] | select(.id == $id) | .errors | length] | join(",")' "$L/leftovers.json")" = 2 ] \
+  || could_not_run "the list leftovers does not hold one $P1@skills-dir with two errors"
 printf '%s\n' "$P1" "$P2" >"$L/names.txt"
 
 problems=()
@@ -225,17 +246,20 @@ run_case frobnicate plugin-action.sh "$L/all-disabled.json" 0 "" 2 "COULD NOT RU
 
 # check-plugin-list.sh: what each form gives for each entry it checks, and what each mode expects of it.
 declare -A ID=([sd1]="$P1@skills-dir" [sd2]="$P2@skills-dir" [mp1]="$P1@$CPO" [mp2]="$P2@$CPO" [serena]="serena@$CPO")
-got_state() {  # FORM KEY
-  case $1:$2 in
-    switch:sd1) echo "not loaded, taken by $P1@$CPO" ;;
-    switch:sd2) echo "not loaded, taken by $P2@$CPO" ;;
+got_state() {  # FORM KEY SCOPE: SCOPE is user, or any for an entry checked at any scope
+  case $1:$2:$3 in
+    switch:sd1:*) echo "not loaded, taken by $P1@$CPO" ;;
+    switch:sd2:*) echo "not loaded, taken by $P2@$CPO" ;;
     switch:*) echo enabled ;;
-    deletion:sd* | uninstall:sd*) echo enabled ;;
+    deletion:sd* | uninstall:sd* | leftovers:sd2:*) echo enabled ;;
     deletion:*) echo disabled ;;
     uninstall:*) echo absent ;;
-    other-error:sd1) echo "disabled, error: $TEXT1" ;;
-    other-error:sd2) echo "disabled, error: $TEXT2" ;;
+    other-error:sd1:*) echo "disabled, error: $TEXT1" ;;
+    other-error:sd2:*) echo "disabled, error: $TEXT2" ;;
     other-error:*) echo disabled ;;
+    leftovers:sd1:*) echo "enabled, error: $TEXT_OWN" ;;
+    leftovers:mp2:any) echo enabled ;;
+    leftovers:*) echo absent ;;
   esac
 }
 want_state() {  # MODE KEY
@@ -248,7 +272,7 @@ want_state() {  # MODE KEY
     after-uninstall:*) echo absent ;;
   esac
 }
-for form in switch deletion uninstall other-error; do
+for form in switch deletion uninstall other-error leftovers; do
   for mode in after-switch after-deletion after-uninstall; do
     lines="$WORK/lists/lines-$form-as-$mode"
     {
@@ -256,9 +280,11 @@ for form in switch deletion uninstall other-error; do
       echo "ok: rust-analyzer-lsp@$CPO (project): enabled,enabled,enabled"
       echo "ok: cc-plugin-you-should-know@builtin: enabled"
       for k in sd1 sd2 mp1 mp2 serena; do
-        g=$(got_state "$form" "$k") w=$(want_state "$mode" "$k") label=${ID[$k]}
-        # A marketplace entry is checked at user scope, except after the uninstall, where it must be absent at any scope.
-        case $k in sd*) ;; *) if [ "$mode" != after-uninstall ]; then label="$label (user)"; fi ;; esac
+        # A copy is checked at any scope. A marketplace entry is checked at user scope, except after the uninstall, where
+        # it must be absent at any scope.
+        scope=any label=${ID[$k]}
+        case $k in sd*) ;; *) if [ "$mode" != after-uninstall ]; then scope=user label="$label (user)"; fi ;; esac
+        g=$(got_state "$form" "$k" "$scope") w=$(want_state "$mode" "$k")
         if [ "$g" = "$w" ]; then echo "ok: $label: $g"; else echo "WRONG: $label: $g, expected $w"; fi
       done
     } >"$lines"
