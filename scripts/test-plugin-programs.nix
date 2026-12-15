@@ -47,6 +47,9 @@ let
   shHook = { type = "command"; command = "/bin/sh -c x"; };
   shServer = { command = "/bin/sh"; args = [ "-c" "x" ]; };
   manifestKey = k: ".claude-plugin/plugin.json: ${k}";
+  # U+FEFF and U+00A0, written as JSON escapes so that the source shows them.
+  bom = builtins.fromJSON ''"﻿"'';
+  nbsp = builtins.fromJSON ''" "'';
   # A plant: its host, and its change:
   #   files       PATH = TEXT, written whole (a file the host has is replaced)
   #   executable  paths made executable
@@ -373,6 +376,28 @@ let
       host = "hookify";
       files."skills/planted/SKILL.md" = "---\nname: planted\ndescription: planted---\n\nPlanted.\n";
       notHandled = [ { where = "skills/planted/SKILL.md"; needles = [ "no closing" ]; } ];
+    };
+    # A front matter that Claude Code reads and the check could not see (team-lead's finding, 2026-12-15, on Claude Code
+    # 2.1.337): a byte order mark before line 1's ---, which Claude Code removes; a non-breaking space after it, which
+    # JavaScript's \s takes; and a carriage return inside a line, which Claude Code's YAML parser reads as a line break.
+    # One in each kind of markdown file the check reads, each holding hooks.
+    i7-front-matter-bom = {
+      host = "commit-commands";
+      files."commands/planted-bom.md" =
+        "${bom}---\ndescription: planted\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: /bin/sh -c x\n---\n\nPlanted.\n";
+      notHandled = [ { where = "commands/planted-bom.md: line 1"; needles = [ "byte order mark" ]; } ];
+    };
+    i7-front-matter-nbsp = {
+      host = "security-guidance";
+      files."agents/planted-nbsp.md" =
+        "---${nbsp}\nname: planted\ndescription: planted\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: /bin/sh -c x\n---\n\nPlanted.\n";
+      notHandled = [ { where = "agents/planted-nbsp.md: line 1"; needles = [ "starts with ---" ]; } ];
+    };
+    i7-front-matter-lone-cr = {
+      host = "explanatory-output-style";
+      files."skills/planted/SKILL.md" =
+        "---\nname: planted\rdescription: planted\rhooks:\r  Stop:\r    - hooks:\r        - type: command\r          command: /bin/sh -c x\n---\n\nPlanted.\n";
+      notHandled = [ { where = "skills/planted/SKILL.md: line 2"; needles = [ "carriage return" ]; } ];
     };
     # 8. Two refusals in one plant: a #!/bin/sh file that no command starts (a break), and an .lsp.json (not handled).
     i8-two-refusals = {

@@ -6,7 +6,7 @@
 #   equals the tree it checks (compare-plugins.sh tree); the derivation is named claude-plugin-NAME. huggingface-skills
 #   is the control of two readings: its .mcp.json (one server, a url, under mcpServers) is read and counted, and its
 #   .github/workflows/, which must hold a file (COULD NOT RUN otherwise), is not a case.
-# - Each of the 56 plants fails its build, and the build's log names it with the right kind of line. A finding line is
+# - Each of the 59 plants fails its build, and the build's log names it with the right kind of line. A finding line is
 #   a line of the build's log that starts with "HOST: ", the plant's plugin name; the log is read with nix log, which
 #   prints the builder's lines without the prefix that nix build -L puts before them. A finding line is a not-handled
 #   line when it holds "not a defect of the plugin", and a break line otherwise. The check's last line starts with
@@ -14,7 +14,7 @@
 #   not handled no not-handled line; the check must reach its FAIL: verdict, never COULD NOT RUN.
 # - A checked derivation keeps the passthru of the derivation it checks (phase 2 reads security-guidance's).
 # Each plant's builder checks that the plant holds what it plants: a plant that does not build is COULD NOT RUN.
-# Usage: test-plugin-programs.sh (no argument). PASS names the 14 plugins passed and the 56 plants refused; FAIL gives
+# Usage: test-plugin-programs.sh (no argument). PASS names the 14 plugins passed and the 59 plants refused; FAIL gives
 # one WRONG line per plugin or plant with a problem. It builds small derivations: run it through heavy-job (--uses cpu).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 0 ] || could_not_run "usage: test-plugin-programs.sh (no argument)"
@@ -36,7 +36,7 @@ jq -r '.plants | keys[]' "$IDX" >"$WORK/plants" || could_not_run "cannot read th
 mapfile -t plugins <"$WORK/plugins"
 mapfile -t plants <"$WORK/plants"
 [ "${#plugins[@]}" -eq 14 ] || could_not_run "the test set has ${#plugins[@]} plugins, not 14"
-[ "${#plants[@]}" -eq 56 ] || could_not_run "the test set has ${#plants[@]} plants, not 56"
+[ "${#plants[@]}" -eq 59 ] || could_not_run "the test set has ${#plants[@]} plants, not 59"
 # fields KIND NAME FIELD...: the strings of the index for NAME, in the variables named FIELD.
 fields() {
   local k=$1 n=$2 f
@@ -67,7 +67,7 @@ if ! nix build -L --impure --no-link --expr "builtins.attrValues $set_expr.plant
 fi
 echo "planted: the ${#plants[@]} plants, each holding what it plants"
 
-# The 70 checked derivations, built together with --keep-going: 56 of them must fail, so the status is read for each,
+# The 73 checked derivations, built together with --keep-going: 59 of them must fail, so the status is read for each,
 # from whether its output path is valid, and its log from nix log.
 nix build -L --impure --no-link --keep-going \
   --expr "builtins.attrValues $set_expr.plugins ++ builtins.attrValues $set_expr.checked" >"$WORK/build.log" 2>&1 || true
@@ -172,8 +172,8 @@ for p in "${plants[@]}"; do
 done
 
 if [ "$problems" -eq 0 ]; then
-  [ "${#passed[@]}" -eq 14 ] && [ "${#refused[@]}" -eq 56 ] \
-    || could_not_run "no problem found, yet ${#passed[@]} of 14 plugins and ${#refused[@]} of 56 plants were checked"
-  pass "the 14 plugins pass decision 8's check (${passed[*]}), and the 56 plants are refused, each named with its kind of line (${refused[*]})"
+  [ "${#passed[@]}" -eq 14 ] && [ "${#refused[@]}" -eq 59 ] \
+    || could_not_run "no problem found, yet ${#passed[@]} of 14 plugins and ${#refused[@]} of 59 plants were checked"
+  pass "the 14 plugins pass decision 8's check (${passed[*]}), and the 59 plants are refused, each named with its kind of line (${refused[*]})"
 fi
 fail "$problems problem(s) with decision 8's check"

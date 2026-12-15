@@ -48,7 +48,11 @@
 #    under a key line (its continuation). What else it holds is a case not handled, so that a front matter the check
 #    cannot read fully never passes: any other line at its top level (a flow style {...}, a quoted key such as
 #    "hooks":, a complex key ? ...), an indented line with no line above it at the top level, and a front matter with
-#    no closing --- line while a --- further on may end it.
+#    no closing --- line while a --- further on may end it. Its opening is read as Claude Code 2.1.337 reads it, which
+#    removes a leading byte order mark and takes --- followed by any of JavaScript's \s characters (a non-breaking
+#    space, \v, \f and more): a line 1 that starts with a byte order mark, or with --- followed by anything but spaces
+#    and tabs (a final carriage return aside), is a case not handled. So is a carriage return inside a line, in any
+#    markdown file the check reads: Claude Code's YAML parser reads it as a line break.
 # 5. Known keys: any key outside these lists (Claude Code 2.1.337's schemas) is a case not handled, one line per key:
 #    the manifest's, an MCP server's, a hooks file's top level, the event names, a matcher's, and each hook type's
 #    (see the jq lists below; an unknown hook type is one case not handled, its keys unread).
@@ -61,6 +65,8 @@
 #   - a later command, after &&, ||, |, ;, a lone &, a line break, or inside $(...), <(...), >(...) or backticks;
 #   - the later lines of a ```! block (Claude Code runs the whole block);
 #   - a command in a group or after a negation: (, { or ! reads as a program run by its name;
+#   - a first word that is a shell keyword, such as if, while, until, case, for, select, function or [[, reads as a
+#     program run by its name;
 #   - the program run by eval, source, ., builtin or coproc;
 #   - code given inline to an interpreter (python3 -c, node -e, perl -e);
 #   - the program after a wrapper: env, /usr/bin/env, exec, nohup, xargs, timeout, nice, command, sudo, doas, setsid,
@@ -508,12 +514,25 @@ for rel in "${FILES[@]}"; do
     agents/*.md) front_matter=yes ;;
   esac
   case /$rel in */SKILL.md) commands=yes front_matter=yes ;; esac
+  [ "$commands" = yes ] || [ "$front_matter" = yes ] || continue
+  # A carriage return inside a line (rule 4), the first line that holds one: Claude Code's YAML parser reads it as a
+  # line break, so the lines read here would not be the lines Claude Code reads. Bytes, so LC_ALL=C.
+  cr_line=$(LC_ALL=C awk '/\r./ { print NR; exit }' "$DIR/$rel") || could_not_run "cannot read $rel"
+  [ -z "$cr_line" ] || not_handled "$rel: line $cr_line" "a carriage return inside the line, which Claude Code's YAML parser reads as a line break; this check reads only lines that end with a newline, after at most one carriage return"
   if [ "$front_matter" = yes ]; then
     # The front matter (rule 4): from a first line ---, to the next line that starts with ---. Each finding is KIND, a
-    # tab, the line's number, a tab and its text: key (a plain key line hooks, mcpServers or shell), line (a line at the
-    # top level that is not a plain key line, a comment or a blank line), indented (an indented line with no line above
-    # it at the top level), unclosed (no closing line, while a --- further on may end the front matter).
-    awk 'NR == 1 { sub(/\r$/, ""); if ($0 !~ /^---[ \t]*$/) { none = 1; exit }; next }
+    # tab, the line's number, a tab and its text: bom (line 1 starts with a byte order mark, U+FEFF, as UTF-8 bytes),
+    # opening (line 1 starts with --- followed by more than spaces and tabs), key (a plain key line hooks, mcpServers or
+    # shell), line (a line at the top level that is not a plain key line, a comment or a blank line), indented (an
+    # indented line with no line above it at the top level), unclosed (no closing line, while a --- further on may end
+    # the front matter). Bytes, so LC_ALL=C.
+    LC_ALL=C awk 'NR == 1 {
+        if (index($0, "\357\273\277") == 1) { printf "bom\t1\t\n"; none = 1; exit }
+        sub(/\r$/, "")
+        if ($0 ~ /^---[ \t]*$/) next
+        if (substr($0, 1, 3) == "---") printf "opening\t1\t%s\n", $0
+        none = 1; exit
+      }
       { sub(/\r$/, "") }
       /^---/ { closed = 1; exit }
       { n++; text[n] = $0; at[n] = NR; if (index($0, "---")) dashes = 1 }
@@ -534,6 +553,12 @@ for rel in "${FILES[@]}"; do
       }' "$DIR/$rel" >"$work/front-matter" || could_not_run "cannot read $rel"
     while IFS=$'\t' read -r fm_kind fm_line fm_text; do
       case $fm_kind in
+        bom)
+          not_handled "$rel: line 1" "it starts with a byte order mark (U+FEFF), which Claude Code removes before it looks for a front matter; this check reads a front matter only behind a line 1 that is --- followed by spaces or tabs at most"
+          ;;
+        opening)
+          not_handled "$rel: line 1" "it starts with --- followed by more than spaces and tabs, $(shown "$fm_text"), which Claude Code may read as a front matter's opening; this check reads a front matter only behind a line 1 that is --- followed by spaces or tabs at most"
+          ;;
         key)
           case $fm_text in
             hooks) why="it does not read hooks set in a front matter" ;;
