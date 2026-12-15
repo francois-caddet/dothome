@@ -2,9 +2,8 @@
 # Test the line-1 patch of the three plugin copies (design, decision 8 and fact 17). claude-code/ralph-loop.nix,
 # claude-code/plugin-dev.nix and claude-code/huggingface-skills.nix each copy their upstream folder and rewrite line 1
 # of their listed files from exactly #!/bin/bash to #!/usr/bin/env bash. Nothing else changes: no other byte, and no
-# executable bit (huggingface-skills' file stays not executable). Each copy's derivation is named claude-plugin-NAME,
-# and refuses to build when a listed file is missing ("NAME: RELPATH is missing from SRC") or its line 1 is not exactly
-# #!/bin/bash ("NAME: line 1 of RELPATH is not exactly #!/bin/bash (it is: LINE)", LINE escaped as bash's printf %q).
+# executable bit (huggingface-skills' file stays not executable). Each copy's derivation is named claude-plugin-NAME.
+# Its guard (described in claude-code/line1-patch.nix) refuses each plant, with the message this test checks.
 # The test set is scripts/test-plugin-patch.nix: each copy patched from the locked upstream, and eleven planted
 # defects. Each plant is first checked to hold its defect (COULD NOT RUN if not), so that a refusal comes from that
 # defect. A copy whose file does not exist is a WRONG line, and its builds are not run.

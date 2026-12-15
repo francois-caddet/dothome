@@ -1,16 +1,23 @@
 # The line-1 patch shared by the plugin copies whose upstream starts files with #!/bin/bash, which NixOS does not have
-# (/bin holds only sh): ralph-loop, plugin-dev and huggingface-skills (design, decision 8 and fact 17). The copy is
-# named claude-plugin-NAME. It rewrites line 1 of each listed file to #!/usr/bin/env bash and changes nothing else: no
-# other byte, and no mode. Its guard refuses to build when a listed file is missing or its line 1 is anything but
-# exactly #!/bin/bash, so an upstream change cannot leave a listed file silently unpatched; a new file that breaks
-# decision 8 is caught by decision 8's check (claude-code/check-plugin-programs.sh), not by this guard. runCommand runs
-# only this buildCommand, with no fixup phase, so nothing else rewrites a line. Tested by scripts/test-plugin-patch.sh.
+# (/bin holds only sh): ralph-loop, plugin-dev and huggingface-skills (design, decision 8 and fact 17). Each copy's file
+# gives its name and its listed files and calls this one. The copy is named claude-plugin-NAME. It rewrites line 1 of
+# each listed file to #!/usr/bin/env bash and changes nothing else: no other byte, and no mode. runCommand runs only
+# this buildCommand, with no fixup phase, so nothing else rewrites a line.
+# The guard, described here only:
+# - an empty list of files is refused at evaluation, naming the copy, so that a copy cannot patch nothing;
+# - the build is refused when a listed file is missing ("NAME: RELPATH is missing from SRC") or its line 1 is anything
+#   but exactly #!/bin/bash ("NAME: line 1 of RELPATH is not exactly #!/bin/bash (it is: LINE)", LINE escaped as bash's
+#   printf %q), so that an upstream change cannot leave a listed file silently unpatched.
+# A new file that breaks decision 8 is caught by decision 8's check (claude-code/check-plugin-programs.sh), not by this
+# guard. Tested by scripts/test-plugin-patch.sh.
 { runCommand, lib }:
 {
   name,
   src,
   files,
 }:
+assert lib.assertMsg (files != [ ])
+  "${name}: the list of files to patch is empty; line1-patch.nix patches at least one file";
 runCommand "claude-plugin-${name}" { } ''
   cp -r "${src}" "$out"
   chmod -R u+w "$out"
