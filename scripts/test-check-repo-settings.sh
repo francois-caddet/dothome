@@ -41,7 +41,12 @@
 #                    repository listed only by .claude.json, outside H so that the search cannot see it, whose .claude
 #                    folder has mode 000 and holds an entry for a name: COULD NOT RUN naming its two settings files,
 #                    each with a line "cannot read: PATH (claude.json): a folder on the way cannot be searched", no
-#                    skipped line for them, and the repository unchanged after the run
+#                    skipped line for them, and the repository unchanged after the run. Then a listed repository
+#                    whose PARENT folder has mode 000, holding an entry: the same two lines, and no skipped line for
+#                    the project path or its files. Then a listed repository, outside H, whose settings.json is a
+#                    symbolic link to nothing: a link counts as existing, so "cannot read: PATH (claude.json): it
+#                    cannot be opened for reading" and COULD NOT RUN naming it, no skipped line for it, and "skipped:
+#                    ... settings.local.json (does not exist)" beside it
 #   shallow          --depth 5, so the control repository H/work/deep/er/ctl-b is beyond it: COULD NOT RUN "the home
 #                    search did not reach", naming its settings.json
 #   no-control       --control names an id with a user-scope record only: COULD NOT RUN "no project-scope record of ID"
@@ -339,6 +344,49 @@ for n in settings.json settings.local.json; do
 done
 listing "$d/elsewhere" "$d/elsewhere.after" || could_not_run "case $cname: cannot list $d/elsewhere after the run"
 cmp -s "$d/elsewhere.before" "$d/elsewhere.after" || wrong "the repository outside H changed during the run"
+# Then a repository whose parent folder cannot be searched: the project path itself cannot be seen, and "does not
+# exist" for it would hide its two files.
+lp="$d/elsewhere/locked/proj"
+inside "$lp" || could_not_run "case $cname: $lp is outside the scratch folder"
+put "$lp/.claude/settings.json" "{\"enabledPlugins\": {\"$P2@$CPO\": true}}"
+put "$lp/.claude/settings.local.json" '{}'
+claude_json "${BASE_PROJECTS[@]}" "$lp"
+LPR=$(realpath -m -- "$lp")
+listing "$d/elsewhere" "$d/elsewhere.before" || could_not_run "case $cname: cannot list $d/elsewhere"
+chmod 000 "$d/elsewhere/locked" || could_not_run "case $cname: cannot set mode 000 on $d/elsewhere/locked"
+if [ -e "$lp" ] || [ ! -d "$d/elsewhere/locked" ]; then
+  could_not_run "case $cname: $d/elsewhere/locked can still be searched, or is gone"
+fi
+run_script "$d/out" 6 "$CTL" "$P1" "$P2" "$P3"
+chmod 755 "$d/elsewhere/locked" || could_not_run "case $cname: cannot make $d/elsewhere/locked searchable again"
+[ "$st" = 2 ] || wrong "the parent folder that cannot be searched: status $st, not 2"
+for n in settings.json settings.local.json; do
+  want_line "cannot read: $LPR/.claude/$n (claude.json): a folder on the way cannot be searched"
+  want_cnr "$LPR/.claude/$n"
+done
+if grep -qF -- "skipped: $LPR" "$d/out"; then wrong "a skipped line for $LPR or one of its files"; fi
+listing "$d/elsewhere" "$d/elsewhere.after" || could_not_run "case $cname: cannot list $d/elsewhere after the run"
+cmp -s "$d/elsewhere.before" "$d/elsewhere.after" || wrong "the repositories outside H changed during the run"
+# Then a listed repository whose settings.json is a symbolic link to nothing: a link counts as existing, so the file is
+# read, and cannot be.
+dl="$d/elsewhere/dangling"
+inside "$dl" || could_not_run "case $cname: $dl is outside the scratch folder"
+mkdir -p "$dl/.claude" && ln -s "$dl/.claude/no-such-file.json" "$dl/.claude/settings.json" \
+  || could_not_run "case $cname: cannot make the link to nothing"
+if [ -e "$dl/.claude/settings.json" ] || [ ! -L "$dl/.claude/settings.json" ] || [ -e "$dl/.claude/settings.local.json" ]; then
+  could_not_run "case $cname: $dl/.claude/settings.json is not a link to nothing, or settings.local.json exists"
+fi
+claude_json "${BASE_PROJECTS[@]}" "$dl"
+DLR=$(realpath -m -- "$dl")
+listing "$d/elsewhere" "$d/elsewhere.before" || could_not_run "case $cname: cannot list $d/elsewhere"
+run_script "$d/out" 6 "$CTL" "$P1" "$P2" "$P3"
+[ "$st" = 2 ] || wrong "the link to nothing: status $st, not 2"
+want_line "cannot read: $DLR/.claude/settings.json (claude.json): it cannot be opened for reading"
+want_cnr "$DLR/.claude/settings.json"
+if grep -qF -- "skipped: $DLR/.claude/settings.json" "$d/out"; then wrong "a skipped line for $DLR/.claude/settings.json"; fi
+want_line "skipped: $DLR/.claude/settings.local.json (does not exist)"
+listing "$d/elsewhere" "$d/elsewhere.after" || could_not_run "case $cname: cannot list $d/elsewhere after the run"
+cmp -s "$d/elsewhere.before" "$d/elsewhere.after" || wrong "the repositories outside H changed during the run"
 end
 
 begin shallow
