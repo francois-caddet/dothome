@@ -13,7 +13,9 @@ precedence was measured: fact 9, decision 9 (the 15 entries deleted, not disable
 and in decision 6, the rules for `settings.json`, which another session edits too. Item 7's check of the repositories'
 own settings is an addition that follows from fact 9, not part of the user's choice itself. This amendment went
 through three review rounds; the third found one issue, fixed here. It was approved by the user on 2026-12-15
-(`688f76b`).
+(`688f76b`). Amended again on 2026-12-15, as the user decided after the review of the ralph-loop patch: decision 8
+now covers every declared plugin, not only ralph-loop's two scripts (fact 17; in step 1, the design, item 2 and the
+checks after the switch; step 2 item 2; step 3 item 2). Not yet approved by the user.
 
 ## Problem
 
@@ -183,6 +185,22 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       passes no path (fact 15), the SDK runs the `claude` found on `PATH` (`_find_cli` in `subprocess_cli.py`).
     - Every name the plugin imports from the SDK exists in 0.2.180. This was read, not run.
     - The claude-code flake provides no SDK, at `1d5632bc` or at its head `7039c3c`.
+17. At the pinned revisions of fact 4 (read 2026-12-15), 83 files of the 14 plugins start with a `#!` line: 70 with
+    `#!/usr/bin/env` (bash, python3, `-S uv run`, tsx, node) and 13 with `#!/bin/bash`:
+    - ralph-loop, 2: `hooks/stop-hook.sh` and `scripts/setup-ralph-loop.sh` (fact 5);
+    - plugin-dev, 10, all executable, run when one of its skills says so:
+      `skills/agent-development/scripts/validate-agent.sh`; in `skills/hook-development/`, `examples/load-context.sh`,
+      `examples/validate-bash.sh`, `examples/validate-write.sh`, `scripts/hook-linter.sh`, `scripts/test-hook.sh`
+      and `scripts/validate-hook-schema.sh`; in `skills/plugin-settings/`, `examples/read-settings-hook.sh`,
+      `scripts/parse-frontmatter.sh` and `scripts/validate-settings.sh`;
+    - huggingface-skills, 1, not executable:
+      `skills/hugging-face-tool-builder/references/find_models_by_paper.sh`.
+
+    No hook command starts with an absolute path. Each starts with `python3`, `bash`, or the plugin's own script
+    (`${CLAUDE_PLUGIN_ROOT}/…`) whose line 1 is `#!/usr/bin/env bash`. The exception is superpowers'
+    `hooks/run-hook.cmd`, a Windows and Unix polyglot with no `#!` line, which the shell runs itself. The only MCP
+    server is huggingface-skills', a URL. Inside markdown, plugin-dev (about 65 lines), claude-code-setup (1) and
+    huggingface-skills (2) show `#!/bin/bash` or `/bin/sh` in examples: text Claude reads, not files run.
 
 ## Decisions
 
@@ -206,7 +224,19 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 7. **The user's own files are untouched**: the skills controlled-comparison, expert-debate, heavy-jobs,
    orca-screen-reader and save-memory, the hook scripts in `~/.claude/hooks`, `CLAUDE.md`, and `skills/synced` (written
    by Claude Code). Bringing them into git is a separate project, designed later. Chosen by the user.
-8. **ralph-loop is patched in Nix**: line 1 of its two scripts becomes `#!/usr/bin/env bash`. Chosen by the user.
+8. **No declared plugin starts a program by its absolute path, except through `/usr/bin/env`.** Chosen by the user:
+   for ralph-loop's two scripts on 2026-12-13, for every plugin on 2026-12-15.
+   - Every file of a declared plugin whose line 1 is a `#!` line has `#!/usr/bin/env PROGRAM…`.
+   - Every hook and MCP server command starts with a program name, `/usr/bin/env`, or a file of the plugin itself
+     (`${CLAUDE_PLUGIN_ROOT}/…`), which the first rule covers.
+   - Where upstream breaks the rule, a derivation rewrites line 1 of the files it names from exactly `#!/bin/bash` to
+     `#!/usr/bin/env bash`; today these are fact 17's 13 files.
+   - The home configuration does not build if a declared plugin breaks the rule: a named file whose line 1 is not
+     exactly `#!/bin/bash`, or any other file or command that breaks it, such as a new script an update brings. The
+     message names the file, and the user decides.
+   - The rule is about how a file or command starts. A Nix store path inside a script, such as the Python that
+     security-guidance's launcher runs (decision 12), is allowed. Examples inside markdown are text, not files that
+     are run, and are left as they are.
 9. **Before the uninstall, the 15 entries are deleted from `settings.json` and the new copies tested alone**, so that a
    check of the new copies cannot be answered by the old ones; the old plugins stay installed until step 1 item 8, and
    `claude plugin enable` reverts. The entries are deleted, not disabled, because a disabled entry still hides the new
@@ -276,10 +306,13 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - `superpowers` and `huggingface-skills`: the root of their input;
     - from `claude-plugins-official`, the subdirectory `plugins/<name>` for code-review, code-simplifier,
       commit-commands, security-guidance, claude-md-management, pr-review-toolkit, skill-creator, claude-code-setup,
-      explanatory-output-style, plugin-dev and hookify;
-    - `ralph-loop`: a derivation copying `plugins/ralph-loop` and rewriting line 1 of `hooks/stop-hook.sh` and
-      `scripts/setup-ralph-loop.sh` from `#!/bin/bash` to `#!/usr/bin/env bash`. The derivation fails if either line 1
-      is not exactly `#!/bin/bash`, so an upstream change cannot leave a script silently unpatched.
+      explanatory-output-style, plugin-dev, hookify and ralph-loop;
+    - `ralph-loop`, `plugin-dev` and `huggingface-skills` are copies whose files listed in fact 17 have line 1
+      rewritten from `#!/bin/bash` to `#!/usr/bin/env bash` (decision 8). The copy fails to build if a listed file is
+      missing or its line 1 is not exactly `#!/bin/bash`, so an upstream change cannot leave a listed file silently
+      unpatched;
+    - every one of the 14 passes decision 8's check, which fails the build on any other file or command that breaks
+      the rule, a new upstream script included.
 - Not declared: `settings`, `marketplaces`, `context`, `skills`, `agents`, `commands`, `hooks`, `lspServers`,
   `mcpServers` (until step 3).
 
@@ -293,9 +326,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
      path installed today (fact 3);
    - `claude plugin details <name>@claude-plugins-official` for the 14 plugins is saved, as the reference for item 7;
    - each of the 14 linked plugin directories, compared through its links with its cache copy and ignoring `.in_use`
-     and `__pycache__`, is byte-identical, except ralph-loop's two scripts; each of those two equals its upstream
-     file at `d53f6ca4` with line 1 replaced, and nothing else differs. Positive control: the same comparison against
-     a different revision, or a different plugin, must report differences.
+     and `__pycache__`, is byte-identical, except the 13 files of fact 17. Each of those equals its upstream file
+     at the pinned revision with line 1 replaced, and nothing else differs. Positive control: the same comparison
+     against a different revision, or a different plugin, must report differences;
+   - decision 8's check fails on a planted `#!/bin/bash` file and on a planted hook command that starts with
+     `/bin/sh`, each named in the message, and passes on the 14 plugins as declared.
 3. Push dothome to GitHub, after asking the user.
 4. In `/etc/nixos`, after numbered backups (`pkexec`, the directory belongs to root): remove `claude-code` from
    `environment.systemPackages`, remove the overlay line and the `claude-code` input from `flake.nix`, run
@@ -334,7 +369,10 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    - in a new session, the skills appear under their plugin prefix (for example `superpowers:brainstorming`);
    - ralph-loop's linked `hooks/stop-hook.sh`, run by its path with its input from `/dev/null`, in a folder without
      `.claude/ralph-loop.local.md` (so no live loop is touched), exits with code 0 and no "bad interpreter".
-     Positive control: the unpatched upstream file, run the same way, fails with "bad interpreter".
+     Positive control: the unpatched upstream file, run the same way, fails with "bad interpreter";
+   - one of plugin-dev's patched scripts, chosen in the plan as one that writes nothing when run with no argument, run
+     by its linked path the same way in a scratch folder, gives no "bad interpreter". Positive control: its upstream
+     file, run the same way, does.
 
    If a check fails: `claude plugin enable <name>@claude-plugins-official --scope user` for the 15 entries writes them
    back and restores the previous state (fact 9).
@@ -420,7 +458,8 @@ used from item 7 on.
      The user's `CLAUDE.md` takes precedence over a skill, agent prompt or command; the report lets the user decide
      whether a rule or a plugin's text needs changing. Added by the user, 2026-12-13;
    - whether the 11 Anthropic plugins and ralph-loop are still at `plugins/<name>` and still self-contained, and
-     whether ralph-loop's two scripts still start with `#!/bin/bash` (otherwise the patch derivation fails, by design);
+     whether the 13 files of fact 17 still start with `#!/bin/bash`, and every file or command of the new revisions
+     that breaks decision 8. The build fails on either, by design; the report lists them, and the user decides;
    - whether any manifest asks for a Claude Code newer than 2.1.337;
    - for security-guidance (decision 12):
      - whether its hooks still all start through `hooks/sg-python.sh`;
@@ -522,7 +561,8 @@ used from item 7 on.
 
 1. Add `github:oraios/serena` as an input. Whether it follows nixpkgs is decided in the plan after measuring its build
    both ways.
-2. Declare `programs.claude-code.mcpServers.serena` with the Nix-built `serena` as command and the arguments read from
+2. Declare `programs.claude-code.mcpServers.serena` with `serena` as command, by its name (decision 8): the Nix-built
+   package goes in the user's profile, which puts it on `PATH`. The arguments are read from
    `external_plugins/serena/.mcp.json` at the pinned `claude-plugins-official` revision (today: `start-mcp-server`).
    This creates the generated plugin `claude-code-home-manager` (fact 8): 15 `@skills-dir` plugins from then on.
 3. Check that the server starts and that its tools appear in a new session (named `mcp__plugin_hm_serena__…`).
