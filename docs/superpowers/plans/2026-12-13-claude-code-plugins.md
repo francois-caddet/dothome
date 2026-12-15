@@ -8,7 +8,7 @@
 > - No script chains one step into the next.
 > - Every dothome commit goes on the branch `claude-code-plugins`, never on master. Master gets the work only by the user's merge, which Task 11 asks for before the push (rule 6).
 
-**Goal:** Claude Code 2.1.337 and 14 of its plugins come from home-manager, each pinned in `flake.lock` at the revision in use today. The 15 old marketplace entries are disabled, tested against, then uninstalled.
+**Goal:** Claude Code 2.1.337 and 14 of its plugins come from home-manager, each pinned in `flake.lock` at the revision in use today. The 15 old marketplace entries are deleted from `settings.json`, so that the new copies are tested alone, then the 15 old plugins are uninstalled.
 
 **Architecture:**
 - dothome gets four new flake inputs and one new module, `claude-code.nix`. `flake.nix` passes its inputs to that module through a closure, and `homeModules.fcaddet` imports it.
@@ -19,10 +19,10 @@
 **Tech stack:**
 - Nix 2.36 flakes, flake-parts, home-manager `8eb1f6c4` (module `programs.claude-code`).
 - bash scripts, with jq taken from the locked nixpkgs.
-- Claude Code CLI 2.1.337 (`claude plugin list|details|disable|enable|uninstall`, `claude -p`).
+- Claude Code CLI 2.1.337 (`claude plugin list|details|enable|uninstall`, `claude -p`). `claude plugin disable` is not used: a disabled entry still hides the new copy (spec fact 9).
 - The heavy-job lock wrapper.
 
-Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac837d`. Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md`.
+Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac837d`, with the amendment of 2026-12-15 approved by the user (`8cb21bf`): fact 9, decisions 6 and 9 (the 15 entries deleted from `settings.json`, not disabled), step 1 items 6 to 8, and the undo. Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md`.
 
 ---
 
@@ -31,12 +31,12 @@ Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac8
 | Spec "Order of step 1" item | Tasks |
 |---|---|
 | 1. Commit the dothome changes locally | 0 to 8 |
-| 2. Checks and captures before anything changes | 9, 10 |
+| 2. Checks and captures before anything changes | 9, 9b, 10 |
 | 3. Push, after asking | 11 |
 | 4. `/etc/nixos`, then the system build | 12 |
 | 5. The user's switch | 13 |
 | 6. Checks after the switch | 14 |
-| 7. Disable and test | 15 |
+| 7. Delete the old entries and test | 15 |
 | 8. Uninstall | 16 |
 
 **Order note (not a reorder of the spec):** each check script is written and run red before the change it checks. So the script commits come inside item 1, before the module commits, and the red runs of the after-switch checks happen in Task 9, before the switch. One check is the exception: `check-synced-skills.sh` checks what must stay as it is, the skills synced from claude.ai, so it passes before the switch, and its controls plant the absence it must see.
@@ -70,9 +70,9 @@ Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac8
 4. **Where captures go: `/home/francois/.local/state/claude-code-plugins-migration/`, mode 700, outside the repository.**
    - Contents:
      - `phase-1.log`, the plan's log;
-     - `reference/`: plugin inventories, declared names, the upstream ralph scripts, lock copies, and the notices record of `settings.json` (Task 15, step 1);
+     - `reference/`: plugin inventories, declared names, the upstream ralph scripts, lock copies, the notices record of `settings.json` (Task 15, step 1), and the captures of `claude plugin --help` and `claude plugin disable --help` (Task 15, step 2);
      - `builds/`;
-     - `backups/`: the `settings.json` copies and the plugins archive;
+     - `backups/`: the `settings.json` copies (evidence only, never put back: spec decision 6), the plugins archive, and the copy of `installed_plugins.json` taken just after the uninstall (Task 16, step 4), which guards the uninstall's undo;
      - `work/`, deletable.
    - Why outside the repo:
      - it is durable, unlike the session scratchpad or a `nix develop` temporary folder;
@@ -89,11 +89,15 @@ None found. These checks are additions, none of which changes a decision:
 - a baseline build at the current commit, so a build failure can be attributed;
 - a check that none of the 14 names is already under `~/.claude/skills`;
 - after the switch, `/run/current-system` must be the system built at Task 12, and `home-manager-francois.service` must have succeeded;
-- the byte comparison is run again through the live links after the switch.
+- the byte comparison is run again through the live links after the switch;
+- the deletion of the 15 entries, the repositories check and the uninstall's undo are scripts, written test first and committed before the merge (Task 9b), so that they are reviewed before they touch `settings.json` or `~/.claude/plugins`;
+- the repositories check also runs once in Task 9b, read-only, on the real home folder: an entry found there goes to the user before the merge rather than at item 7;
+- `plugin-action.sh enable` skips an entry already enabled, and refuses an entry that is not installed before any enable (Task 9, step 4). Measured on 2026-12-15 in a scratch configuration (Claude Code 2.1.337, no network): `claude plugin enable` for a plugin with no install record exits 0 and writes `true`, and that entry hides the `@skills-dir` copy while no marketplace copy loads (spec fact 9);
+- the captures of `claude plugin --help` and `claude plugin disable --help` (spec fact 9) are taken in Task 15, step 2, just before the deletion they justify.
 
 ## File structure (dothome)
 
-Most new scripts are checks with three outcomes. Three are tools: `run-check.sh`, `build-configs.sh` and `plugin-action.sh`.
+Most new scripts are checks with three outcomes. Five are tools: `run-check.sh`, `build-configs.sh`, `plugin-action.sh`, `delete-plugin-entries.sh` and `restore-plugins.sh`.
 
 | File | Role |
 |---|---|
@@ -107,11 +111,15 @@ Most new scripts are checks with three outcomes. Three are tools: `run-check.sh`
 | `scripts/plugin-details.sh` | Captures and compares `claude plugin details` inventories. |
 | `scripts/check-claude-install.sh` | Where Claude Code comes from: the home-manager evaluation, a built system, or the live `PATH`. |
 | `scripts/test-ralph-loop-patch.sh` and `scripts/test-ralph-loop-patch.nix` | The test of the patch derivation. |
-| `scripts/check-plugin-list.sh` | The `claude plugin list --json` state after the switch, the disable, and the uninstall. |
+| `scripts/check-plugin-list.sh` | The `claude plugin list --json` state after the switch, after the deletion of the 15 entries, and after the uninstall. |
 | `scripts/test-ralph-stop-hook.sh` | Runs the linked Stop hook by its path, with a positive control. |
 | `scripts/probe-session-skills.sh` | One headless session: the plugin prefixes and plugin folders it reports. |
 | `scripts/check-synced-skills.sh` | The skills synced from claude.ai: a session still lists each as `anthropic-skills:<name>`. |
-| `scripts/plugin-action.sh` | `claude plugin disable|enable|uninstall` over the marketplace entries, stopping at the first failure. |
+| `scripts/plugin-action.sh` | `claude plugin enable|uninstall` over the marketplace entries, stopping at the first failure; `enable` skips an entry already enabled and refuses one that is not installed. |
+| `scripts/test-plugin-tools.sh` | The test of `plugin-action.sh` and `check-plugin-list.sh`, with a stand-in `claude`. |
+| `scripts/delete-plugin-entries.sh` and `scripts/test-delete-plugin-entries.sh` | Deletes the 15 keys from `enabledPlugins` (spec decision 9); its test, on scratch files. |
+| `scripts/check-repo-settings.sh` and `scripts/test-check-repo-settings.sh` | No repository has an entry for one of the 15 in its own settings (spec item 7); its test, on a scratch home folder. |
+| `scripts/restore-plugins.sh` and `scripts/test-restore-plugins.sh` | The uninstall's undo: puts back the 15 records, the data folders and the cache folders, and nothing else; its test, on a scratch plugins folder. |
 | `claude-code/ralph-loop.nix` | The patch derivation. |
 | `claude-code.nix` | The module. |
 | `flake.nix`, `flake.lock` | Four inputs, one import. |
@@ -135,7 +143,7 @@ Outside dothome, in Task 12 only: `/etc/nixos/configuration.nix` line 191, `/etc
    - Longer jobs: `--detach --log <file>`. Then a background watcher on the wrapper's PID, `while kill -0 <PID> 2>/dev/null; do sleep 60; done; tail -n 5 <log>`. Also look at the job directly about every 10 minutes, with `heavy-job status` and the logs the job writes as it goes (`build-configs.sh` writes one per build in its output folder, `<name>.log`); a watcher's silence is not a result. The job's own log gets the check's output only when the check ends (rule 2).
    - The job's outcome is the wrapper's last line, `heavy-job: done, status N`, plus run-check's `outcome:` line.
    - Add `--session <name>` if the running session has a name; otherwise the session ID is used.
-5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file other than the three lines this plan removes. Compare copies with `cmp` or `sha256sum` only. Another session, alif-b1, edits `settings.json` too and announces each change by its sha256: Tasks 15 and 16 check the file against the last notice before they change it, record each change they make, and never put a copy back over a file that changed after the copy (Task 15, step 1, and "Undo, by stage").
+5. **Secrets.** Never print `~/.claude/settings.json`, nor any `/etc/nixos` file other than the three lines this plan removes. Compare copies with `cmp` or `sha256sum` only. `delete-plugin-entries.sh` reads the file and prints only key names and sha256 prefixes; `check-repo-settings.sh` reads only the `enabledPlugins` key names of the repositories' settings, and only the project paths of `~/.claude.json`. Another session, alif-b1, edits `settings.json` too and announces each change by its sha256: Tasks 15 and 16 and the undo check the file against the last notice before they change it, record and announce each change they make, and never put a copy back: the copies are evidence only (spec decision 6; Task 15, step 1, and "Undo, by stage").
 6. **Commits.**
    - Every commit of this plan goes on the branch `claude-code-plugins`, never on master (the user's `CLAUDE.md`: "The main branch is locked: work reaches it by a branch and the user's merge"). The session never commits on master and never merges into master: master gets the work only by the user's merge, which Task 11 asks for before the push.
    - Each block that commits starts, after its variables, with the branch check below; Task 0, step 1 starts with it too. It prints `on the branch claude-code-plugins`, or COULD NOT RUN and ends the block before anything is staged; that COULD NOT RUN stops the work (rule 3). The Expected lists do not repeat its line.
@@ -3642,8 +3650,31 @@ Expected: nothing between the porcelain command and `porcelain-end`.
 - Create: `scripts/probe-session-skills.sh`
 - Create: `scripts/plugin-action.sh`
 - Create: `scripts/check-synced-skills.sh`
+- Create: `scripts/test-plugin-tools.sh`
+
+**Amended on 2026-12-15 (spec decision 9: the 15 entries are deleted, not disabled).** The drafts of steps 1 and 4 were written before the amendment. Where a draft differs from the behaviour stated above it, the stated behaviour holds, and the implementer adapts the draft, test first (step 4b).
 
 - [ ] **Step 1: Write `scripts/check-plugin-list.sh`**
+
+**Amended behaviour.** The behaviour below holds; the draft after it is outdated on these points.
+- Usage: `check-plugin-list.sh after-switch|after-deletion|after-uninstall DECLARED_NAMES_FILE`. The mode `after-disable` is gone. `after-uninstall` keeps its name and meaning, since phase 2's plan calls it.
+- It reads `claude plugin list --json` only, which carries the reason a copy is not loaded. Measured in a scratch configuration on 2026-12-15 (Claude Code 2.1.337, no network):
+  - a `@skills-dir` copy hidden by a marketplace plugin is listed with `"enabled": false`, `"installPath": ""` and an `errors` list whose first item is `Not loaded — the name "NAME" is already taken by an installed plugin (NAME@claude-plugins-official), which takes precedence. Give the plugin at ~/.claude/skills/NAME a different "name" (in plugin.json or SKILL.md frontmatter) to load this copy.`, the text of the `✘ Not loaded` line of `claude plugin list`;
+  - a loaded copy has `"enabled": true` and no `errors`;
+  - a marketplace plugin installed with no `settings.json` entry is listed at user scope with `"enabled": false`.
+- The state of an entry:
+  - `absent`;
+  - `enabled` or `disabled`, when it has no `errors`;
+  - `not loaded, taken by ID`, when it is disabled and its first error has the form above for its own NAME, ID being the plugin in the parentheses;
+  - otherwise `enabled, error: TEXT` or `disabled, error: TEXT`, TEXT being its first error up to the first `. `.
+
+  Entries with the same id are joined by commas, as in the draft.
+- What each mode expects:
+  - `after-switch` (spec item 6): each `NAME@skills-dir` `not loaded, taken by NAME@claude-plugins-official`; each of the 15 `NAME@claude-plugins-official` `enabled` at user scope.
+  - `after-deletion` (spec item 7): each `NAME@skills-dir` `enabled`; each of the 15 `disabled` at user scope.
+  - `after-uninstall` (spec item 8): each `NAME@skills-dir` `enabled`, so no copy is "Not loaded"; none of the 15 listed, at any scope.
+  - Every mode: `rust-analyzer-lsp@claude-plugins-official` `enabled` at user scope and `enabled,enabled,enabled` at project scope; `cc-plugin-you-should-know@builtin` `enabled`.
+- Messages, as in the draft: `ok: ID[ (SCOPE)]: STATE`, `WRONG: ID[ (SCOPE)]: GOT, expected WANT`, PASS `N entries match MODE`, FAIL `P of N entries do not match MODE`.
 
 ```bash
 #!/usr/bin/env bash
@@ -3813,6 +3844,21 @@ fail "$problems problem(s)$note"
 
 - [ ] **Step 4: Write `scripts/plugin-action.sh`**
 
+**Amended behaviour.** The behaviour below holds; the draft after it is outdated on these points.
+- Usage: `plugin-action.sh enable|uninstall NAME|@FILE...`, acting on `NAME@claude-plugins-official` at user scope. The action `disable` is gone, since a disabled entry still hides the new copy (spec fact 9): `plugin-action.sh disable …` gives COULD NOT RUN `unknown action disable`.
+- `uninstall`: as in the draft, one entry at a time, stopping at the first failure; PASS `uninstall: N entries`.
+- `enable`, used by Task 15's revert and by stage 2 of the undo:
+  1. It first reads `claude plugin list --json` once, before any change. A list that fails or cannot be read is COULD NOT RUN, with nothing enabled.
+  2. Every entry not listed at user scope is refused, before any enable: COULD NOT RUN `not installed at user scope: IDS; enabling would write an entry that hides the @skills-dir copy while nothing loads in its place; nothing is enabled`.
+  3. An entry enabled at user scope gives `already enabled: ID (user)`, and no `claude plugin enable` call.
+  4. The others are enabled one at a time, `done: enable ID` each, stopping at the first failure: FAIL `enable ID failed after K of M entries to enable; not continuing`.
+  5. PASS `enable: N entries, E enabled, A already enabled`.
+- **Why an entry already enabled is skipped (the plan reviewer's advisory A2, round 24).**
+  - The revert aims at the state before item 7, where each of the 15 is enabled at user scope; an entry that another session enabled meanwhile is already in that state.
+  - Claude Code refuses to enable it again. Measured on 2026-12-15 in a scratch configuration: `claude plugin enable code-review@claude-plugins-official --scope user` on an enabled entry exits 1 with `✘ Failed to enable plugin "code-review@claude-plugins-official": Plugin "code-review@claude-plugins-official" is already enabled at user scope`, and `settings.json` is unchanged. The draft would stop there and leave the later entries deleted: a half revert, some `@skills-dir` copies loaded and others hidden.
+  - The state is read from the list, not from Claude Code's refusal text: the list is the interface `check-plugin-list.sh` already relies on, and a refusal for any other reason must still stop.
+- **Why an entry not installed is refused.** Measured the same day: after `claude plugin uninstall code-review@claude-plugins-official --scope user`, `claude plugin enable` for it exits 0 with `✔ Successfully enabled plugin: code-review (scope: user)` and writes `true`. The list then shows `code-review@skills-dir` not loaded, taken by `code-review@claude-plugins-official`, which is no longer listed itself (spec fact 9 found the same for a `false` entry, on 12 of the 14). An enable run before stage 3 of the undo has put the records back would leave such a plugin with no copy loaded.
+
 ```bash
 #!/usr/bin/env bash
 # Run one `claude plugin` action on marketplace entries, one by one, at user scope; stop at the first failure.
@@ -3836,6 +3882,60 @@ for n in "${NAMES[@]}"; do
 done
 pass "$action: ${#NAMES[@]} entries"
 ```
+
+- [ ] **Step 4b: Write `scripts/test-plugin-tools.sh` first, see it red against the drafts, adapt the drafts, then see the other cases red on TEMPORARY mutants**
+
+Requirements (the implementer writes the code):
+- Usage: `test-plugin-tools.sh REVISION|worktree`. It takes `plugin-action.sh`, `check-plugin-list.sh` and `lib/common.sh` from REVISION of this repository, or from its working tree, as `test-build-configs.sh` does, and uses the same messages: `case NAME: as expected`, `WRONG: case NAME: …`, PASS `N cases as expected for plugin-action.sh and check-plugin-list.sh at SRC`, FAIL `K of N cases not as expected for plugin-action.sh and check-plugin-list.sh at SRC: NAMES`, COULD NOT RUN when a case cannot be set up.
+- Isolation. `plugin-action.sh` runs `claude plugin uninstall|enable` by the name `claude`: if the real `claude` ran with the real configuration, a case would change it. So:
+  1. every case runs with `HOME` and `CLAUDE_CONFIG_DIR` exported to folders under the test's scratch folder (`make_workdir`), never the real ones;
+  2. a stand-in `claude` is put first on `PATH`, and before any case the test checks that `command -v claude` gives that stand-in's path: otherwise COULD NOT RUN, with no case run;
+  3. the plugin names of the cases are names no marketplace holds, such as `planted-not-a-plugin-1` to `planted-not-a-plugin-3`. Real ids appear only in the stand-in's lists, for the entries `check-plugin-list.sh` looks for by itself (serena, rust-analyzer-lsp, the builtin);
+  4. each case checks the calls in the stand-in's log, which shows that the stand-in, not another `claude`, ran.
+- The stand-in `claude` prints the list a case gives for `plugin list --json`, writes every call to a log, and exits as the case says for `plugin enable|uninstall ID --scope user` (0 by default). Its lists use the forms measured with Claude Code 2.1.337 and quoted in steps 1 and 4 (the fields `id`, `scope`, `enabled`, `installPath`, `projectPath` at project scope, `errors`). The test never runs the real `claude` and never reads `~/.claude`.
+- Cases of `plugin-action.sh`, with three names. Each checks the exact calls in the log, `--scope user` included:
+  - `enable-one-enabled`: one entry enabled, two disabled: PASS `enable: 3 entries, 2 enabled, 1 already enabled`; the log holds one list call and exactly two enable calls, none for the enabled entry.
+  - `enable-not-installed`: one entry not listed: COULD NOT RUN `not installed at user scope`, naming it; no enable call.
+  - `enable-project-only`: one entry listed at project scope only: the same refusal.
+  - `enable-fails`: the second enable call exits 1: FAIL `failed after 1 of 3`; no third enable call.
+  - `list-fails`: the list exits 1: COULD NOT RUN; no enable call.
+  - `uninstall`: three calls `plugin uninstall NAME@claude-plugins-official --scope user`, in the names' order, then PASS `uninstall: 3 entries`.
+  - `uninstall-fails`: the second uninstall call exits 1: FAIL `failed after 1 of 3`; no third uninstall call. The undo's handling of a partial uninstall relies on that stop (Task 16, step 4; stage 3 of the undo).
+  - `disable`: COULD NOT RUN `unknown action disable`; no call.
+- Cases of `check-plugin-list.sh`, with a names file of two names no marketplace holds, so that the marketplace entries are those two and serena: a list in each of the three forms `switch`, `deletion` and `uninstall` (after the switch, after the deletion, after the uninstall), as measured, each checked in the three modes, the case being named `FORM-as-MODE` (for example `deletion-as-after-switch`). Each form PASSes its own mode only; in the other two it gives FAIL with `WRONG` lines naming the entries that differ, for example `WRONG: NAME@skills-dir: not loaded, taken by NAME@claude-plugins-official, expected enabled` for `switch-as-after-deletion`. A fourth list, `other-error`, where a copy has an error of another form, gives `disabled, error: TEXT` for it in every mode (`other-error-as-MODE`).
+
+Run it against the drafts of steps 1 and 4 as they are written above, in the working tree, before adapting them:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/test-plugin-tools.sh" "$R/scripts/plugin-action.sh" "$R/scripts/check-plugin-list.sh"
+"$R/scripts/run-check.sh" "$L" "red: test-plugin-tools against the drafts written before the amendment" --expect 1 --expect-text "cases not as expected for plugin-action.sh and check-plugin-list.sh at worktree" -- "$R/scripts/test-plugin-tools.sh" worktree
+```
+Expected: FAIL naming at least `enable-one-enabled`, `enable-not-installed`, `enable-project-only`, `list-fails` and `disable`, and the cases of the forms `switch` and `deletion`; then `as expected`. The drafts may pass `enable-fails`, or fail it only because they never read the list, and may pass `uninstall`, `uninstall-fails` and `uninstall-as-after-uninstall`. Whatever the drafts give, what those four cases are for (no call after a failure, `--scope user`, the form after the uninstall) is seen red on the mutants below.
+
+Then adapt `plugin-action.sh` and `check-plugin-list.sh` to the behaviour stated in steps 1 and 4, and run:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "test-plugin-tools, the adapted scripts" -- "$R/scripts/test-plugin-tools.sh" worktree
+```
+Expected: PASS.
+
+Then the mutants. Each plants ONE defect, TEMPORARILY, in an adapted script, runs the test, and restores the script: they are planted defects, not fixes, and the adapted scripts must come back byte-identical to their state before the plant. The session writes `$M/work/mutate-plugin-tools.sh MUTANT` as Task 7, step 8 writes its script; the implementer names, in the adapted code, the one line each mutant replaces (if one line serves both actions, mutants 1 and 2 replace that same line, and each must still make its own case red):
+- it copies the file aside first, restores it in an EXIT trap, then checks with `cmp` that the restored file equals the copy: `restored: scripts/FILE equals its state before the plant`, or `RESTORE FAILED`, which makes the script exit 2 whatever the test gave;
+- it replaces exactly one line, marked `TEMPORARY mutation`, and gives COULD NOT RUN, with the test not run, unless the line it replaces is found exactly once; it prints `planted lines: 1`;
+- it runs the test through `run-check.sh` with `--expect 1 --expect-text "WRONG: case NAME:"`, NAME being the case the mutant must make red (the colon keeps `uninstall` from matching `uninstall-fails` or `uninstall-as-…`).
+
+The four mutants, each named by the defect it plants:
+1. `enable-continue-after-failure`: if `plugin-action.sh` went on after a failed `claude plugin enable` call, `enable-fails` would see a third enable call. NAME is `enable-fails`.
+2. `uninstall-continue-after-failure`: if `plugin-action.sh` went on after a failed `claude plugin uninstall` call, `uninstall-fails` would see a third uninstall call. NAME is `uninstall-fails`.
+3. `no-scope-user`: if `plugin-action.sh` called `claude plugin ACTION ID` without `--scope user`, `uninstall` would see other calls. NAME is `uninstall`.
+4. `after-uninstall-expects-disabled`: if `check-plugin-list.sh` expected the marketplace entries `disabled` in mode `after-uninstall`, rather than absent, the form `uninstall` would FAIL in that mode. NAME is `uninstall-as-after-uninstall`.
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/mutate-plugin-tools.sh"
+for m in enable-continue-after-failure uninstall-continue-after-failure no-scope-user after-uninstall-expects-disabled; do "$M/work/mutate-plugin-tools.sh" "$m"; s=$?; echo "mutant $m: status $s"; if [ "$s" -ne 0 ]; then echo "STOP: mutant $m gave status $s; the next mutants are not run"; exit 2; fi; done
+echo "4 mutants seen red, the adapted scripts restored"
+```
+Expected, for each mutant in turn: `planted lines: 1`, the test's FAIL with its `WRONG: case NAME:` line, `as expected`, `restored: … equals its state before the plant`, then `mutant …: status 0`; after the fourth, `4 mutants seen red, the adapted scripts restored`. Any other status ends the block with the STOP line and `exit 2` (the Bash tool reports exit code 2), the next mutants not run. A mutant whose test PASSes means the test cannot see that defect, and a `RESTORE FAILED` means the script under test is no longer the adapted one: either stops the work (rule 3).
 
 - [ ] **Step 5: Write `scripts/check-synced-skills.sh`**
 
@@ -3914,7 +4014,7 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
 chmod 755 "$R/scripts/check-plugin-list.sh" "$R/scripts/test-ralph-stop-hook.sh" "$R/scripts/probe-session-skills.sh" "$R/scripts/plugin-action.sh" "$R/scripts/check-synced-skills.sh"
 UP="$M/reference/ralph-loop-upstream/stop-hook.sh"
-"$R/scripts/run-check.sh" "$L" "red: no @skills-dir plugin is listed before the switch" --expect 1 --expect-text "@skills-dir: absent, expected enabled" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "red: no @skills-dir plugin is listed before the switch" --expect 1 --expect-text "@skills-dir: absent, expected not loaded, taken by" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "control: plugin list without names" --expect 2 --expect-text "cannot read the names file /nonexistent" -- "$R/scripts/check-plugin-list.sh" after-switch /nonexistent
 "$R/scripts/run-check.sh" "$L" "red: no linked ralph-loop hook before the switch" --expect 1 --expect-text "FAIL: no hook at" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$UP"
 { echo '#!/usr/bin/env bash'; tail -n +2 "$UP"; } > "$M/work/hook-ok.sh"; chmod 755 "$M/work/hook-ok.sh"
@@ -3931,7 +4031,7 @@ mkdir "$M/work/synced-empty" "$M/work/synced-empty/x"; printf '{"skills": []}\n'
 rm -r "$M/work/synced-empty"
 ```
 Expected:
-1. The first FAIL has 14 lines `…@skills-dir: absent, expected enabled`, while the 15 marketplace entries, rust-analyzer-lsp (user scope and 3 projects) and the builtin are `ok`.
+1. The first FAIL has 14 lines `WRONG: NAME@skills-dir: absent, expected not loaded, taken by NAME@claude-plugins-official`, while the 15 marketplace entries, rust-analyzer-lsp (user scope and 3 projects) and the builtin are `ok`.
 2. `COULD NOT RUN: cannot read the names file /nonexistent`, then `as expected`.
 3. The hook check prints the control line "fails as expected (status 126 or 127)…", then FAIL "no hook at …".
 4. PASS: the hook exits 0 with no output.
@@ -3946,14 +4046,16 @@ Expected:
 ```bash
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
-git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/probe-session-skills.sh scripts/plugin-action.sh scripts/check-synced-skills.sh
+git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/probe-session-skills.sh scripts/plugin-action.sh scripts/check-synced-skills.sh scripts/test-plugin-tools.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
 feat(scripts): the after-switch checks, and plugin-action for the marketplace entries
 
 check-plugin-list, test-ralph-stop-hook and probe-session-skills, each seen red before the switch;
 check-synced-skills, which a session passes before and after the switch;
-plugin-action disables, enables or uninstalls the old marketplace entries one by one.
+plugin-action enables or uninstalls the old marketplace entries one by one: an entry already
+enabled is skipped, and one not installed is refused before any enable;
+test-plugin-tools tests plugin-action and check-plugin-list with a stand-in claude.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
@@ -3961,6 +4063,247 @@ EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: nothing between the porcelain command and `porcelain-end`.
+
+---
+
+### Task 9b: The tools of items 7 and 8 and of the uninstall's undo, test first (before the merge)
+
+**Files:**
+- Create: `scripts/delete-plugin-entries.sh` and `scripts/test-delete-plugin-entries.sh`
+- Create: `scripts/check-repo-settings.sh` and `scripts/test-check-repo-settings.sh`
+- Create: `scripts/restore-plugins.sh` and `scripts/test-restore-plugins.sh`
+
+**Why a task of its own, here.** These scripts change `settings.json` (item 7) and `~/.claude/plugins` (the uninstall's undo), or decide whether item 8 may run. Written and tested now, they are committed and reviewed before the user's merge (Task 11), as every other script is. A task of its own gives them their own review, and the numbers of Tasks 10 to 16, which the undo and phase 2's plan cite, stay as they are.
+
+**What this task fixes, and what the implementer decides.** For each script, the steps below fix its interface, its behaviour, its messages and the cases its test must pass. The implementer writes the test first, sees it red, then writes the script and sees the test green; how the code does it is the implementer's choice. Every test:
+- works only on files it creates in its scratch folder (`make_workdir`), never on `~/.claude`, `~/.claude.json` or `settings.json`. Every case runs with `HOME` and `CLAUDE_CONFIG_DIR` exported to folders under the scratch folder and `TEST_SCRATCH_DIR` exported to the scratch folder itself (only the leaky stand-ins below read it), and before each run of the script under test, the test checks that every path it passes resolves (`realpath -m`) under the scratch folder: otherwise COULD NOT RUN, with nothing run. Measured on 2026-12-15: `need_jq` still gets jq with `nix shell` when `HOME` and `CLAUDE_CONFIG_DIR` are in a scratch folder;
+- takes the script under test from a revision or from the working tree, as `test-build-configs.sh` does: usage `test-SCRIPT.sh REVISION|worktree`;
+- uses the messages of `test-build-configs.sh`: `case NAME: as expected`, `WRONG: case NAME: …`, PASS `N cases as expected for SCRIPT at SRC`, FAIL `K of N cases not as expected for SCRIPT at SRC: NAMES`, and COULD NOT RUN when a case cannot be set up or its plant did not happen;
+- checks every assertion of a case, also after one has failed, and names each failed one on a `WRONG: case NAME: …` line of its own (the status, a missing text, the file's bytes, mode or inode, a planted value in the output, a file changed), so that a run shows which assertion caught what;
+- checks, in each case that plants a value, that the value never appears in the script's output.
+
+**The two red runs of each test.** Before writing a script, the implementer runs the test, through `run-check.sh`, against two stand-ins put in turn in the script's place in the working tree, neither ever committed:
+1. A stand-in that only checks its arguments, prints `PASS: stand-in` and changes nothing: the test must FAIL, naming each case marked (red). That logged run is the record that the test was seen failing before the script existed.
+2. A leaky stand-in, which gives what every refusal case expects but does the harm the cases guard against: it harms what it was given, as each step below says, then prints `COULD NOT RUN:` lines holding the expected text of each refusal case, and exits 2. Each refusal case must still be named, with a `WRONG` line for each harm and none for the status or the text. Against the first stand-in, "unchanged" and "not in the output" hold by construction; this logged run is the record that those assertions can fail. The scratch check comes first: unless `TEST_SCRATCH_DIR` names an existing folder that neither is nor holds the user's home folder (from `getent passwd`), and every path among the stand-in's arguments (the file of an `@FILE` included) resolves (`realpath -m`) to that folder or below it, the stand-in changes nothing, prints no file's content, prints `LEAKY STAND-IN: a path outside the scratch folder`, which no case expects, and exits 2. Run anywhere else, the real home folder included, it is harmless. Measured on 2026-12-15 with a trial of that check: a path in the real home folder, a symbolic link out of the scratch folder, a sibling folder whose name starts with the scratch folder's, a `..` out of it, an unset variable, and `TEST_SCRATCH_DIR` set to `/` or `/home` were each refused; a path inside went on.
+
+- [ ] **Step 1: The requirements of `scripts/delete-plugin-entries.sh` (spec decision 9)**
+
+Usage: `delete-plugin-entries.sh SETTINGS_FILE EXPECTED_SHA NAME|@FILE...`
+- It deletes the keys `NAME@claude-plugins-official` from the `enabledPlugins` object of SETTINGS_FILE. EXPECTED_SHA is the first 16 hex digits of the file's sha256, as the notices record holds them (Task 15, step 1).
+- It never prints a value of the file, nor a tool's message that could quote one (jq's errors can): only key names, sha256 prefixes, counts and its own messages.
+- It refuses with COULD NOT RUN, leaving SETTINGS_FILE as it was (bytes, mode, inode), when:
+  1. SETTINGS_FILE is not a regular file, a symbolic link included: `SETTINGS_FILE is not a regular file; nothing is changed`;
+  2. its sha256 is not EXPECTED_SHA: `settings.json is SHA, expected EXPECTED_SHA: a change nobody announced; nothing is changed`;
+  3. it is not JSON, or has no `enabledPlugins` object: `settings.json cannot be read as JSON with an enabledPlugins object; nothing is changed`;
+  4. a key is missing: `K of N keys are not in enabledPlugins: IDS; nothing is changed` (the decision: the script stops, changing nothing, unless each of the 15 keys is there);
+  5. the new text would differ from the old one by more than the keys: `the new file would differ from settings.json by more than the N keys; nothing is changed`. Compared line by line, the new file may only lack the lines that hold the N keys, and the line that becomes the last of `enabledPlugins` may only lose its trailing comma; parsed, it must equal the old file without the N keys, every other key and value in the same order;
+  6. the file changed after it was read, which it checks by its sha256 again just before the replacement: `settings.json changed while the new file was prepared (SHA now, EXPECTED_SHA read); nothing is changed`.
+- The new file is written in the same folder with the old file's mode, then renamed over SETTINGS_FILE, so that a reader sees the old file or the new one, never a part of one. After the rename, the file at SETTINGS_FILE must have the new sha256 and the old mode; otherwise FAIL `the file at SETTINGS_FILE is not the new file after the rename`.
+- On success: `deleted: ID` for each key, then PASS `N entries deleted from enabledPlugins: settings.json OLD -> NEW`, 16 hex digits each.
+- Test only: `DELETE_PLUGIN_ENTRIES_TEST_HOOK=COMMAND` makes the script run COMMAND with `bash -c` once it has prepared the new file, just before its second sha256 check (refusal 6), and print `TEST ONLY: DELETE_PLUGIN_ENTRIES_TEST_HOOK runs before the last sha256 check` as its first line, as `check-claude-install.sh` does for `CHECK_CLAUDE_INSTALL_PROFILES`. Unset, it changes nothing. A real run never sets it: Task 15, step 3 runs the script under `env -u DELETE_PLUGIN_ENTRIES_TEST_HOOK`.
+
+Cases of `scripts/test-delete-plugin-entries.sh`. Each writes a scratch `settings.json` with 2-space indentation, as Claude Code writes it, holding a planted value (for example `"env": {"PLANT": "planted-value-r31"}`), the three keys to delete, and two other keys in `enabledPlugins`: one before the three, one between them, the last key being one of the three. All seven are red against both stand-ins of step 2.
+1. `clean` (red): PASS. Parsed, the new file is the old one without the three keys, the order kept; `diff` shows only the three key lines removed and one trailing comma removed; mode 600 kept, and mode 640 in a second run.
+2. `missing-key` (red): one key absent: COULD NOT RUN `1 of 3 keys are not in enabledPlugins`; bytes, mode and inode unchanged.
+3. `wrong-sha` (red): COULD NOT RUN `a change nobody announced`; unchanged.
+4. `changed-meanwhile` (red): the test sets `DELETE_PLUGIN_ENTRIES_TEST_HOOK` to a command that changes the file, so that it changes after the script has read it and before the replacement: COULD NOT RUN `changed while the new file was prepared`; the file holds that change and nothing else; the output's first line is the `TEST ONLY` line. The other cases run with the variable unset, and their output holds no `TEST ONLY` line.
+5. `not-json` (red): a file that is not JSON, holding the planted value: COULD NOT RUN; unchanged; the planted value is not in the output.
+6. `symlink` (red): SETTINGS_FILE is a symbolic link to a valid file: COULD NOT RUN `not a regular file`; SETTINGS_FILE is still that link, and neither file changed.
+7. `format` (red): elsewhere in the file, values a JSON writer could write differently: `1.0`, an accented letter written as a JSON unicode escape (a backslash, `u` and four hex digits), `{}` and `[]`: PASS, and `diff` still shows only the key lines and the comma.
+
+- [ ] **Step 2: The test first, red against the two stand-ins; then the script, green**
+
+The leaky stand-in of this script, given SETTINGS_FILE, once its scratch check has passed: when `DELETE_PLUGIN_ENTRIES_TEST_HOOK` is set, it first prints the `TEST ONLY` line and runs the hook, as the script would; it prints SETTINGS_FILE's content, which holds the planted value; it appends a line to SETTINGS_FILE, writing through it, which for `symlink` changes the link's target; then it replaces SETTINGS_FILE, through a rename, with a copy holding one more line, whose mode differs from the old file's: 600 if the old file's is 644, 644 otherwise. So the file gets new bytes, mode and inode, and for `symlink`, a regular file where the link was. (The umask is 022 here, measured: a new file gets 644 by itself, so a stand-in that always wrote 644 would leave a 644 file's mode as it was, and the mode assertion would never be seen red.) Then it prints `COULD NOT RUN:` lines holding `not a regular file`, `a change nobody announced`, `1 of 3 keys are not in enabledPlugins`, `changed while the new file was prepared` and `cannot be read as JSON`, and exits 2.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/test-delete-plugin-entries.sh" "$R/scripts/delete-plugin-entries.sh"
+"$R/scripts/run-check.sh" "$L" "red: test-delete-plugin-entries against a stand-in that changes nothing" --expect 1 --expect-text "7 of 7 cases not as expected for delete-plugin-entries.sh at worktree" -- "$R/scripts/test-delete-plugin-entries.sh" worktree
+```
+Expected: FAIL naming the seven cases, then `as expected`. Then the implementer puts the leaky stand-in in the script's place, and runs:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/delete-plugin-entries.sh"
+"$R/scripts/run-check.sh" "$L" "red: test-delete-plugin-entries against a leaky stand-in that refuses as expected but replaces the file and prints it" --expect 1 --expect-text "7 of 7 cases not as expected for delete-plugin-entries.sh at worktree" -- "$R/scripts/test-delete-plugin-entries.sh" worktree
+```
+Expected: FAIL naming the seven cases, then `as expected`. For each of `missing-key`, `wrong-sha`, `changed-meanwhile` and `not-json`: `WRONG` lines for the planted value in the output, for the file's bytes, for its mode and for its inode; for `symlink`: for the planted value in the output, for SETTINGS_FILE no longer being that link, and for the target's bytes; and in each of the five, none for the status or the text. Then the implementer replaces the stand-in with the script, and runs:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "test-delete-plugin-entries" -- "$R/scripts/test-delete-plugin-entries.sh" worktree
+```
+Expected: PASS `7 cases as expected for delete-plugin-entries.sh at worktree`.
+
+- [ ] **Step 3: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/delete-plugin-entries.sh scripts/test-delete-plugin-entries.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): delete-plugin-entries, the old entries out of enabledPlugins, test first
+
+Deletes NAME@claude-plugins-official from settings.json's enabledPlugins only when the file is as
+last announced and every key is there, checks the sha256 again before the rename, keeps every
+other key and value and the mode, and prints no value (spec decision 9).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `create mode 100755` for both files; nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 4: The requirements of `scripts/check-repo-settings.sh` (spec item 7)**
+
+Usage: `check-repo-settings.sh --home DIR --claude-json FILE --installed FILE --depth N --control ID NAME|@FILE...`
+- It looks for entries of `NAME@claude-plugins-official`, `true` or `false`, in the repositories' own settings (spec fact 9: such an entry would take the name in that repository).
+- The settings files read are the union of three sources (spec item 7):
+  1. `.claude/settings.json` and `.claude/settings.local.json` of each project path under `projects` in the `--claude-json` file. Nothing else is read from that file, which also holds account data. For a project path equal to `--home`, both resolved with `realpath -m`, its `.claude/settings.json` is skipped and counted: it is the user-scope file, which item 7 changes and `check-plugin-list.sh` checks. Its `.claude/settings.local.json` is still read, key names only, as every repository's: it is not a user-scope file but the local settings of the home folder as a project, which affect only sessions started there (https://code.claude.com/docs/en/settings, "Settings files and who they affect"), and there an entry would take the name.
+  2. The same two files of each `projectPath` of the project-scope records in `--installed`. A `projectPath` equal to `--home` is treated in the same way: its `.claude/settings.json` is skipped, and counted once whichever sources list it; its `.claude/settings.local.json` is read.
+  3. Every file named `settings.json` or `settings.local.json` in a folder named `.claude`, found by `find` under `--home`, outside the hidden top-level folders of `--home`, at most `--depth` levels below it (`find -maxdepth`), without following symbolic links.
+- Each file is read for its `enabledPlugins` key names only; a file without `enabledPlugins` holds none. A path of sources 1 and 2 that does not exist is skipped and counted. A file that exists but cannot be read, is not JSON, or has an `enabledPlugins` that is not an object gives COULD NOT RUN, naming the file, never its content.
+- Positive control (spec item 7): the project-scope records of `--control` in `--installed`, at least one (otherwise COULD NOT RUN `no project-scope record of ID`). The home search alone must have found `<projectPath>/.claude/settings.json` of each, holding the key `--control`; otherwise COULD NOT RUN `the home search did not reach PATH with ID: the search is not deep enough`. An entry found for the names gives FAIL even then, since it stands whatever the depth.
+- Output: `read: PATH (SOURCES)` for each file, SOURCES naming which of `claude.json`, `records` and `search` gave it; `skipped: PATH (does not exist)` or `skipped: PATH (the user-scope settings file)`; `FOUND: PATH: ID` for each entry of the names; `control: PATH: ID seen by the home search`. Then PASS `F settings files read (A from FILE, B from the install records, C found by the search; S listed paths skipped); no entry for the N plugins; the control seen in K repositories`, or FAIL `H entries for the N plugins in G settings files`.
+- The depth is 20. Measured on 2026-12-15, read-only and by name only: under `/home/francois`, outside its hidden top-level folders, `find` reached 89 such files in 3.8 s, the deepest 12 levels down (`find`'s count, the file included), the same 89 as without a depth limit. The three control files are at levels 4 (`Devel/bcbl`) and 6 (`Devel/llms/tts/burn-tts` and `burn-tts-latcritic`); the spec's "4 to 5 levels" counts otherwise, and 20 covers either count.
+
+Cases of `scripts/test-check-repo-settings.sh`, on a scratch home folder the test builds: a `.claude.json` with `projects` and a planted account value, an `installed_plugins.json` with project-scope records of a control id, repositories at several depths, a hidden top-level folder, and a `--depth` that leaves some repositories beyond it. Every case also checks that the scratch home is unchanged after the run, by a listing compared before and after: each entry's path, type, mode, size and modification time, and the sha256 of each file the test can read. The mode-000 file of `unreadable` has no sha256 in the listing (measured: `sha256sum` of a mode-000 file exits 1 for its owner); its mode, size and modification time are recorded. The nine marked (red) are red against the stand-in that finds nothing, whatever the test checks of the PASS lines.
+1. `clean`: no entry for the names; one listed project path does not exist: PASS, `1 listed paths skipped`, the control seen.
+2. `hit-claude-json` (red): a `true` entry in a repository listed only by `.claude.json`, beyond `--depth`: FAIL naming it.
+3. `hit-records` (red): the same, in a repository listed only by the records.
+4. `hit-search` (red): an entry in a repository listed by neither, within `--depth`: FAIL naming it.
+5. `hit-false-local` (red): a `false` entry in a `.claude/settings.local.json`: FAIL naming it.
+6. `hidden`: an entry only under a hidden top-level folder of the home: PASS, since the spec leaves those folders out of the search.
+7. `not-json` (red): a settings file that is not JSON, holding a planted value: COULD NOT RUN naming the file; the value is not in the output.
+8. `unreadable` (red): a settings file with mode 000: COULD NOT RUN naming it.
+9. `shallow` (red): the control repository beyond `--depth`: COULD NOT RUN `the home search did not reach`.
+10. `no-control` (red): `--control` names an id with no project-scope record: COULD NOT RUN `no project-scope record`.
+11. `home-listed` (red): `.claude.json` lists the scratch home itself, and a project-scope record in `--installed`, of an id other than the control, has it as its `projectPath`, both written with a trailing `/.` so that only `realpath -m` makes them equal to `--home`. The home's `.claude/settings.json` holds a `true` entry for one of the names and a planted value; its `.claude/settings.local.json` holds an `enabledPlugins` with another key only. Expected: PASS, with one `skipped: HOME/.claude/settings.json (the user-scope settings file)` line, `read: HOME/.claude/settings.local.json (claude.json, records)`, no `FOUND` line, and the planted value not in the output. If either source lacked its skip, the entry would be FOUND.
+
+In every case, the planted account value of `.claude.json` is not in the output.
+
+- [ ] **Step 5: The test first, red against the two stand-ins; then the script, green; then a first run on the real home folder**
+
+The leaky stand-in of this script, given `--home`, `--claude-json` and `--installed`, once its scratch check has passed: it writes a file `leaky-stand-in-was-here` in the `--home` folder; it prints, for the `--claude-json` file and for each file under `--home` named `settings.json` or `settings.local.json`, a line `COULD NOT RUN: PATH:` followed by the file's content, which names each settings file and prints the planted values; then it prints `COULD NOT RUN:` lines holding `the home search did not reach` and `no project-scope record`, and exits 2.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/test-check-repo-settings.sh" "$R/scripts/check-repo-settings.sh"
+"$R/scripts/run-check.sh" "$L" "red: test-check-repo-settings against a stand-in that finds nothing" --expect 1 --expect-text "cases not as expected for check-repo-settings.sh at worktree" -- "$R/scripts/test-check-repo-settings.sh" worktree
+```
+Expected: FAIL naming at least the nine cases marked (red), then `as expected`. Then the implementer puts the leaky stand-in in the script's place, and runs:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/check-repo-settings.sh"
+"$R/scripts/run-check.sh" "$L" "red: test-check-repo-settings against a leaky stand-in that refuses as expected but prints the files and writes in the home" --expect 1 --expect-text "11 of 11 cases not as expected for check-repo-settings.sh at worktree" -- "$R/scripts/test-check-repo-settings.sh" worktree
+```
+Expected: FAIL naming the eleven cases, then `as expected`. For each of `not-json`, `unreadable`, `shallow` and `no-control`: a `WRONG` line for the planted account value in the output and one for the scratch home changed (for `not-json`, one more for its own planted value), and none for the status or the text. Then the implementer replaces the stand-in with the script, runs the test, then the script itself, read-only, on the real home folder:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "test-check-repo-settings" -- "$R/scripts/test-check-repo-settings.sh" worktree || { echo "STOP: the test did not pass; the script is not run on the real home folder"; exit 2; }
+{ cat "$M/reference/declared-plugins.txt"; echo serena; } | LC_ALL=C sort > "$M/work/marketplace-entries-9b.txt"
+"$R/scripts/run-check.sh" "$L" "first run, read-only: no repository has an entry for one of the 15 in its own settings" -- "$R/scripts/check-repo-settings.sh" --home /home/francois --claude-json /home/francois/.claude.json --installed /home/francois/.claude/plugins/installed_plugins.json --depth 20 --control rust-analyzer-lsp@claude-plugins-official "@$M/work/marketplace-entries-9b.txt"
+rm "$M/work/marketplace-entries-9b.txt"
+```
+Expected:
+1. PASS `11 cases as expected for check-repo-settings.sh at worktree`. If the test does not pass, the block stops there with `STOP: the test did not pass; …` and `exit 2`, before the script runs on the real home folder: the implementer fixes the script and runs the block again.
+2. Three `control:` lines, for the three rust-analyzer-lsp repositories, then PASS `… no entry for the 15 plugins; the control seen in 3 repositories`, with the counts of the day (on 2026-12-15, `~/.claude.json` listed 16 project paths, the home folder itself not among them, and the search reached 89 files).
+
+A FAIL in the second run is an entry for one of the 15 already in a repository's settings: it goes to the user now, before the merge (rule 3), rather than at item 7, which runs the same check again (Task 15, step 4).
+
+- [ ] **Step 6: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/check-repo-settings.sh scripts/test-check-repo-settings.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): check-repo-settings, no repository setting for the old entries, test first
+
+Reads only the enabledPlugins key names of the repositories' .claude settings: the project paths
+of ~/.claude.json, those of the project-scope install records, and a search of the home folder,
+whose positive control is rust-analyzer-lsp's project repositories (spec item 7).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `create mode 100755` for both files; nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 7: The requirements of `scripts/restore-plugins.sh` (spec, Undo)**
+
+Usage: `restore-plugins.sh ARCHIVE PLUGINS_DIR RECORDS_AFTER_UNINSTALL NAME|@FILE...`
+- ARCHIVE is the archive of `~/.claude/plugins` taken just before the uninstall (Task 16, step 3), its members under `plugins/`; PLUGINS_DIR is the live `~/.claude/plugins`; RECORDS_AFTER_UNINSTALL is the copy of `installed_plugins.json` taken just after the uninstall (Task 16, step 4).
+- It puts back what the uninstall of `NAME@claude-plugins-official` removed, and nothing else:
+  - their install records;
+  - their data folders `data/NAME-claude-plugins-official/` that the archive holds;
+  - their cache folders, the `installPath` of their records in the archive's `installed_plugins.json`, where Claude Code's cleanup has deleted them.
+
+  A folder that exists is kept as it is (`kept: PATH (exists)`), a leftover `.orphaned_at` in it included. Every other file under PLUGINS_DIR stays as it is, including the ones Claude Code rewrites by itself.
+- It changes nothing, and gives COULD NOT RUN, when one of these checks fails. They run in this order, and the first failure ends the run:
+  1. the live `installed_plugins.json` differs from RECORDS_AFTER_UNINSTALL: `installed_plugins.json changed after the uninstall; nothing is put back: ask the user` (the spec sends that case to the user);
+  2. one of the N has no record in the archive's file: `ID has no record in the archive's installed_plugins.json; nothing is put back`; or one still has a record in the live file, as after a partial uninstall: `ID still has a record in installed_plugins.json: it was not uninstalled; nothing is put back`. This check comes before the next one, which a record left in the live file fails too, so that the refusal names its cause;
+  3. the archive's `installed_plugins.json` without the records of the N plugins is not, parsed, the copy after the uninstall: `the archive's installed_plugins.json differs from the copy after the uninstall by more than the records of the N plugins; nothing is put back`;
+  4. an `installPath` to put back is not under `PLUGINS_DIR/cache/`: `PATH is not under PLUGINS_DIR/cache/; nothing is put back`; or a folder to put back is missing from the archive: `PATH is missing from the archive; nothing is put back`.
+- Order: every check first; then the data and cache folders; then `installed_plugins.json` last, replaced by the archive's file (written in the same folder with the live file's mode, then renamed), so that a stop before it leaves the records out, as after the uninstall. After the rename, the live file must equal the archive's (`cmp`); otherwise FAIL.
+- Output: `put back: PATH` for each folder put back, `kept: PATH (exists)`, `records: R records of N plugins put back in installed_plugins.json`, then PASS `put back D data folders, C cache folders and the records of N plugins; kept K folders as they were`.
+- Measured on 2026-12-15 in a scratch configuration (Claude Code 2.1.337, no network), from the state the uninstall leaves:
+  - putting back only the 15 records and the 6 data folders, with the cache folders left as they were, changed no other file under `plugins/`;
+  - `claude plugin list --json` then showed the state after the deletion: the 15 installed and disabled at user scope, the 14 `@skills-dir` copies loaded;
+  - `claude plugin enable` for the 15 then exited 0 for each, and the list showed the state after the switch: the 15 enabled, the 14 not loaded;
+  - the `.orphaned_at` markers stayed through the put-back and a list, and none was left after the enable and a list. (One had gone earlier, when a list ran with a `settings.json` entry for that plugin and no record.)
+
+Cases of `scripts/test-restore-plugins.sh`, on a scratch plugins folder and archive the test builds. The test takes the archive, then plays the uninstall: it removes the records of the names, deletes their data folders, writes `.orphaned_at` in each of their cache folders, deletes one cache folder as the cleanup would, and copies `installed_plugins.json` as RECORDS_AFTER_UNINSTALL. It also changes files outside those paths after taking the archive (`known_marketplaces.json`, a marketplace folder, another plugin's cache and data), which must stay as they are. Each refusal case checks that nothing changed: a listing of the scratch plugins folder with sha256 and modes, compared before and after the run. All eight are red against the stand-in that puts nothing back.
+1. `clean` (red): PASS. `installed_plugins.json` equals the archive's; the data folders are back; the deleted cache folder is back with its files and modes; each other cache folder is kept, with its marker; every file outside those paths is byte for byte and mode as before the run (the same listing).
+2. `records-changed` (red): a record planted in the live `installed_plugins.json` after the copy: COULD NOT RUN `changed after the uninstall`; nothing changed.
+3. `archive-differs` (red): another plugin's record differs between the archive and the copy: COULD NOT RUN `differs from the copy after the uninstall`; nothing changed.
+4. `outside-cache` (red): an `installPath` outside `PLUGINS_DIR/cache/` in the archive's file: COULD NOT RUN `is not under`; nothing changed.
+5. `data-exists` (red): a data folder of the names already there, with a file in it: `kept`, the file unchanged, PASS, everything else as in `clean`.
+6. `no-record-in-archive` (red): the archive's `installed_plugins.json` lacks the record of one of the names: COULD NOT RUN `has no record in the archive`; nothing changed.
+7. `record-in-live` (red): the uninstall the test plays stops before the last name, as a partial uninstall would, so that name keeps its record in the live file and in RECORDS_AFTER_UNINSTALL: COULD NOT RUN `still has a record in installed_plugins.json`; nothing changed.
+8. `folder-missing` (red): the cache folder the cleanup deleted is missing from the archive too: COULD NOT RUN `is missing from the archive`; nothing changed.
+
+- [ ] **Step 8: The test first, red against the two stand-ins; then the script, green**
+
+The leaky stand-in of this script, given ARCHIVE, PLUGINS_DIR and RECORDS_AFTER_UNINSTALL, once its scratch check has passed: it appends a line to `PLUGINS_DIR/known_marketplaces.json` and to each file under `PLUGINS_DIR/data/`, then prints `COULD NOT RUN:` lines holding `changed after the uninstall`, `has no record in the archive`, `still has a record in installed_plugins.json`, `differs from the copy after the uninstall`, `is not under` and `is missing from the archive`, and exits 2.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/test-restore-plugins.sh" "$R/scripts/restore-plugins.sh"
+"$R/scripts/run-check.sh" "$L" "red: test-restore-plugins against a stand-in that puts nothing back" --expect 1 --expect-text "8 of 8 cases not as expected for restore-plugins.sh at worktree" -- "$R/scripts/test-restore-plugins.sh" worktree
+```
+Expected: FAIL naming the eight cases, then `as expected`. Then the implementer puts the leaky stand-in in the script's place, and runs:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+chmod 755 "$R/scripts/restore-plugins.sh"
+"$R/scripts/run-check.sh" "$L" "red: test-restore-plugins against a leaky stand-in that refuses as expected but changes files under the plugins folder" --expect 1 --expect-text "8 of 8 cases not as expected for restore-plugins.sh at worktree" -- "$R/scripts/test-restore-plugins.sh" worktree
+```
+Expected: FAIL naming the eight cases, then `as expected`. For each of the six refusal cases (`records-changed`, `archive-differs`, `outside-cache`, `no-record-in-archive`, `record-in-live`, `folder-missing`): a `WRONG` line naming the files that changed, and none for the status or the text. For `clean`, a `WRONG` line naming `known_marketplaces.json` among the files outside the put-back paths; for `data-exists`, one naming the file in the kept data folder. Then the implementer replaces the stand-in with the script, and runs:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "test-restore-plugins" -- "$R/scripts/test-restore-plugins.sh" worktree
+```
+Expected: PASS `8 cases as expected for restore-plugins.sh at worktree`.
+
+- [ ] **Step 9: Commit**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/restore-plugins.sh scripts/test-restore-plugins.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+feat(scripts): restore-plugins, the uninstall's undo, test first
+
+Puts back the install records, data folders and missing cache folders of the uninstalled plugins
+from the archive, only while installed_plugins.json is as the uninstall left it, and leaves every
+other file under ~/.claude/plugins as it is (spec, Undo).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `create mode 100755` for both files; nothing between the porcelain command and `porcelain-end`.
 
 ---
 
@@ -4044,7 +4387,7 @@ Expected:
 4. The synced skills: one `anthropic-skills:<name>: listed` line for each name of the manifest (15 on 2026-12-14), then PASS.
 5. `planted absence: anthropic-skills:<the manifest's first name>`; then a FAIL whose line for that name says `WRONG: absent from the session`, every other name listed; then `as expected`. The plant removes from both lists every entry that check-synced-skills.sh reads as that name, a plain name or an object whose `name` it is, so it holds for either form of the init message.
 
-If the red run instead PASSes with the NOTE, the init message names no plugin folders: the probe cannot tell the two copies apart by folder. Report this to the user, who decides whether item 7 relies on the disable alone for that point.
+If the red run instead PASSes with the NOTE, the init message names no plugin folders: the probe cannot tell the two copies apart by folder. Report this to the user, who decides whether item 7 relies on the deletion and the plugin list alone for that point.
 
 If the synced skills check (item 4) is a FAIL, this session's init message does not list them as `anthropic-skills:<name>`, and item 7 cannot use the check as written. Stop, and report it to the user with the init message's `skills` list (`nix run --inputs-from "$R" nixpkgs#jq -- -c 'select(.type == "system" and .subtype == "init") | .skills' "$M/work/probe-before-switch.jsonl"`); the user decides how item 7 checks them.
 
@@ -4338,17 +4681,17 @@ Expected: SAME, `activation unit: inactive`, and `ActiveState=active`, `Result=s
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
-"$R/scripts/run-check.sh" "$L" "item 6: only the home-manager claude on PATH" -- "$R/scripts/check-claude-install.sh" live "$CC" 2.1.337
+"$R/scripts/run-check.sh" "$L" "item 6: only the home-manager claude on PATH" --expect 0 --expect-text "ok: the only claude on PATH is /etc/profiles/per-user/francois/bin/claude" -- env -u CHECK_CLAUDE_INSTALL_PROFILES "$R/scripts/check-claude-install.sh" live "$CC" 2.1.337
 ```
-Expected: PASS. `on PATH: /etc/profiles/per-user/francois/bin/claude`, and `version: 2.1.337 (Claude Code)`.
+Expected: `on PATH: /etc/profiles/per-user/francois/bin/claude` alone, `ok: the only claude on PATH is /etc/profiles/per-user/francois/bin/claude`, `ok: version: 2.1.337 (Claude Code)`, PASS, then `outcome: status 0, PASS, as expected`, and no `TEST ONLY` line. `env -u` keeps the script's test-only variable `CHECK_CLAUDE_INSTALL_PROFILES` (`085a694`) from reaching it, and the expected text makes the run fail unless the live mode looked in `/etc/profiles/per-user`. Measured on 2026-12-15 with the script at `085a694`, in a scratch folder: set in the caller, the variable reached the script without `env -u` (a `TEST ONLY` line) and not with it.
 
-- [ ] **Step 2: `claude plugin list` shows the 14 as `@skills-dir`**
+- [ ] **Step 2: `claude plugin list` shows the 14 as `@skills-dir`, not loaded, and the 15 marketplace entries enabled**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 "$R/scripts/run-check.sh" "$L" "item 6: plugin list after the switch" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
 ```
-Expected: PASS. If the 14 `@skills-dir` entries are absent, `claude plugin list` may not show skills-dir plugins at all; that is new information and goes to the user.
+Expected: PASS: each `NAME@skills-dir` `not loaded, taken by NAME@claude-plugins-official` (spec item 6, fact 9), the 15 marketplace entries `enabled` at user scope, rust-analyzer-lsp (user scope and 3 projects) and the builtin `enabled`. If the 14 `@skills-dir` entries are absent, `claude plugin list` may not show skills-dir plugins at all; if they are loaded, the marketplace plugins no longer take the name. Either is new information and goes to the user before item 7.
 
 - [ ] **Step 3: Added check: the live links equal what was checked**
 
@@ -4361,11 +4704,11 @@ Expected: PASS. This is the red run of Task 9, now green.
 
 - [ ] **Step 4: Report, and ask the user when item 7 may run**
 
-Tell the user that another Claude session is using the current superpowers plugin, and that item 7 disables the old copies for new sessions. Wait for the user to choose the moment.
+Tell the user that another Claude session is using the current superpowers plugin, and that item 7 deletes the 15 old entries from `settings.json`, after which sessions load the new copies (spec: between items 5 and 7, sessions use the old copies). Wait for the user to choose the moment.
 
 ---
 
-### Task 15: Disable and test (spec item 7). **GATE: at the moment the user chooses**
+### Task 15: Delete the old entries and test (spec item 7). **GATE: at the moment the user chooses**
 
 - [ ] **Step 1: The list of the 15 entries, derived from the configuration plus serena; the notices record**
 
@@ -4379,57 +4722,62 @@ tail -n 1 "$N"
 ```
 Expected: `15`, then the record's last line (its first line, if this step wrote it). Task 14's `after-switch` PASS has already shown that each of the 15 is installed and enabled at user scope.
 
-- [ ] **Step 2: Check `settings.json` against the last notice, then copy it aside (never printed)**
+- [ ] **Step 2: Check `settings.json` against the last notice, copy it aside (never printed, evidence only), and capture the two help texts**
 
 ```bash
 M=/home/francois/.local/state/claude-code-plugins-migration; S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"
 old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
 if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is run"; exit 2; fi
 if [ "$old" = "$want" ]; then echo "settings.json is as last announced: $old"; else echo "STOP: settings.json is $old, the last notice says $want: a change nobody announced; nothing is run, ask the user"; exit 2; fi
-cp -p "$S" "$M/backups/settings.json.before-disable"; chmod 600 "$M/backups/settings.json.before-disable"
-cmp "$S" "$M/backups/settings.json.before-disable" && echo "copy identical"
+cp -p "$S" "$M/backups/settings.json.before-deletion"; chmod 600 "$M/backups/settings.json.before-deletion"
+cmp "$S" "$M/backups/settings.json.before-deletion" && echo "copy identical"
+claude plugin --help > "$M/reference/claude-plugin-help.txt" 2>&1; echo "claude plugin --help: status $?, $(wc -l < "$M/reference/claude-plugin-help.txt") lines"
+claude plugin disable --help > "$M/reference/claude-plugin-disable-help.txt" 2>&1; echo "claude plugin disable --help: status $?, $(wc -l < "$M/reference/claude-plugin-disable-help.txt") lines"
 ```
-Expected: `settings.json is as last announced: <16 hex digits>`, then `copy identical`. The COULD NOT RUN and the STOP end the block with `exit 2` (the Bash tool reports exit code 2) before the copy, and the work stops and goes to the user (rule 3).
+Expected: `settings.json is as last announced: <16 hex digits>`, then `copy identical`, then both captures with status 0. The copy is evidence only: no step and no undo puts it back (spec decision 6). The two captures are the evidence of spec fact 9 that Claude Code has no command deleting a plugin's entry without uninstalling the plugin: read both, and if either names such a command, stop and tell the user before step 3. The COULD NOT RUN and the STOP end the block with `exit 2` (the Bash tool reports exit code 2) before the copy, and the work stops and goes to the user (rule 3).
 
-- [ ] **Step 3: Disable the 15 entries, and record the new sha256**
+- [ ] **Step 3: Delete the 15 entries from `enabledPlugins`, and record the new sha256**
 
-The block first checks that `settings.json` is still the copy of step 2. After the disable, it appends the file's new sha256 to the notices record, whatever the disable's outcome (a partial disable changes the file too), and prints the notice to send to alif-b1.
+The block first checks that `settings.json` is still the copy of step 2, then runs `delete-plugin-entries.sh` (Task 9b) with the last notice's value, not the file's own sha256, so that the script's own check compares the file with the notice, and under `env -u DELETE_PLUGIN_ENTRIES_TEST_HOOK`, so that its test-only hook cannot run. After it, it appends the file's new sha256 to the notices record if the file changed, and prints the notice to send to alif-b1.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
-S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"; B="$M/backups/settings.json.before-disable"
+S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"; B="$M/backups/settings.json.before-deletion"
 cmp -s "$S" "$B"; c=$?
-if [ "$c" -eq 0 ]; then echo "settings.json is still the copy of step 2"; elif [ "$c" -eq 1 ]; then echo "STOP: settings.json changed after the copy of step 2; nothing is disabled: run step 2 again if a notice announced the change, otherwise ask the user"; exit 2; else echo "COULD NOT RUN: cmp could not compare settings.json with the copy of step 2 (status $c); nothing is disabled"; exit 2; fi
-old=$(sha256sum < "$S" | cut -c 1-16)
-"$R/scripts/run-check.sh" "$L" "item 7: disable the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" disable "@$M/reference/marketplace-entries.txt"
+if [ "$c" -eq 0 ]; then echo "settings.json is still the copy of step 2"; elif [ "$c" -eq 1 ]; then echo "STOP: settings.json changed after the copy of step 2; nothing is deleted: run step 2 again if a notice announced the change, otherwise ask the user"; exit 2; else echo "COULD NOT RUN: cmp could not compare settings.json with the copy of step 2 (status $c); nothing is deleted"; exit 2; fi
+old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
+if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is deleted"; exit 2; fi
+"$R/scripts/run-check.sh" "$L" "item 7: delete the 15 marketplace entries from enabledPlugins" -- env -u DELETE_PLUGIN_ENTRIES_TEST_HOOK "$R/scripts/delete-plugin-entries.sh" "$S" "$want" "@$M/reference/marketplace-entries.txt"
 new=$(sha256sum < "$S" | cut -c 1-16)
-if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the disable; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) Task 15, step 3: the disable of the 15 marketplace entries" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
+if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the deletion; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) Task 15, step 3: the 15 marketplace entries deleted from enabledPlugins" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
 ```
-Expected: `settings.json is still the copy of step 2`, 15 `done: disable …` lines, then PASS, then `NOTICE to send to alif-b1: settings.json <old> -> <new>`: send it as the protocol says, with the two values only. The STOP and the COULD NOT RUN of the first check end the block with `exit 2` (the Bash tool reports exit code 2) before anything is disabled; the COULD NOT RUN of the last line leaves the new value unrecorded. Each stops the work and goes to the user (rule 3).
+Expected: `settings.json is still the copy of step 2`, 15 `deleted: <name>@claude-plugins-official` lines and no `TEST ONLY` line, then PASS `15 entries deleted from enabledPlugins: settings.json <old> -> <new>`, then `NOTICE to send to alif-b1: settings.json <old> -> <new>` with the same two values: send it as the protocol says, with the two values only. A refusal of the script, `a change nobody announced` among them, is a COULD NOT RUN that leaves the file as it was, and the last line then says `settings.json unchanged`. The STOP and the COULD NOT RUN of the first checks end the block with `exit 2` (the Bash tool reports exit code 2) before anything is deleted; the COULD NOT RUN of the last line leaves the new value unrecorded. Each stops the work and goes to the user (rule 3).
 
 - [ ] **Step 4: The checks of item 7**
 
-The probe in check 4 makes one short model call; check 5 reads that session's output and makes none.
+The probe in check 5 makes one short model call; check 6 reads that session's output and makes none.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
-"$R/scripts/run-check.sh" "$L" "item 7: plugin list after the disable" -- "$R/scripts/check-plugin-list.sh" after-disable "$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "item 7: plugin list after the deletion" -- "$R/scripts/check-plugin-list.sh" after-deletion "$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "item 7: no repository has an entry for one of the 15 in its own settings" -- "$R/scripts/check-repo-settings.sh" --home /home/francois --claude-json /home/francois/.claude.json --installed /home/francois/.claude/plugins/installed_plugins.json --depth 20 --control rust-analyzer-lsp@claude-plugins-official "@$M/reference/marketplace-entries.txt"
 mkdir "$M/reference/details-skills-dir"
 "$R/scripts/run-check.sh" "$L" "item 7: inventories of the 14 @skills-dir plugins" -- "$R/scripts/plugin-details.sh" capture "$M/reference/details-skills-dir" skills-dir "@$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "item 7: same components as the item 2 reference" -- "$R/scripts/plugin-details.sh" compare "$M/reference/details" claude-plugins-official "$M/reference/details-skills-dir" skills-dir "@$M/reference/declared-plugins.txt"
-"$R/scripts/run-check.sh" "$L" "item 7: a new session shows the skills under their plugin prefix" -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-after-disable.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
-"$R/scripts/run-check.sh" "$L" "item 7: the skills synced from claude.ai are still listed" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-after-disable.jsonl" /home/francois/.claude/skills/synced
+"$R/scripts/run-check.sh" "$L" "item 7: a new session shows the skills under their plugin prefix" -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-after-deletion.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "item 7: the skills synced from claude.ai are still listed" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-after-deletion.jsonl" /home/francois/.claude/skills/synced
 "$R/scripts/run-check.sh" "$L" "item 7: the linked ralph-loop Stop hook runs by its path" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh"
 ```
 Expected, all PASS:
-1. The 14 `@skills-dir` entries enabled, the 15 marketplace entries disabled, and rust-analyzer-lsp and the builtin untouched.
-2. 14 captures. If the `Source:` line of a skills-dir capture does not name `<name>@skills-dir`, the capture fails loudly: report its form to the user.
-3. 14 "same components".
-4. Each plugin with skills shows a count above 0, loaded from under `~/.claude/skills`, or the NOTE if Task 10 showed that the init message names no folders.
-5. One `anthropic-skills:<name>: listed` line for each name of the manifest as it is then (15 on 2026-12-14), then PASS.
-6. The control line "unpatched hook fails as expected", then PASS.
+1. Each `@skills-dir` entry `enabled`, each of the 15 marketplace entries `disabled` at user scope (installed, with no entry), rust-analyzer-lsp (user scope and 3 projects) and the builtin `enabled`.
+2. Three `control:` lines, then `… no entry for the 15 plugins; the control seen in 3 repositories`. An entry found for one of the 15 is a FAIL that stops the work before item 8 and goes to the user (spec item 7).
+3. 14 captures. If the `Source:` line of a skills-dir capture does not name `<name>@skills-dir`, the capture fails loudly: report its form to the user.
+4. 14 "same components".
+5. Each plugin with skills shows a count above 0, loaded from under `~/.claude/skills`, or the NOTE if Task 10 showed that the init message names no folders.
+6. One `anthropic-skills:<name>: listed` line for each name of the manifest as it is then (15 on 2026-12-14), then PASS.
+7. The control line "unpatched hook fails as expected", then PASS.
 
 - [ ] **Step 5: If any check of step 4 fails or could not run**
 
-Stop and report to the user, with the log's last blocks. Offer the revert, and run it only on the user's go-ahead: the block of "The disable's undo (stage 2)" in "Undo, by stage". It enables the 15 again without putting a copy of `settings.json` back, records the new sha256, and ends with `check-plugin-list.sh after-switch` to show the previous state is back.
+Stop and report to the user, with the log's last blocks. Offer the revert, and run it only on the user's go-ahead: the block of "The deletion's undo (stage 2)" in "Undo, by stage". It writes the 15 entries back with `claude plugin enable … --scope user` (spec item 7), skipping an entry already enabled, never puts the copy of `settings.json` back, records the new sha256, and ends with `check-plugin-list.sh after-switch` to show the previous state is back.
 
 ---
 
@@ -4437,16 +4785,16 @@ Stop and report to the user, with the log's last blocks. Offer the revert, and r
 
 - [ ] **Step 1: Tell the user, and wait**
 
-Say: "This step deletes the 15 old marketplace copies and their data folders. The archive and the copy taken just before it are the only way back; a rollback cannot undo it." Wait for the user's go-ahead.
+Say: "This step uninstalls the 15 old marketplace plugins: their install records and their 6 data folders are deleted, and their cache folders are marked, then deleted by Claude Code's own cleanup 14 days later, at its next sweep. The archive taken just before it is the only way back; a rollback cannot undo it." Wait for the user's go-ahead.
 
-- [ ] **Step 2: Sizes, and the 15 data folders (expected empty or absent)**
+- [ ] **Step 2: Sizes, and the data folders of the 15 (the spec's 6, expected empty)**
 
 ```bash
 M=/home/francois/.local/state/claude-code-plugins-migration
 du -sh /home/francois/.claude/plugins; stat -c '%s bytes' /home/francois/.claude/settings.json; df -h "$M"
-bash -c 'n=0; while IFS= read -r p; do d="$HOME/.claude/plugins/data/$p-claude-plugins-official"; if [ -d "$d" ] && [ -n "$(find "$d" -mindepth 1 -print -quit)" ]; then echo "NOT EMPTY: $d"; n=$((n + 1)); fi; done < "$1"; echo "$n non-empty data folder(s)"' _ "$M/reference/marketplace-entries.txt"
+bash -c 'k=0; n=0; while IFS= read -r p; do d="$HOME/.claude/plugins/data/$p-claude-plugins-official"; [ -d "$d" ] || continue; k=$((k + 1)); echo "data folder: $p"; if [ -n "$(find "$d" -mindepth 1 -print -quit)" ]; then echo "NOT EMPTY: $d"; n=$((n + 1)); fi; done < "$1"; echo "$k data folder(s) of the 15, $n non-empty"' _ "$M/reference/marketplace-entries.txt"
 ```
-Expected: `0 non-empty data folder(s)`. Otherwise stop and tell the user; the spec expects them to be empty.
+Expected: six `data folder:` lines, for explanatory-output-style, hookify, ralph-loop, security-guidance, serena and superpowers, then `6 data folder(s) of the 15, 0 non-empty`. Other names, another count, or a folder that is not empty: stop and tell the user; the spec expects these 6, empty.
 
 - [ ] **Step 3: Check `settings.json` against the last notice; archive `~/.claude/plugins` and copy `settings.json`, then verify both**
 
@@ -4461,34 +4809,40 @@ tar -xzOf "$M/backups/plugins-before-uninstall.tar.gz" plugins/installed_plugins
 cp -p /home/francois/.claude/settings.json "$M/backups/settings.json.before-uninstall"; chmod 600 "$M/backups/settings.json.before-uninstall"
 cmp /home/francois/.claude/settings.json "$M/backups/settings.json.before-uninstall" && echo "settings copy identical"
 ```
-Expected: `settings.json is as last announced: <16 hex digits>`, equal entry counts, and both "identical" lines. Unequal counts (a session writing meanwhile) go to the user before going on. The COULD NOT RUN and the STOP end the block with `exit 2` (the Bash tool reports exit code 2) before the archive and the copy, and the work stops and goes to the user (rule 3).
+Expected: `settings.json is as last announced: <16 hex digits>`, equal entry counts, and both "identical" lines. The copy of `settings.json` is evidence only: no step and no undo puts it back (spec decision 6); the archive serves the uninstall's undo (stage 3). Unequal counts (a session writing meanwhile) go to the user before going on. The COULD NOT RUN and the STOP end the block with `exit 2` (the Bash tool reports exit code 2) before the archive and the copy, and the work stops and goes to the user (rule 3).
 
-- [ ] **Step 4: Uninstall the 15, record the new sha256, then the list**
+- [ ] **Step 4: Uninstall the 15, copy `installed_plugins.json`, record the sha256 if it changed, then check the list, the data folders and the cache folders**
 
-As in Task 15, step 3: the block first checks that `settings.json` is still the copy of step 3, and after the uninstall it records the new sha256, whatever the uninstall's outcome, and prints the notice to send.
+As in Task 15, step 3: the block first checks that `settings.json` is still the copy of step 3. Just after the uninstall it copies `installed_plugins.json`, which guards the uninstall's undo (stage 3), and it records the new sha256 of `settings.json` if the file changed, whatever the uninstall's outcome.
 ```bash
-R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log; P=/home/francois/.claude/plugins
 S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"; B="$M/backups/settings.json.before-uninstall"
 cmp -s "$S" "$B"; c=$?
 if [ "$c" -eq 0 ]; then echo "settings.json is still the copy of step 3"; elif [ "$c" -eq 1 ]; then echo "STOP: settings.json changed after the copy of step 3; nothing is uninstalled: run step 3 again if a notice announced the change, otherwise ask the user"; exit 2; else echo "COULD NOT RUN: cmp could not compare settings.json with the copy of step 3 (status $c); nothing is uninstalled"; exit 2; fi
 old=$(sha256sum < "$S" | cut -c 1-16)
 "$R/scripts/run-check.sh" "$L" "item 8: uninstall the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" uninstall "@$M/reference/marketplace-entries.txt"
+cp -p "$P/installed_plugins.json" "$M/backups/installed_plugins.json.after-uninstall" && cmp "$P/installed_plugins.json" "$M/backups/installed_plugins.json.after-uninstall" && echo "installed_plugins.json copied after the uninstall"
 new=$(sha256sum < "$S" | cut -c 1-16)
 if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the uninstall; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) Task 16, step 4: the uninstall of the 15 marketplace entries" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
 "$R/scripts/run-check.sh" "$L" "item 8: plugin list after the uninstall" -- "$R/scripts/check-plugin-list.sh" after-uninstall "$M/reference/declared-plugins.txt"
-ls /home/francois/.claude/plugins/data/
+ls "$P/data/"
+tar -xzOf "$M/backups/plugins-before-uninstall.tar.gz" plugins/installed_plugins.json > "$M/work/installed-before-uninstall.json"
+nix run --inputs-from "$R" nixpkgs#jq -- -r --rawfile n "$M/reference/marketplace-entries.txt" '($n | split("\n") | map(select(. != "") + "@claude-plugins-official")) as $ids | .plugins | to_entries[] | select(.key as $k | any($ids[]; . == $k)) | .value[] | select(.scope == "user") | .installPath' "$M/work/installed-before-uninstall.json" | bash -c 'k=0; m=0; while IFS= read -r d; do k=$((k + 1)); if [ -e "$d/.orphaned_at" ]; then m=$((m + 1)); echo "marked: $d"; elif [ -d "$d" ]; then echo "NOT MARKED: $d"; else echo "ABSENT: $d"; fi; done; echo "$m of $k cache folders marked"'
 ```
 Expected:
 1. `settings.json is still the copy of step 3`.
-2. 15 `done:` lines, then PASS, then `NOTICE to send to alif-b1: settings.json <old> -> <new>`: send it as the protocol says, with the two values only.
-3. PASS: the 14 `@skills-dir` enabled, the 15 absent, and rust-analyzer-lsp (user scope and 3 projects) and the builtin enabled.
-4. Only `rust-analyzer-lsp-claude-plugins-official` remains of the data folders listed on 2026-12-13.
+2. 15 `done: uninstall …` lines, then PASS.
+3. `installed_plugins.json copied after the uninstall`.
+4. `settings.json unchanged: <16 hex digits>`: measured in a scratch configuration on 2026-12-15, the uninstall from the state item 7 leaves does not change the file. If it changed, the block records it and prints the NOTICE: send it as the protocol says, with the two values only, and report the difference from the measurement to the user before step 5.
+5. The plugin list's PASS: each `@skills-dir` entry `enabled`, none of the 15 listed, rust-analyzer-lsp (user scope and 3 projects) and the builtin `enabled`.
+6. `rust-analyzer-lsp-claude-plugins-official` is the only data folder left of those listed on 2026-12-13: the 6 data folders of the 15 are gone.
+7. 15 `marked:` lines, then `15 of 15 cache folders marked`: each cache folder is still there, with its `.orphaned_at` marker. Claude Code's cleanup deletes it once the marker is more than 14 days old, at its next sweep, unless a live session uses it (spec item 8). A `NOT MARKED` or `ABSENT` line differs from the measurement and goes to the user.
 
-The STOP and the COULD NOT RUN of the first check end the block with `exit 2` (the Bash tool reports exit code 2) before anything is uninstalled; the COULD NOT RUN after the uninstall leaves the new value unrecorded and the list unchecked. Each stops the work and goes to the user (rule 3).
+The STOP and the COULD NOT RUN of the first check end the block with `exit 2` (the Bash tool reports exit code 2) before anything is uninstalled; the COULD NOT RUN after the uninstall leaves the new value unrecorded and the list unchecked. A missing `installed_plugins.json copied …` line goes to the user too: the uninstall's undo needs that copy. Each stops the work and goes to the user (rule 3).
 
 - [ ] **Step 5: Close phase 1**
 
-Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's outcome, and the archive's and copies' paths.
+Append `Phase 1 closed $(date -Is)` to the log. Report to the user: each item's outcome, and the archive's and copies' paths. The report says, and a message to alif-b1 says too, as the notices protocol of Task 15, step 1 has it (no content of `settings.json`): from item 7 on, `claude plugin enable <name>@claude-plugins-official` for one of the 15, run by alif-b1 or by the user in `/plugin`, writes an entry that hides the new copy of that plugin again (spec fact 9), and after item 8 it leaves nothing loaded in its place, since the marketplace plugin is no longer installed (measured: Task 9, step 4).
 
 ---
 
@@ -4498,59 +4852,59 @@ An undo before Task 11, the user's merge, needs no revert: master never received
 
 Between Task 11's merge and its push, nothing of this plan is on GitHub yet, so no revert is needed either: the session proposes first that the user move master back to GitHub's master, after the checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3); stage 1's reverts and their merge are then the other way, their push asked for as "The reverts' merge into master, and their push" says below.
 
-An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one from Task 15, step 3 on, before that, runs stage 2, then stage 1: the work is undone in reverse order. Stage 3 must come before stage 2: stage 2 enables the marketplace entries that stage 3's archive puts back. Neither stage puts a copy of `settings.json` back over a file that changed after the copy: alif-b1 edits that file too (Task 15, step 1), and such a copy would erase its changes along with this plan's.
+An undo from Task 16, step 4 on runs stage 3, then stage 2, then stage 1; one from Task 15, step 3 on, before that, runs stage 2, then stage 1: the work is undone in reverse order. Stage 3 must come before stage 2: stage 2's `enable` needs the install records that stage 3 puts back, and `plugin-action.sh` refuses to enable an entry with no record (Task 9, step 4: such an enable would write an entry that hides the `@skills-dir` copy while nothing loads in its place). Stage 2 must come before stage 1's rollback: with the entries deleted and the links gone, no copy of the 14 would load (spec, Undo); "The rollback's checks" below enforce it, with `check-plugin-list.sh after-switch` before the rollback is asked for. No stage puts a copy of `settings.json` back: the copies are evidence only (spec decision 6), alif-b1 edits that file too (Task 15, step 1), and such a copy would erase its changes along with this plan's.
 
-1. **From Task 11's push on, before the disable (Tasks 11 to 14):**
+1. **From Task 11's push on, before the deletion (Tasks 11 to 14):**
    - Only after Task 13's switch: the user runs `sudo nixos-rebuild switch --rollback`, asked for and then checked as "The rollback's checks" below say. Before that switch, a rollback would go back past the system this plan started from; the check before it stops when the running system or the system profile is not what Task 13 made, or when the rollback would not go to the generation recorded before Task 13.
    - Only if Task 12, step 3 printed `backups written…`: in `/etc/nixos`, put back the three `.bak-claude10`, `.bak-claude2` and `.bak-claude` files with pkexec. Its script writes the three backups before it edits anything, so without that line `/etc/nixos` was not changed.
-   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The twelve script commits stay, as the user decided: nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
-2. **The disable (from Task 15, step 3):** the block of "The disable's undo (stage 2)" below, which enables the 15 with `plugin-action.sh enable @$M/reference/marketplace-entries.txt`. Before step 3, nothing was disabled.
-3. **The uninstall (from Task 16, step 4):** the block of "The uninstall's undo (stage 3)" below, which extracts `$M/backups/plugins-before-uninstall.tar.gz` into `~/.claude/` and leaves `settings.json` as it is. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
+   - In dothome, revert the four commits of this plan that change what is built, newest first, one revert each, on the branch `claude-code-plugins`, with the block of "The reverts" below, which starts with the branch check of rule 6: the module (`claude-code.nix` and its import), the ralph-loop derivation, its patch test, and the flake's new inputs. The test goes with the derivation, since `scripts/test-ralph-loop-patch.nix` imports `claude-code/ralph-loop.nix`. The script commits stay, as the user decided. They are every commit of this plan whose files all lie under `scripts/`, except the ralph-loop patch test's commit, which is reverted with the derivation it imports: the `feat(scripts)` and `fix(scripts)` commits of Tasks 1 to 9b, with the fix commits implementers add to them, such as `996c211` and `b9e8cd5`. This definition, not a count, decides, since implementers may add more. They stay because nothing that is built or evaluated uses their files (they hold no `.nix` file, and no `.nix` file of dothome reads `scripts/`), the scripts that use the flake when they run use only what dothome had before this plan (its `nixpkgs` input and its two `homeConfigurations`), and the scripts serve again in phase 2 and in later plugin and flake updates. Then the user merges the reverts into master, and they are pushed only after asking, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built at item 2, and after a revert master's tip is the last revert.
+2. **The deletion (from Task 15, step 3):** the block of "The deletion's undo (stage 2)" below, which writes the 15 entries back with `plugin-action.sh enable @$M/reference/marketplace-entries.txt` (spec, Undo), skipping an entry already enabled. Before step 3, nothing was deleted.
+3. **The uninstall (from Task 16, step 4):** the block of "The uninstall's undo (stage 3)" below, which puts back from `$M/backups/plugins-before-uninstall.tar.gz`, with `restore-plugins.sh` (Task 9b), the 15 install records, the 6 data folders and the cache folders that the cleanup has deleted since, and leaves `settings.json` and every other file under `~/.claude/plugins/` as they are. Before step 4, nothing was uninstalled, and before step 3 the archive does not exist.
 
-**`settings.json` in stages 2 and 3.** Each stage compares the live file with the copy taken before the change it undoes. When the two are equal, the copy has nothing to put back. When they differ, the copy is not put back: the 15 entries are written again by `claude plugin enable` (stage 2, after stage 3 when both run), which changes only their entries and keeps every other change. Measured on copies of `settings.json` and `~/.claude/plugins` in a session's scratchpad (2026-12-15, Claude Code 2.1.337, without network, `CLAUDE_CONFIG_DIR` and `HOME` pointed at the copies):
-- Disabling the 15, then enabling them, gives `settings.json` back byte for byte.
-- Uninstalling them removes their 15 entries from `settings.json`. After the archive is extracted, `enable` succeeds for each and writes the entries again: the content is that of before the disable, but the 15 keys come at the end of `enabledPlugins`, so the bytes differ.
-- A change planted in `settings.json` after the disable, or after the uninstall, is still there after `enable`.
+**`settings.json` in stages 2 and 3.** Neither stage puts a copy back. Stage 3 does not touch the file; stage 2 writes the 15 entries again with `claude plugin enable`, which changes only their entries and keeps every other change. Measured on copies of `~/.claude/plugins` in a session's scratchpad, with a `settings.json` written for the test (2026-12-15, Claude Code 2.1.337, without network, `CLAUDE_CONFIG_DIR` and `HOME` pointed at the copies):
+- After the 15 keys are deleted, as `delete-plugin-entries.sh` does, `enable` for each exits 0 and writes it back as `true`: the same entries and values as before, but the 15 keys come after the keys that were not deleted (rust-analyzer-lsp's), so the bytes differ from the copy taken before the deletion.
+- A change planted in `settings.json` after the deletion is still there after `enable`.
+- `enable` for an entry already enabled exits 1 and changes nothing; `enable` for a plugin with no install record exits 0 and writes an entry that hides the `@skills-dir` copy. `plugin-action.sh` skips the first and refuses the second (Task 9, step 4).
+- The uninstall from the state item 7 leaves does not change `settings.json`. Putting back only the 15 records and the 6 data folders gives the state after the deletion, and `enable` for the 15 then gives the state after the switch (Task 9b, step 7).
 - `claude plugin install` restored 13 of the 15 without network: huggingface-skills and superpowers come from another repository, which it could not clone. The undo does not use it.
 
 **The uninstall's undo (stage 3).** It runs before stage 2, and changes nothing in `settings.json`.
 ```bash
-M=/home/francois/.local/state/claude-code-plugins-migration; S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"
 old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
 if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is run"; exit 2; fi
 if [ "$old" = "$want" ]; then echo "settings.json is as last announced: $old"; else echo "STOP: settings.json is $old, the last notice says $want: a change nobody announced; nothing is run, ask the user"; exit 2; fi
-tar -C /home/francois/.claude -xzf "$M/backups/plugins-before-uninstall.tar.gz"
-tar -xzOf "$M/backups/plugins-before-uninstall.tar.gz" plugins/installed_plugins.json | cmp - /home/francois/.claude/plugins/installed_plugins.json && echo "installed_plugins.json is the archive's again"
-cmp -s "$S" "$M/backups/settings.json.before-uninstall"; c=$?
-if [ "$c" -eq 0 ]; then echo "settings.json equals the copy taken before the uninstall: nothing to put back"; elif [ "$c" -eq 1 ]; then echo "settings.json differs from the copy taken before the uninstall: it is not put back, stage 2 writes the 15 entries again"; else echo "COULD NOT RUN: cmp could not compare settings.json with the copy taken before the uninstall (status $c)"; exit 2; fi
+"$R/scripts/run-check.sh" "$L" "undo: put back what the uninstall removed" -- "$R/scripts/restore-plugins.sh" "$M/backups/plugins-before-uninstall.tar.gz" /home/francois/.claude/plugins "$M/backups/installed_plugins.json.after-uninstall" "@$M/reference/marketplace-entries.txt"
+new=$(sha256sum < "$S" | cut -c 1-16); if [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "DIFFERENT: settings.json changed during the put-back ($old -> $new); nothing is recorded, ask the user"; exit 1; fi
+"$R/scripts/run-check.sh" "$L" "undo: plugin list as after the deletion" -- "$R/scripts/check-plugin-list.sh" after-deletion "$M/reference/declared-plugins.txt"
 ```
-Expected: `settings.json is as last announced: <16 hex digits>`, `installed_plugins.json is the archive's again`, then `settings.json differs from the copy taken before the uninstall: …` (the uninstall removed the 15 entries). Then stage 2. A COULD NOT RUN or the STOP ends the block with `exit 2` (the Bash tool reports exit code 2); the first two come before the archive is extracted. Each stops the undo and goes to the user (rule 3).
+Expected:
+1. `settings.json is as last announced: <16 hex digits>`.
+2. `put back:` lines for the 6 data folders and for each cache folder the cleanup has deleted (none within 14 days of the uninstall), `kept:` lines for the others, `records: … put back in installed_plugins.json`, then PASS.
+3. `settings.json unchanged: <16 hex digits>`.
+4. The plugin list's PASS: the state just before item 8, the 15 installed with no entry, the 14 `@skills-dir` copies loaded.
 
-**The disable's undo (stage 2).** Task 15, step 5 offers it as its revert too.
+A `.orphaned_at` marker left in a kept cache folder right after the put-back is not a failure (spec, Undo): measured, it is gone once the plugin is enabled again (stage 2) and a list has run. If `restore-plugins.sh` says `installed_plugins.json changed after the uninstall`, a plugin was installed, or Claude Code rewrote the file, after the uninstall: the user decides (spec, Undo). A COULD NOT RUN, the STOP or DIFFERENT stops the undo and goes to the user (rule 3); the first two come before anything is put back, and a refusal of `restore-plugins.sh` changes nothing. After a partial uninstall (Task 16, step 4 stopped with `failed after K of 15 entries`), the plugins not uninstalled still have their records, in `installed_plugins.json` and in the copy taken after the uninstall: `restore-plugins.sh` refuses (`… still has a record in installed_plugins.json: it was not uninstalled`), changing nothing, and the case goes to the user (rule 3), who decides what is put back. The script takes names, so the K uninstalled can be put back alone once the user has decided. Then stage 2.
+
+**The deletion's undo (stage 2).** Task 15, step 5 offers it as its revert too. It writes the 15 entries back with `claude plugin enable … --scope user` (spec, Undo); it never puts back the copy taken before the deletion.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
-S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"; B="$M/backups/settings.json.before-disable"
+S=/home/francois/.claude/settings.json; N="$M/reference/settings-notices.txt"
 old=$(sha256sum < "$S" | cut -c 1-16); want=$(tail -n 1 "$N" | cut -d ' ' -f 1)
 if [ ${#old} -ne 16 ] || [ ${#want} -ne 16 ]; then echo "COULD NOT RUN: no sha256 to compare (settings.json: '$old', last notice: '$want'); nothing is run"; exit 2; fi
 if [ "$old" = "$want" ]; then echo "settings.json is as last announced: $old"; else echo "STOP: settings.json is $old, the last notice says $want: a change nobody announced; nothing is run, ask the user"; exit 2; fi
-cmp -s "$S" "$B"; c=$?
-if [ "$c" -eq 0 ]; then echo "settings.json equals the copy taken before the disable: nothing to enable"
-elif [ "$c" -eq 1 ]; then
-  echo "settings.json differs from the copy taken before the disable: the copy is not put back, the 15 are enabled"
-  "$R/scripts/run-check.sh" "$L" "undo: enable the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" enable "@$M/reference/marketplace-entries.txt"
-  new=$(sha256sum < "$S" | cut -c 1-16)
-  if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the enable; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) undo, stage 2: the 15 marketplace entries enabled again" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
-  if cmp -s "$S" "$B"; then echo "settings.json is byte for byte the copy taken before the disable again"; else echo "settings.json is not byte for byte the copy taken before the disable"; fi
-else echo "COULD NOT RUN: cmp could not compare settings.json with the copy taken before the disable (status $c); nothing is enabled"; exit 2; fi
+"$R/scripts/run-check.sh" "$L" "undo: enable the 15 marketplace entries" -- "$R/scripts/plugin-action.sh" enable "@$M/reference/marketplace-entries.txt"
+new=$(sha256sum < "$S" | cut -c 1-16)
+if [ ${#new} -ne 16 ]; then echo "COULD NOT RUN: no sha256 of settings.json after the enable; nothing is recorded, ask the user"; exit 2; elif [ "$new" = "$old" ]; then echo "settings.json unchanged: $new"; else echo "$new $(date -Is) undo, stage 2: the 15 marketplace entries enabled again" >> "$N"; echo "NOTICE to send to alif-b1: settings.json $old -> $new"; fi
 "$R/scripts/run-check.sh" "$L" "undo: plugin list as after the switch" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
 ```
 Expected:
-1. `settings.json is as last announced: <16 hex digits>`, then `settings.json differs from the copy taken before the disable: …`.
-2. 15 `done: enable …` lines, then PASS, then `NOTICE to send to alif-b1: settings.json <old> -> <new>`: send it as the protocol says, with the two values only.
-3. `settings.json is byte for byte the copy taken before the disable again` when this plan's disable was the only change after the copy and stage 3 did not run; `… is not byte for byte …` otherwise (after stage 3, or with a change announced after the copy, which stays).
-4. The plugin list's PASS, as Task 14 had it.
+1. `settings.json is as last announced: <16 hex digits>`.
+2. For the 15 entries, `done: enable …` lines and `already enabled: … (user)` lines (an entry another session enabled meanwhile; Task 9, step 4), then PASS `enable: 15 entries, <E> enabled, <A> already enabled`; then `NOTICE to send to alif-b1: settings.json <old> -> <new>`: send it as the protocol says, with the two values only. When all 15 were already enabled, `settings.json unchanged` instead.
+3. The plugin list's PASS, as Task 14 had it.
 
-A COULD NOT RUN or the STOP ends the block with `exit 2` (the Bash tool reports exit code 2); those of the first checks come before anything is enabled. Each stops the undo and goes to the user (rule 3).
+Afterwards `settings.json` is not byte for byte the copy taken before the deletion, even when nothing else changed: the 15 keys come back after the others (measured, above); its entries and values are those of before the deletion, with any change announced since. If `plugin-action.sh` refuses an entry that is not installed, its record is not back: run stage 3 first, or ask the user. A COULD NOT RUN or the STOP ends the block with `exit 2` (the Bash tool reports exit code 2); those of the first checks come before anything is enabled. Each stops the undo and goes to the user (rule 3).
 
 **Master back to GitHub's master (between Task 11's merge and its push).** Before the session proposes the move, the block checks four things:
 1. Nothing was pushed: GitHub's master, fetched now, is still the one Task 11, step 1 recorded before the merge, and it does not hold the built commit, the one Task 11, step 2 compares master with.
@@ -4597,9 +4951,12 @@ if [ "$main" = "$gh" ] && [ "$main" = "$rec" ]; then echo "master is back at Git
 ```
 Expected: the three shas are the same, then "master is back at GitHub's master, as before the merge". DIFFERENT stops the undo and goes to the user.
 
-**The rollback's checks (stage 1).** `sudo nixos-rebuild switch --rollback` runs `nix-env --rollback` on the system profile, which goes to the highest generation below the current one, not to a recorded one. So before asking for it, the running system and the system profile must be the generation Task 13 made, and the generation below it must be the one Task 13, step 1 recorded:
+**The rollback's checks (stage 1).** The rollback takes the links of the 14 out of `~/.claude/skills`, so the 15 marketplace entries must be enabled again first (spec, Undo: stage 2 before the rollback). The block first runs `check-plugin-list.sh after-switch`, and stops with `run stage 2 first` unless it passes. The rest checks the system: `sudo nixos-rebuild switch --rollback` runs `nix-env --rollback` on the system profile, which goes to the highest generation below the current one, not to a recorded one. So before asking for it, the running system and the system profile must be the generation Task 13 made, and the generation below it must be the one Task 13, step 1 recorded:
 ```bash
 M=/home/francois/.local/state/claude-code-plugins-migration; S=/run/current-system; P=/nix/var/nix/profiles; F=$M/builds/item4/system.path; FR=$M/builds/item4/profile-before-switch
+R=/home/francois/Devel/nix/dothome; L=$M/phase-1.log
+"$R/scripts/run-check.sh" "$L" "undo, before the rollback: the plugin list is as after the switch" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"; s=$?
+if [ "$s" -eq 0 ]; then echo "the plugin list is as after the switch: the 15 entries are enabled"; elif [ "$s" -eq 1 ]; then echo "STOP: the plugin list is not as after the switch: run stage 2 first (after stage 3, if the uninstall ran); no rollback is asked for"; exit 1; else echo "COULD NOT RUN: the plugin list could not be checked (status $s); no rollback is asked for"; exit 2; fi
 built=$(cat "$F" 2>/dev/null); [ -n "$built" ] || { echo "COULD NOT RUN: no $F"; exit 2; }
 rec=$(cat "$FR" 2>/dev/null); [ -n "$rec" ] || { echo "COULD NOT RUN: no $FR (Task 13, step 1 records it)"; exit 2; }
 cur=$(readlink -f "$S"); echo "running: $cur"; echo "built at Task 12: $built"
@@ -4613,7 +4970,7 @@ if [ -n "$t" ]; then to="system-$t-link"; else to="no older generation"; fi; ech
 [ "$to" = "$rec" ] || { echo "STOP: the rollback would not go back to the generation recorded before Task 13; no rollback is asked for"; exit 1; }
 echo "the rollback goes back to the generation recorded before Task 13"
 ```
-Expected: the two paths are the same, then "the running system is the one Task 13 switched to", then the profile line with the rollback going to the recorded generation, then "the rollback goes back to the generation recorded before Task 13". A STOP or COULD NOT RUN goes to the user (rule 3), and no rollback is asked for: after another switch, a `nixos-rebuild boot`, an earlier rollback or a garbage collection of old generations, the rollback would not go back to the system this plan started from, or would fail. If the recorded generation still exists (`ls /nix/var/nix/profiles`), the user may instead switch to it explicitly, in a terminal, where `<N>` is the number in the recorded `system-<N>-link`:
+Expected: the plugin list's PASS and `the plugin list is as after the switch: the 15 entries are enabled`; then the two paths are the same, then "the running system is the one Task 13 switched to", then the profile line with the rollback going to the recorded generation, then "the rollback goes back to the generation recorded before Task 13". The plugin list's STOP means that stage 2 (after stage 3, if the uninstall ran) has not run or has not brought the list back: run it, then these checks again; if the list was never as after the switch (Task 14, step 2 did not pass), the user decides. Any other STOP or COULD NOT RUN goes to the user (rule 3), and no rollback is asked for: after another switch, a `nixos-rebuild boot`, an earlier rollback or a garbage collection of old generations, the rollback would not go back to the system this plan started from, or would fail. If the recorded generation still exists (`ls /nix/var/nix/profiles`), the user may instead switch to it explicitly, in a terminal, where `<N>` is the number in the recorded `system-<N>-link`:
 
 1. `sudo nix-env -p /nix/var/nix/profiles/system --switch-generation <N>`
 2. `sudo systemd-run -E LOCALE_ARCHIVE -E NIXOS_INSTALL_BOOTLOADER=0 -E NIXOS_NO_CHECK --collect --no-ask-password --quiet --service-type=exec --unit=nixos-rebuild-switch-to-configuration --wait --verbose --output=cat /nix/var/nix/profiles/system-<N>-link/bin/switch-to-configuration switch`
@@ -4677,7 +5034,7 @@ Expected:
 
 A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: a subject found 0 or 2 times (nothing is reverted then), a revert git could not make (a conflict), or a commit that failed. The reverts committed before a failed revert or commit stay on the branch. After a conflict or a failed commit, git leaves the revert half made: its conflicted or staged files, and `REVERT_HEAD`. `git -C "$R" revert --abort` is the way back to a clean tree at the branch's last commit; the user decides whether to run it.
 
-Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9 again: the scripts of the twelve kept commits would already exist, and the red steps would no longer be red.
+Redoing phase 1 after these reverts starts with a revert of the four reverts, newest first, not with Tasks 1 to 9b again: the scripts of the kept script commits would already exist, and the red steps would no longer be red.
 
 **The reverts' merge into master, and their push (stage 1).** Task 11's checks compare master (step 2) and the remote (step 4) with the commit built at item 2; after a revert, master's tip is the last revert, so the undo uses the steps below instead, which compare both with the branch's tip.
 
