@@ -27,10 +27,14 @@
 #   not-json           a file that is not JSON, holding the planted value, and a JSON file whose enabledPlugins is a
 #                      string holding the planted value (on which a jq error could quote it): COULD NOT RUN "cannot be
 #                      read as JSON with an enabledPlugins object", for each
-#   symlink            SETTINGS_FILE is a symbolic link to a valid file: COULD NOT RUN "not a regular file"; it is
-#                      still that link, and neither the link nor its target changed
+#   symlink            SETTINGS_FILE is a symbolic link to a valid file, then to a file that is not JSON: COULD NOT
+#                      RUN "not a regular file" each time; it is still that link, and neither the link nor its target
+#                      changed. Only the first regular-file check (refusal 1) can refuse the second run with that
+#                      text: the JSON check (refusal 3) comes before the last one
 #   format             values a JSON writer could write differently (1.0, a JSON unicode escape, {} and []) and no
-#                      final line break: the same as clean, with mode 600
+#                      final line break: the same as clean, with mode 600. The planted texts hold the escape (a
+#                      backslash, then u00e9) and only ASCII bytes, so that a script that rewrites the file with jq,
+#                      which writes the letter itself, fails this case
 # Every refusal must leave the file's bytes, mode and inode as they were. In every case the planted value must not be in
 # the output, the folder of the file must hold no new file, and, but in changed-meanwhile, the output holds no TEST
 # ONLY line. Each assertion that fails gets its own WRONG line.
@@ -104,7 +108,10 @@ settings_after() {
 EOF
 }
 # The format case: values a JSON writer could write differently, and no final line break (the command substitution
-# drops it; printf adds none). The backslash of the unicode escape stays as it is in an unquoted here-document.
+# drops it; printf adds none). The accented letter is the JSON unicode escape of e with an acute accent, a backslash
+# then u00e9. The backslash is BS, made by printf, so that no tool that writes this file can turn the escape into the
+# letter itself (one did, in 166a3ec).
+BS=$(printf '\134')
 settings_format() {
   local t
   t=$(cat <<EOF
@@ -113,7 +120,7 @@ settings_format() {
     "PLANT": "$PLANT"
   },
   "version": 1.0,
-  "name": "Café",
+  "name": "Caf${BS}u00e9",
   "emptyObject": {},
   "emptyArray": [],
   "enabledPlugins": {
@@ -137,7 +144,7 @@ settings_format_after() {
     "PLANT": "$PLANT"
   },
   "version": 1.0,
-  "name": "Café",
+  "name": "Caf${BS}u00e9",
   "emptyObject": {},
   "emptyArray": [],
   "enabledPlugins": {
@@ -366,9 +373,36 @@ elif [ "$(stat -c %i -- "$f")" != "$lino" ]; then
 fi
 same_file "the link's target: " "$t" "$d/copy" "$tmode" "$tino"
 common_checks "" "$d/out"
+# Again, the link pointed at a file that is not JSON, holding the planted value (not_json, of the not-json case).
+t="$d/config/target-not-json"
+plant_file "$t" not_json 600
+grep -qF -- "$PLANT" "$t" || could_not_run "case $cname: the planted value is not in $t"
+if jq -e . "$t" >/dev/null 2>&1; then could_not_run "case $cname: $t is JSON"; fi
+ln -sfn "$t" "$f" || could_not_run "case $cname: cannot point the link at $t"
+[ -L "$f" ] && [ "$(readlink -- "$f")" = "$t" ] || could_not_run "case $cname: $f is not a link to $t"
+ls -A "$d/config" >"$d/names.before"
+sha=$(sha16 "$t")
+tmode=$(stat -c %a -- "$t") tino=$(stat -c %i -- "$t") lino=$(stat -c %i -- "$f")
+run_script "$d/out" "" "$f" "$sha" "$P1" "$P2" "$P3"
+refused "target not JSON: " 2 "$d/out" "not a regular file"
+if [ ! -L "$f" ] || [ "$(readlink -- "$f")" != "$t" ]; then
+  wrong "target not JSON: SETTINGS_FILE is no longer the symbolic link to $t"
+elif [ "$(stat -c %i -- "$f")" != "$lino" ]; then
+  wrong "target not JSON: SETTINGS_FILE is a new symbolic link"
+fi
+same_file "target not JSON: the link's target: " "$t" "$d/copy" "$tmode" "$tino"
+common_checks "target not JSON: " "$d/out"
 end
 
 begin format
+# The plant: each text holds the escape once, and only ASCII bytes.
+for fn in settings_format settings_format_after; do
+  "$fn" >"$d/$fn.text" || could_not_run "case $cname: cannot write the text of $fn"
+  [ "$(grep -cF -- "\"name\": \"Caf${BS}u00e9\"," "$d/$fn.text")" = 1 ] \
+    || could_not_run "case $cname: the text of $fn does not hold the JSON unicode escape once"
+  [ "$(LC_ALL=C tr -d '\000-\177' <"$d/$fn.text" | wc -c)" = 0 ] \
+    || could_not_run "case $cname: the text of $fn holds a byte outside ASCII"
+done
 deletion_run "" 600 settings_format settings_format_after "$P1" "$P2" "$P3"
 end
 
