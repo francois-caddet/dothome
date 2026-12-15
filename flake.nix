@@ -39,6 +39,7 @@
     inputs.nixvim.homeModules.nixvim
     ./nvim.nix
     ./screen-reader.nix
+    (import ./claude-code.nix { inherit inputs; })
   ];
         };
         homeModules.fcaddetNixOS = {
