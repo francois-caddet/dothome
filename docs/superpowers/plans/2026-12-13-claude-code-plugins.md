@@ -39,7 +39,7 @@ Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `eac8
 | 7. Disable and test | 15 |
 | 8. Uninstall | 16 |
 
-**Order note (not a reorder of the spec):** each check script is written and run red before the change it checks. So the script commits come inside item 1, before the module commits, and the red runs of the after-switch checks happen in Task 9, before the switch.
+**Order note (not a reorder of the spec):** each check script is written and run red before the change it checks. So the script commits come inside item 1, before the module commits, and the red runs of the after-switch checks happen in Task 9, before the switch. One check is the exception: `check-synced-skills.sh` checks what must stay as it is, the skills synced from claude.ai, so it passes before the switch, and its controls plant the absence it must see.
 
 ## Choices on the five open points
 
@@ -110,6 +110,7 @@ Most new scripts are checks with three outcomes. Three are tools: `run-check.sh`
 | `scripts/check-plugin-list.sh` | The `claude plugin list --json` state after the switch, the disable, and the uninstall. |
 | `scripts/test-ralph-stop-hook.sh` | Runs the linked Stop hook by its path, with a positive control. |
 | `scripts/probe-session-skills.sh` | One headless session: the plugin prefixes and plugin folders it reports. |
+| `scripts/check-synced-skills.sh` | The skills synced from claude.ai: a session still lists each as `anthropic-skills:<name>`. |
 | `scripts/plugin-action.sh` | `claude plugin disable|enable|uninstall` over the marketplace entries, stopping at the first failure. |
 | `claude-code/ralph-loop.nix` | The patch derivation. |
 | `claude-code.nix` | The module. |
@@ -1982,11 +1983,19 @@ Expected: the baseline commit `2cbe5d51939e5e680e82d30cc78eae96e4e3b0e8` and the
 
 ### Task 2: The lock check
 
-**Files:** Create `scripts/check-lock-pins.sh`.
+**Files:** Create `scripts/check-lock-pins.sh` (step 1; its two fixes in step 7).
 
 **What has run.** Steps 1 and 2 ran on 2026-12-14. Step 1 wrote `scripts/check-lock-pins.sh` with one more line after its loop, `[ "$checks" -gt 0 ] || could_not_run "no expectation given"`. In step 2, six controls gave what they expected, and "control: no expectation" came back NOT AS EXPECTED: the script stopped at its usage check, with COULD NOT RUN "usage: check-lock-pins.sh LOCKFILE EXPECTATION... (see the head of this script)", and never reached that line. No call can reach it: the usage check requires at least two arguments, and the first is the lock file, so the loop runs at least once. Each pass counts one expectation before its `case`, which stops the script on an unknown option and otherwise consumes the option with its value (`--rev X=Y` is two arguments and one expectation), so `checks` is at least 1 when the loop ends. The user decided to drop the line. Dropping it changes the outcome of no call; the usage check is the one guard against a PASS with nothing checked, and step 2's control now tests it. Steps 3 and 4 did not run, and nothing was committed.
 
 So Task 2 starts again from step 1, which writes the script below over the untracked file of that run. The run's NOT AS EXPECTED stays in the log as a record.
+
+**Second run.** Steps 1 to 4 ran again on 2026-12-14: step 1 wrote the block below byte for byte, the ten controls of steps 2 and 3 gave what they expected, and step 4 committed the script as `9939812`. Step 3's third control ran with the label "control: except-under hides only what it names"; it gives `--except`, so its label is now "control: --except hides only the exact path". The code quality review then found that no control gives `--except-under`, and step 5 adds three, written after the code. Step 5 is the next to run.
+
+**Two fixes, decided by the user after that review.** Steps 6 to 9 make them, test first:
+1. At `9939812`, `--unpinned` and `--not-flake` run jq inside `if [ "$(jq …)" = … ]`, where `set -e` does not act. A jq that dies gives an empty string there, which reads as WRONG with status 1, so a red run (`--expect 1`) could pass because a tool died. Each result is now assigned before its test, so `set -e` and the exit trap give COULD NOT RUN. The other jq calls of the script are in assignments, or in a pipeline inside one (`pipefail`), and the lock file check at its head reads a dead jq as "is not a flake lock file", which is COULD NOT RUN already.
+2. A path that `--unchanged-since` reports names only its locked rev, so a changed original, narHash or lastModified reads "X: 8eb1f6c… became 8eb1f6c…". The message now ends in the fields that differ, `(original.rev)` for example.
+
+Step 6 runs four controls red against `HEAD`, step 7 makes five replacements with the Edit tool, step 8 runs the controls green with those of steps 2, 3 and 5, and step 9 commits and runs the four at `HEAD`. Step 1's sha256 stays the record of what step 1 wrote: step 7 changes the file after it.
 
 - [ ] **Step 1: Write `scripts/check-lock-pins.sh`**
 
@@ -2180,7 +2189,7 @@ K="$R/scripts/check-lock-pins.sh"
 nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x"' "$R/flake.lock" > "$M/work/planted.lock"
 "$R/scripts/run-check.sh" "$L" "control: unchanged-since sees a changed rev" --expect 1 --expect-text "WRONG: since" -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock"
 "$R/scripts/run-check.sh" "$L" "control: unpinned sees a pinned original" --expect 1 --expect-text "is pinned to a rev" -- "$K" "$M/work/planted.lock" --unpinned home-manager
-"$R/scripts/run-check.sh" "$L" "control: except-under hides only what it names" --expect 1 --expect-text "WRONG: since" -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock" --except nixpkgs
+"$R/scripts/run-check.sh" "$L" "control: --except hides only the exact path" --expect 1 --expect-text "WRONG: since" -- "$K" "$M/work/planted.lock" --unchanged-since "$R/flake.lock" --except nixpkgs
 rm "$M/work/planted.lock"
 ```
 Expected:
@@ -2204,6 +2213,191 @@ EOF
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: nothing between the porcelain command and `porcelain-end`.
+
+- [ ] **Step 5: Controls of `--except-under`, added after the code review**
+
+These three controls were written after the script had been written, run and committed (`9939812`), when the code quality review found that no control gives `--except-under`. They are not test-first, and the script does not change. Step 3's third control gives `--except`, while Task 12's step 7 gates the system build on a PASS that uses `--except-under claude-code`. The review planted four defects, one at a time, in the line that applies `--except-under` (`scripts/check-lock-pins.sh:126` at `9939812`), and each passed every control of steps 2 and 3. These controls tell them apart:
+- if line 126 matched a text prefix (`nixvim` hiding `nixvim-x`), the second control would PASS: NOT AS EXPECTED;
+- if it matched the segment anywhere in a path (`flake-parts` hiding `nixvim/flake-parts`), the third would PASS: NOT AS EXPECTED;
+- if it hid only the exact path, as `--except` does, or if the line were deleted, the first would FAIL: NOT AS EXPECTED, and so would the second, since `nixvim/flake-parts` and `nixvim/systems` would then come before `nixvim-x` in the list of changed paths.
+
+The planted locks are built from today's lock as step 3 builds its own. The old one adds a root input `nixvim-x` that names the node of `nixvim/systems`; the new one sets the locked rev of that node and of the node of `nixvim/flake-parts` to forty zeros. So exactly three of the old lock's 13 input paths change: `nixvim-x`, `nixvim/systems` and `nixvim/flake-parts`. Each expected text is the start of the script's message for changed paths, `since <old lock>: `, followed by one path with its two revs: only the report of that path, at the head of the list, prints it.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+K="$R/scripts/check-lock-pins.sh"; O="$M/work/under-old.lock"; N="$M/work/under-new.lock"
+nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.root.inputs["nixvim-x"] = "systems"' "$R/flake.lock" > "$O"
+nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.systems.locked.rev = "0000000000000000000000000000000000000000" | .nodes["flake-parts_2"].locked.rev = "0000000000000000000000000000000000000000"' "$O" > "$N"
+"$R/scripts/run-check.sh" "$L" "control: --except-under hides a path and all under it" -- "$K" "$N" --unchanged-since "$O" --except-under nixvim --except nixvim-x
+"$R/scripts/run-check.sh" "$L" "control: --except-under is not a text prefix" --expect 1 --expect-text "since $O: nixvim-x: d36eeed142f88b5a636f2e3856a53c61654cf29b became 0000000000000000000000000000000000000000" -- "$K" "$N" --unchanged-since "$O" --except-under nixvim
+"$R/scripts/run-check.sh" "$L" "control: --except-under starts at the root" --expect 1 --expect-text "since $O: nixvim/flake-parts: ea2630b7470978622c7689a1ff75d2b389175399 became 0000000000000000000000000000000000000000" -- "$K" "$N" --unchanged-since "$O" --except-under flake-parts --except nixvim-x --except nixvim/systems
+rm "$O" "$N"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. The first: `ok: the 13 input paths of /home/francois/.local/state/claude-code-plugins-migration/work/under-old.lock are unchanged (except nixvim-x; under nixvim)`, then PASS.
+2. The second: `WRONG: since …/work/under-old.lock: nixvim-x: d36eeed142f88b5a636f2e3856a53c61654cf29b became 0000000000000000000000000000000000000000`, with no other path, then `as expected`.
+3. The third: the same with `nixvim/flake-parts: ea2630b7470978622c7689a1ff75d2b389175399 became 0000000000000000000000000000000000000000` alone, then `as expected`.
+4. Nothing between the porcelain command and `porcelain-end`: the controls write only to the log and to `$M/work`, so this step has nothing to commit.
+
+The two revs are today's, those of `nixvim/systems` and `nixvim/flake-parts` in `flake.lock` at `9939812`: another lock makes the second and third NOT AS EXPECTED, never a PASS. Any other outcome stops the work (rule 3).
+
+- [ ] **Step 6: Four controls of the two fixes, red against `HEAD`**
+
+Each control runs the script as step 4 committed it in `9939812` (the block's first line checks that the file is still that one), and expects the output of the defect:
+- A stand-in `jq` in `$M/work/stand-in-jq` exits 137, as a killed jq does, when one of its arguments is exactly the filter that `KILL_FILTER` names, and runs the real jq otherwise. With `--unpinned home-manager` it kills `.nodes[$n].original | has("rev")`, with `--not-flake nixvim/systems` it kills `.nodes[$n].flake == false`: in each case the jq inside the condition, and no other call. Step 2's first control passes both expectations on the same lock, so the WRONG lines below come from the dead jq alone.
+- A planted lock, `planted-keys.lock`, built from today's lock as step 3 builds its own, sets the locked rev of `nixpkgs` to forty zeros (three paths reach that node), adds `original.rev` to `home-manager`, and changes `locked.lastModified` and `locked.narHash` of `vscode-extensions`. At `HEAD`, `home-manager` and `vscode-extensions` read "X became X" with no field named. Each expected text ends in the `;` and the start of the next path, which only a message without the field list prints.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+if git -C "$R" diff --quiet 9939812 -- scripts/check-lock-pins.sh; then echo "scripts/check-lock-pins.sh is the file of 9939812"; else echo "COULD NOT RUN: scripts/check-lock-pins.sh is not the file of 9939812"; fi
+K="$R/scripts/check-lock-pins.sh"; F="$M/work/stand-in-jq"; HM=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e; VS=ec4826f478d712466d55a1ba97ddaf5644fae52b
+J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell"; fi
+mkdir "$F"; printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_FILTER:-}" ] && [ "$a" = "$KILL_FILTER" ]; then echo "stand-in jq: exit 137 on the filter $a" >&2; exit 137; fi; done' "exec $J \"\$@\"" > "$F/jq"; chmod 755 "$F/jq"
+nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x" | .nodes["vscode-extensions"].locked.lastModified = 0 | .nodes["vscode-extensions"].locked.narHash = "sha256-planted"' "$R/flake.lock" > "$M/work/planted-keys.lock"
+"$R/scripts/run-check.sh" "$L" "red: --unpinned reads a jq that dies as a pinned original" --expect 1 --expect-text 'WRONG: home-manager: original {"owner":"nix-community","repo":"home-manager","type":"github"} is pinned to a rev' -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].original | has("rev")' "$K" "$R/flake.lock" --unpinned home-manager
+"$R/scripts/run-check.sh" "$L" "red: --not-flake reads a jq that dies as a flake" --expect 1 --expect-text "WRONG: nixvim/systems is locked as a flake" -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].flake == false' "$K" "$R/flake.lock" --not-flake nixvim/systems
+"$R/scripts/run-check.sh" "$L" "red: --unchanged-since names no field of a changed original" --expect 1 --expect-text "home-manager: $HM became $HM;home-manager/nixpkgs:" -- "$K" "$M/work/planted-keys.lock" --unchanged-since "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "red: --unchanged-since names no field of a changed narHash and lastModified" --expect 1 --expect-text "vscode-extensions: $VS became $VS;vscode-extensions/nixpkgs:" -- "$K" "$M/work/planted-keys.lock" --unchanged-since "$R/flake.lock"
+rm -r "$F" "$M/work/planted-keys.lock"
+```
+Expected:
+1. `scripts/check-lock-pins.sh is the file of 9939812`, then `real jq: /nix/store/…-jq-…-bin/bin/jq`.
+2. The first: `stand-in jq: exit 137 on the filter .nodes[$n].original | has("rev")`, `WRONG: home-manager: original {"owner":"nix-community","repo":"home-manager","type":"github"} is pinned to a rev`, FAIL, then `as expected`.
+3. The second: `stand-in jq: exit 137 on the filter .nodes[$n].flake == false`, `WRONG: nixvim/systems is locked as a flake`, FAIL, then `as expected`.
+4. The third and the fourth print the same line, `WRONG: since /home/francois/Devel/nix/dothome/flake.lock: home-manager: 8eb1f6c… became 8eb1f6c…;home-manager/nixpkgs: c555305… became 0000…;nixpkgs: c555305… became 0000…;vscode-extensions: ec4826f… became ec4826f…;vscode-extensions/nixpkgs: c555305… became 0000…`, then FAIL and `as expected`.
+
+A COULD NOT RUN, or a NOT AS EXPECTED (the script is not the one of step 4, or the stand-in did not fire), stops the work (rule 3).
+
+- [ ] **Step 7: The two fixes, with the Edit tool**
+
+Five replacements in `scripts/check-lock-pins.sh`, each matching once.
+
+Edit A, the head's description of `--unchanged-since`. Replace:
+```bash
+#                          Node names are ignored: nix renames nodes when it rewrites a lock.
+```
+with:
+```bash
+#                          Node names are ignored: nix renames nodes when it rewrites a lock. A changed path reads
+#                          "PATH: OLDREV became NEWREV (FIELDS)": its locked rev before and after, and every field of
+#                          its locked and original entries that differs, such as original.rev or locked.narHash.
+```
+
+Edit B, the end of the shared jq definitions: `leaves` lists the leaves of a value (each scalar, empty object and empty list) as pairs of path and value. Replace:
+```bash
+  | $p, (if (.value | type) == "string" then paths_from($l; .value; $p) else empty end);
+'
+```
+with:
+```bash
+  | $p, (if (.value | type) == "string" then paths_from($l; .value; $p) else empty end);
+def leaves:
+  [paths(if type == "object" or type == "array" then length == 0 else true end) as $q | [$q, getpath($q)]];
+'
+```
+
+Edit C, the test of `--unpinned`. Replace:
+```bash
+      if [ "$(jq -r --arg n "$node" '.nodes[$n].original | has("rev")' "$lock")" = false ]; then
+```
+with:
+```bash
+      # Each jq result is assigned before its test: set -e stops the script when a jq fails in an assignment, while
+      # inside the condition a failed jq would give an empty string, read as WRONG.
+      has_rev=$(jq -r --arg n "$node" '.nodes[$n].original | has("rev")' "$lock")
+      if [ "$has_rev" = false ]; then
+```
+
+Edit D, the test of `--not-flake`. Replace:
+```bash
+      if [ "$(jq -r --arg n "$node" '.nodes[$n].flake == false' "$lock")" = true ]; then
+```
+with:
+```bash
+      not_flake=$(jq -r --arg n "$node" '.nodes[$n].flake == false' "$lock")
+      if [ "$not_flake" = true ]; then
+```
+
+Edit E, the report of a changed path. Its fields are the paths of the leaves that are in one entry and not in the other, compared as path and value, so a key on one side only, an element of a list and a value that changes type are each named, and none makes jq fail. Replace:
+```bash
+        | if $nn == null then "\($ps): gone"
+          elif ($new.nodes[$nn] | {locked, original}) != $before
+            then "\($ps): \($before.locked.rev // "-") became \($new.nodes[$nn].locked.rev // "-")"
+          else empty end' "$lock" >"$WORK/changed"
+```
+with:
+```bash
+        | if $nn == null then "\($ps): gone"
+          else ($new.nodes[$nn] | {locked, original}) as $after
+            | select($after != $before)
+            | (($before | leaves) as $lb | ($after | leaves) as $la | ($lb - $la) + ($la - $lb)
+               | map(.[0] | map(tostring) | join(".")) | unique | join(", ")) as $fields
+            | "\($ps): \($before.locked.rev // "-") became \($after.locked.rev // "-") (\($fields))"
+          end' "$lock" >"$WORK/changed"
+```
+
+- [ ] **Step 8: The controls of step 6 green on the working tree, and steps 2, 3 and 5 again**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+bash -n "$R/scripts/check-lock-pins.sh" && echo "syntax ok"
+git -C "$R" diff --stat -- scripts/check-lock-pins.sh
+K="$R/scripts/check-lock-pins.sh"; F="$M/work/stand-in-jq"; HM=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e; VS=ec4826f478d712466d55a1ba97ddaf5644fae52b
+J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell"; fi
+mkdir "$F"; printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_FILTER:-}" ] && [ "$a" = "$KILL_FILTER" ]; then echo "stand-in jq: exit 137 on the filter $a" >&2; exit 137; fi; done' "exec $J \"\$@\"" > "$F/jq"; chmod 755 "$F/jq"
+nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x" | .nodes["vscode-extensions"].locked.lastModified = 0 | .nodes["vscode-extensions"].locked.narHash = "sha256-planted"' "$R/flake.lock" > "$M/work/planted-keys.lock"
+"$R/scripts/run-check.sh" "$L" "control: --unpinned, a jq that dies is COULD NOT RUN" --expect 2 --expect-text "check-lock-pins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].original | has("rev")' "$K" "$R/flake.lock" --unpinned home-manager
+"$R/scripts/run-check.sh" "$L" "control: --not-flake, a jq that dies is COULD NOT RUN" --expect 2 --expect-text "check-lock-pins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].flake == false' "$K" "$R/flake.lock" --not-flake nixvim/systems
+"$R/scripts/run-check.sh" "$L" "control: --unchanged-since names the field of a changed original" --expect 1 --expect-text "home-manager: $HM became $HM (original.rev);home-manager/nixpkgs:" -- "$K" "$M/work/planted-keys.lock" --unchanged-since "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "control: --unchanged-since names a changed narHash and lastModified" --expect 1 --expect-text "vscode-extensions: $VS became $VS (locked.lastModified, locked.narHash);vscode-extensions/nixpkgs:" -- "$K" "$M/work/planted-keys.lock" --unchanged-since "$R/flake.lock"
+rm -r "$F" "$M/work/planted-keys.lock"
+```
+Expected:
+1. `syntax ok`; the diff stat `scripts/check-lock-pins.sh | 23 +++++++++++++++++------`, `1 file changed, 17 insertions(+), 6 deletions(-)`; `real jq: …`. Each nix command here prints `warning: Git tree '/home/francois/Devel/nix/dothome' is dirty`: the change is not committed yet.
+2. The first two: the stand-in's line, then `COULD NOT RUN: check-lock-pins.sh stopped before reaching a verdict (status 137)`, then `as expected`. Only the jq that the stand-in kills exits 137, and it is the one in the new assignment.
+3. The third and the fourth print the same line, `WRONG: since …/flake.lock: home-manager: 8eb1f6c… became 8eb1f6c… (original.rev);home-manager/nixpkgs: c555305… became 0000… (locked.rev);nixpkgs: c555305… became 0000… (locked.rev);vscode-extensions: ec4826f… became ec4826f… (locked.lastModified, locked.narHash);vscode-extensions/nixpkgs: c555305… became 0000… (locked.rev)`, then FAIL and `as expected`.
+
+Then run the blocks of steps 2, 3 and 5 again, unchanged. Expected: every outcome as those steps give it, with three differences in the text, and nothing else:
+- each nix command in them prints the warning that the Git tree is dirty, as above;
+- each path that `--unchanged-since` reports now ends in its fields. In step 3, the first FAIL reads `home-manager: 8eb1f6c… became 8eb1f6c… (original.rev);home-manager/nixpkgs: c555305… became 0000… (locked.rev);nixpkgs: … (locked.rev);vscode-extensions/nixpkgs: … (locked.rev)`, and the third the same without the path `nixpkgs`. In step 5, the second and the third end in ` (locked.rev)`;
+- step 5's porcelain check prints ` M scripts/check-lock-pins.sh`, the change that step 9 commits.
+
+- [ ] **Step 9: Commit the fixes; the committed version passes**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" add scripts/check-lock-pins.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -F - <<'EOF'
+fix(scripts): check-lock-pins stops on a failed jq, names changed fields
+
+--unpinned and --not-flake assign each jq result before testing it, so set -e stops the script
+when jq fails, instead of reading its empty output as WRONG. --unchanged-since names the fields
+of locked and original that differ for each changed path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+EOF
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `on the branch claude-code-plugins`; `git diff --cached --summary` prints nothing (the file keeps its mode); the commit's line and `1 file changed, 17 insertions(+), 6 deletions(-)`; nothing between the porcelain command and `porcelain-end`.
+
+Then the four controls on the committed file:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
+if git -C "$R" diff --quiet HEAD -- scripts/check-lock-pins.sh; then echo "scripts/check-lock-pins.sh is the file of HEAD $(git -C "$R" rev-parse --short HEAD)"; else echo "COULD NOT RUN: scripts/check-lock-pins.sh differs from HEAD"; fi
+K="$R/scripts/check-lock-pins.sh"; F="$M/work/stand-in-jq"; HM=8eb1f6c4d3ab977a0d154dd4f057cdebefaacc1e; VS=ec4826f478d712466d55a1ba97ddaf5644fae52b
+J=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq'); if [ -x "$J" ]; then echo "real jq: $J"; else echo "COULD NOT RUN: no jq from nix shell"; fi
+mkdir "$F"; printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do if [ -n "${KILL_FILTER:-}" ] && [ "$a" = "$KILL_FILTER" ]; then echo "stand-in jq: exit 137 on the filter $a" >&2; exit 137; fi; done' "exec $J \"\$@\"" > "$F/jq"; chmod 755 "$F/jq"
+nix run --inputs-from "$R" nixpkgs#jq -- '.nodes.nixpkgs.locked.rev = "0000000000000000000000000000000000000000" | .nodes["home-manager"].original.rev = "x" | .nodes["vscode-extensions"].locked.lastModified = 0 | .nodes["vscode-extensions"].locked.narHash = "sha256-planted"' "$R/flake.lock" > "$M/work/planted-keys.lock"
+"$R/scripts/run-check.sh" "$L" "control: --unpinned, a jq that dies is COULD NOT RUN (at HEAD)" --expect 2 --expect-text "check-lock-pins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].original | has("rev")' "$K" "$R/flake.lock" --unpinned home-manager
+"$R/scripts/run-check.sh" "$L" "control: --not-flake, a jq that dies is COULD NOT RUN (at HEAD)" --expect 2 --expect-text "check-lock-pins.sh stopped before reaching a verdict (status 137)" -- env PATH="$F:$PATH" KILL_FILTER='.nodes[$n].flake == false' "$K" "$R/flake.lock" --not-flake nixvim/systems
+"$R/scripts/run-check.sh" "$L" "control: --unchanged-since names the field of a changed original (at HEAD)" --expect 1 --expect-text "home-manager: $HM became $HM (original.rev);home-manager/nixpkgs:" -- "$K" "$M/work/planted-keys.lock" --unchanged-since "$R/flake.lock"
+"$R/scripts/run-check.sh" "$L" "control: --unchanged-since names a changed narHash and lastModified (at HEAD)" --expect 1 --expect-text "vscode-extensions: $VS became $VS (locked.lastModified, locked.narHash);vscode-extensions/nixpkgs:" -- "$K" "$M/work/planted-keys.lock" --unchanged-since "$R/flake.lock"
+rm -r "$F" "$M/work/planted-keys.lock"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: `scripts/check-lock-pins.sh is the file of HEAD <the commit above>`, `real jq: …`, the four outcomes of step 8, each `as expected`, and nothing between the porcelain command and `porcelain-end`.
 
 ---
 
@@ -3221,6 +3415,7 @@ Expected: nothing between the porcelain command and `porcelain-end`.
 - Create: `scripts/test-ralph-stop-hook.sh`
 - Create: `scripts/probe-session-skills.sh`
 - Create: `scripts/plugin-action.sh`
+- Create: `scripts/check-synced-skills.sh`
 
 - [ ] **Step 1: Write `scripts/check-plugin-list.sh`**
 
@@ -3416,7 +3611,62 @@ done
 pass "$action: ${#NAMES[@]} entries"
 ```
 
-- [ ] **Step 5: The upstream ralph scripts as a reference, from git and independent of the GitHub tarball**
+- [ ] **Step 5: Write `scripts/check-synced-skills.sh`**
+
+The skills synced from claude.ai (15 on 2026-12-14) live in `/home/francois/.claude/skills/synced/<id>/`, beside the folders the switch adds to `~/.claude/skills`, and a session lists each as `anthropic-skills:<name>`. This check reads their names from the one `manifest.json` there, never from a list in this plan, since the user enables and disables them on claude.ai. Item 7 runs it on the session of its probe. It is not red before the switch, since today's sessions list them: its controls are an empty manifest (step 7), then, on the session of Task 10's step 5, a PASS and a planted absence.
+
+What is known of the form (Claude Code 2.1.337, 2026-12-14): a headless session on this machine (entrypoint `sdk-cli`) listed the 14 synced skills of that morning to the model as `anthropic-skills:<name>`. That the init message lists them in the same form is read from the code, not measured; Task 10's step 5 measures it first.
+
+```bash
+#!/usr/bin/env bash
+# The skills synced from claude.ai, as a headless session lists them: each name in their manifest must appear as
+# anthropic-skills:<name> among the skills or the slash commands of the session's init message.
+# Usage: check-synced-skills.sh OUT_FILE SYNCED_ROOT
+#   OUT_FILE     a session's stream-json output, as probe-session-skills.sh writes it; only read.
+#   SYNCED_ROOT  the folder of the synced skills (/home/francois/.claude/skills/synced). It must hold exactly one
+#                <id>/manifest.json whose "skills" list names at least one skill; the names come from there, never
+#                from a list in this script, since the user enables and disables them on claude.ai.
+# The manifest is read first, so an empty one is COULD NOT RUN with or without a session.
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
+need_jq
+
+[ $# -eq 2 ] || could_not_run "usage: check-synced-skills.sh OUT_FILE SYNCED_ROOT"
+out=$1 root=$2
+make_workdir
+[ -d "$root" ] || could_not_run "no folder $root"
+find "$root" -mindepth 2 -maxdepth 2 -name manifest.json -type f >"$WORK/manifests"
+count=$(wc -l <"$WORK/manifests")
+[ "$count" -eq 1 ] || could_not_run "$count manifest.json files under $root, expected exactly one"
+manifest=$(cat "$WORK/manifests")
+names_jq='.skills | if type == "array" then .[] | .name else error("no skills list") end
+  | if type == "string" and test("^[A-Za-z0-9._-]+$") then . else error("not a plain skill name: \(tojson)") end'
+jq -r "$names_jq" "$manifest" >"$WORK/names" 2>"$WORK/err" \
+  || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot read the skill names of $manifest"; }
+[ -s "$WORK/names" ] || could_not_run "$manifest lists no skill"
+echo "names from $manifest: $(wc -l <"$WORK/names")"
+[ -s "$out" ] || could_not_run "no session output at $out"
+jq -c -n 'first(inputs | select(.type == "system" and .subtype == "init"))' "$out" >"$WORK/init" 2>"$WORK/err" \
+  || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot read $out as stream-json"; }
+[ -s "$WORK/init" ] || could_not_run "no init message in $out"
+lists=$(jq -r '(.skills | type) == "array" and (.slash_commands | type) == "array"' "$WORK/init")
+[ "$lists" = true ] || could_not_run "the init message in $out has no skills or no slash_commands list"
+names_of='(if type == "object" then (.name // "") else tostring end)'
+problems=0 total=0
+while IFS= read -r n; do
+  total=$((total + 1))
+  seen=$(jq -r --arg s "anthropic-skills:$n" "[.skills[], .slash_commands[] | $names_of | select(. == \$s)] | length" "$WORK/init")
+  if [ "$seen" -gt 0 ]; then
+    echo "anthropic-skills:$n: listed"
+  else
+    echo "anthropic-skills:$n: WRONG: absent from the session"
+    problems=$((problems + 1))
+  fi
+done <"$WORK/names"
+if [ "$problems" -eq 0 ]; then pass "the session lists the $total skills synced from claude.ai as anthropic-skills:<name>"; fi
+fail "$problems of the $total skills synced from claude.ai are not listed by the session"
+```
+
+- [ ] **Step 6: The upstream ralph scripts as a reference, from git and independent of the GitHub tarball**
 
 ```bash
 M=/home/francois/.local/state/claude-code-plugins-migration
@@ -3431,12 +3681,12 @@ head -n 1 "$M/reference/ralph-loop-upstream/stop-hook.sh" "$M/reference/ralph-lo
 ```
 Expected: the hashes `7edf13b72411e3045595847718383b2b6aac9230` and `d4f6e0fa259c6295bbea405a37257e9afc29d587` (the blobs at `d53f6ca4`), and `#!/bin/bash` as line 1 of each.
 
-- [ ] **Step 6: Red runs and controls**
+- [ ] **Step 7: Red runs and controls**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 C=/home/francois/.claude/plugins/cache/claude-plugins-official
-chmod 755 "$R/scripts/check-plugin-list.sh" "$R/scripts/test-ralph-stop-hook.sh" "$R/scripts/probe-session-skills.sh" "$R/scripts/plugin-action.sh"
+chmod 755 "$R/scripts/check-plugin-list.sh" "$R/scripts/test-ralph-stop-hook.sh" "$R/scripts/probe-session-skills.sh" "$R/scripts/plugin-action.sh" "$R/scripts/check-synced-skills.sh"
 UP="$M/reference/ralph-loop-upstream/stop-hook.sh"
 "$R/scripts/run-check.sh" "$L" "red: no @skills-dir plugin is listed before the switch" --expect 1 --expect-text "@skills-dir: absent, expected enabled" -- "$R/scripts/check-plugin-list.sh" after-switch "$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "control: plugin list without names" --expect 2 --expect-text "cannot read the names file /nonexistent" -- "$R/scripts/check-plugin-list.sh" after-switch /nonexistent
@@ -3450,6 +3700,9 @@ mkdir "$M/work/details-red"
 "$R/scripts/run-check.sh" "$L" "red: no @skills-dir inventory before the switch" --expect 1 --expect-text "@skills-dir: not installed (claude plugin details says not found)" -- "$R/scripts/plugin-details.sh" capture "$M/work/details-red" skills-dir "@$M/reference/declared-plugins.txt"
 rm -r "$M/work/details-red"
 "$R/scripts/run-check.sh" "$L" "control: plugin-action refuses an unknown action" --expect 2 --expect-text "unknown action frobnicate" -- "$R/scripts/plugin-action.sh" frobnicate superpowers
+mkdir "$M/work/synced-empty" "$M/work/synced-empty/x"; printf '{"skills": []}\n' > "$M/work/synced-empty/x/manifest.json"
+"$R/scripts/run-check.sh" "$L" "control: the synced skills check with an empty manifest" --expect 2 --expect-text "manifest.json lists no skill" -- "$R/scripts/check-synced-skills.sh" /nonexistent "$M/work/synced-empty"
+rm -r "$M/work/synced-empty"
 ```
 Expected:
 1. The first FAIL has 14 lines `…@skills-dir: absent, expected enabled`, while the 15 marketplace entries, rust-analyzer-lsp (user scope and 3 projects) and the builtin are `ok`.
@@ -3460,18 +3713,20 @@ Expected:
 6. FAIL: 14 "no linked folder" lines.
 7. FAIL: 14 "not installed" lines (claude plugin details says each NAME@skills-dir is not found).
 8. `COULD NOT RUN: unknown action frobnicate`, then `as expected`.
+9. `COULD NOT RUN: …/work/synced-empty/x/manifest.json lists no skill`, then `as expected`: the manifest is read before the session output, and an empty one never gives a PASS with nothing checked.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
-git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/probe-session-skills.sh scripts/plugin-action.sh
+git -C "$R" add scripts/check-plugin-list.sh scripts/test-ralph-stop-hook.sh scripts/probe-session-skills.sh scripts/plugin-action.sh scripts/check-synced-skills.sh
 git -C "$R" diff --cached --summary
 git -C "$R" commit -F - <<'EOF'
 feat(scripts): the after-switch checks, and plugin-action for the marketplace entries
 
 check-plugin-list, test-ralph-stop-hook and probe-session-skills, each seen red before the switch;
+check-synced-skills, which a session passes before and after the switch;
 plugin-action disables, enables or uninstalls the old marketplace entries one by one.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -3549,13 +3804,23 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 mkdir "$M/work/fake-ref"; printf 'Component inventory\n  Skills (1)  x\n  Agents (1)  y\nProjected token cost\n' > "$M/work/fake-ref/no-such-plugin@x.txt"
 "$R/scripts/run-check.sh" "$L" "control: a plugin with skills that is not loaded is seen" --expect 1 --expect-text "WRONG: the reference lists skills" -- "$R/scripts/probe-session-skills.sh" --reuse "$M/work/probe-before-switch.jsonl" "$M/work/fake-ref" x /home/francois/.claude/plugins/cache no-such-plugin
 rm -r "$M/work/fake-ref"
+S=/home/francois/.claude/skills/synced
+"$R/scripts/run-check.sh" "$L" "control: before the switch, the session lists the synced skills" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-before-switch.jsonl" "$S"
+N1=$(nix run --inputs-from "$R" nixpkgs#jq -- -r '.skills[0].name' "$(find "$S" -mindepth 2 -maxdepth 2 -name manifest.json)"); echo "planted absence: anthropic-skills:$N1"
+nix run --inputs-from "$R" nixpkgs#jq -- -c --arg s "anthropic-skills:$N1" 'if .type == "system" and .subtype == "init" then .skills -= [$s] | .slash_commands -= [$s] else . end' "$M/work/probe-before-switch.jsonl" > "$M/work/probe-no-synced.jsonl"
+"$R/scripts/run-check.sh" "$L" "control: a synced skill missing from the session is seen" --expect 1 --expect-text "anthropic-skills:$N1: WRONG: absent" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-no-synced.jsonl" "$S"
+rm "$M/work/probe-no-synced.jsonl"
 ```
 Expected:
 1. The red run: FAIL, each plugin "loaded from …/.claude/plugins/cache/…, expected only under /home/francois/.claude/skills", and each plugin with skills showing a count above 0, for example `superpowers: 17 skills or commands, 1 agents`.
 2. The first control: PASS.
 3. The second control: FAIL, with "the reference lists skills" and "the reference lists agents".
+4. The synced skills: one `anthropic-skills:<name>: listed` line for each name of the manifest (15 on 2026-12-14), then PASS.
+5. `planted absence: anthropic-skills:<the manifest's first name>`; then a FAIL whose line for that name says `WRONG: absent from the session`, every other name listed; then `as expected`.
 
 If the red run instead PASSes with the NOTE, the init message names no plugin folders: the probe cannot tell the two copies apart by folder. Report this to the user, who decides whether item 7 relies on the disable alone for that point.
+
+If the synced skills check (item 4) is a FAIL, this session's init message does not list them as `anthropic-skills:<name>`, and item 7 cannot use the check as written. Stop, and report it to the user with the init message's `skills` list (`nix run --inputs-from "$R" nixpkgs#jq -- -c 'select(.type == "system" and .subtype == "init") | .skills' "$M/work/probe-before-switch.jsonl"`); the user decides how item 7 checks them.
 
 - [ ] **Step 6: Report item 2 to the user**
 
@@ -3903,7 +4168,7 @@ Expected: 15 `done: disable …` lines, then PASS.
 
 - [ ] **Step 4: The checks of item 7**
 
-The probe in check 3 makes one short model call.
+The probe in check 4 makes one short model call; check 5 reads that session's output and makes none.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-1.log
 "$R/scripts/run-check.sh" "$L" "item 7: plugin list after the disable" -- "$R/scripts/check-plugin-list.sh" after-disable "$M/reference/declared-plugins.txt"
@@ -3911,6 +4176,7 @@ mkdir "$M/reference/details-skills-dir"
 "$R/scripts/run-check.sh" "$L" "item 7: inventories of the 14 @skills-dir plugins" -- "$R/scripts/plugin-details.sh" capture "$M/reference/details-skills-dir" skills-dir "@$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "item 7: same components as the item 2 reference" -- "$R/scripts/plugin-details.sh" compare "$M/reference/details" claude-plugins-official "$M/reference/details-skills-dir" skills-dir "@$M/reference/declared-plugins.txt"
 "$R/scripts/run-check.sh" "$L" "item 7: a new session shows the skills under their plugin prefix" -- "$R/scripts/probe-session-skills.sh" "$M/work/probe-after-disable.jsonl" "$M/reference/details" claude-plugins-official /home/francois/.claude/skills "@$M/reference/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "item 7: the skills synced from claude.ai are still listed" -- "$R/scripts/check-synced-skills.sh" "$M/work/probe-after-disable.jsonl" /home/francois/.claude/skills/synced
 "$R/scripts/run-check.sh" "$L" "item 7: the linked ralph-loop Stop hook runs by its path" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$M/reference/ralph-loop-upstream/stop-hook.sh"
 ```
 Expected, all PASS:
@@ -3918,7 +4184,8 @@ Expected, all PASS:
 2. 14 captures. If the `Source:` line of a skills-dir capture does not name `<name>@skills-dir`, the capture fails loudly: report its form to the user.
 3. 14 "same components".
 4. Each plugin with skills shows a count above 0, loaded from under `~/.claude/skills`, or the NOTE if Task 10 showed that the init message names no folders.
-5. The control line "unpatched hook fails as expected", then PASS.
+5. One `anthropic-skills:<name>: listed` line for each name of the manifest as it is then (15 on 2026-12-14), then PASS.
+6. The control line "unpatched hook fails as expected", then PASS.
 
 - [ ] **Step 5: If any check of step 4 fails or could not run**
 
@@ -4156,7 +4423,7 @@ Expected: SAME. DIFFERENT stops the undo and goes to the user.
   - the plugin layout, and the first line of ralph-loop's two scripts;
   - any minimum Claude Code version a manifest asks for.
 - Then the same builds with `build-configs.sh`. The byte comparison gets a new reference: `compare-plugins.sh` would gain a mode against the updated upstream trees, since the cache stays at the old revisions.
-- Then the user's merge of the branch into master, the push after asking, `nix flake update home-fcaddet` through pkexec, the user's switch, `probe-session-skills.sh` for the new session, and `test-ralph-stop-hook.sh` again.
+- Then the user's merge of the branch into master, the push after asking, `nix flake update home-fcaddet` through pkexec, the user's switch, `probe-session-skills.sh` and `check-synced-skills.sh` for the new session, and `test-ralph-stop-hook.sh` again.
 
 **Phase 3 (spec "Step 3: serena"):**
 - Adds `github:oraios/serena` as an input. Whether it follows nixpkgs is decided by building it both ways under heavy-job and comparing.
