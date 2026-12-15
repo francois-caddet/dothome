@@ -31,7 +31,8 @@
 # archive's file is written in PLUGINS_DIR with the live file's mode, then renamed over it, after a last check that the
 # live file is still RECORDS_AFTER_UNINSTALL. A stop before that leaves the records out, as after the uninstall.
 # After the changes, each folder put back must be the archive's (each entry's path, type, mode and link target, and each
-# file's sha256), and installed_plugins.json must equal the archive's file with the live file's mode; otherwise FAIL.
+# file's sha256), and installed_plugins.json must equal the archive's file with the live file's mode; otherwise FAIL,
+# which says not to run it again: a second run would take the folder for one that was there ("kept") and pass.
 # It prints only paths, plugin ids, counts and its own messages, never a value of the records files, nor jq's messages.
 # Output: "made: PATH", "put back: PATH", "kept: PATH (exists)", "records: R records of N plugins put back in
 # installed_plugins.json", then PASS "put back D data folders, C cache folders and the records of N plugins; kept K
@@ -237,11 +238,12 @@ for r in "${KEPT[@]}"; do echo "kept: $r (exists)"; done
 for r in "${PUT[@]}"; do
   tree_listing "$r" "$WORK/got" && tree_listing "$X/plugins/${r#"$PR"/}" "$WORK/want" \
     || could_not_run "cannot list $r to check it; the folders listed above are back, the records are not"
-  cmp -s "$WORK/want" "$WORK/got" || fail "$r is not the archive's folder after the put-back; the records are not put back"
+  cmp -s "$WORK/want" "$WORK/got" \
+    || fail "$r is not the archive's folder after the put-back; the records are not put back: do not run it again; ask the user"
 done
 for p in "${PARENTS[@]}"; do
   [ "$(stat -c %a -- "$p")" = "$(stat -c %a -- "$X/plugins/${p#"$PR"/}")" ] \
-    || fail "$p does not have the archive's mode after the put-back; the records are not put back"
+    || fail "$p does not have the archive's mode after the put-back; the records are not put back: do not run it again; ask the user"
 done
 
 # The records, last: the archive's installed_plugins.json, in PLUGINS_DIR with the live file's mode, renamed over it.
@@ -256,7 +258,7 @@ mv -fT -- "$NEWF" "$live" || could_not_run "the rename of the new installed_plug
 NEWF=""
 gmode=$(stat -c %a -- "$live") || gmode=""
 if [ -L "$live" ] || ! cmp -s "$WORK/archive.json" "$live" || [ "$gmode" != "$mode" ]; then
-  fail "installed_plugins.json is not the archive's file with the mode $mode after the rename (mode ${gmode:-none})"
+  fail "installed_plugins.json is not the archive's file with the mode $mode after the rename (mode ${gmode:-none}): do not run it again; ask the user"
 fi
 echo "records: $R records of $N plugins put back in installed_plugins.json"
 D=0 C=0

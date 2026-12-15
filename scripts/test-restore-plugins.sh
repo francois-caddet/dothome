@@ -27,9 +27,14 @@
 #                         installed_plugins.json equals the archive's and keeps the live file's mode (600 here, 644 in
 #                         the archive); the data folders and the deleted cache folder are back, each file with its
 #                         bytes and mode; each other cache folder is kept, with its marker; every other entry of P is
-#                         as before the run (path, type, mode, and each file's sha256)
+#                         as before the run (path, type, mode, and each file's sha256). Then, in a run of its own, -2's
+#                         whole cache folder deleted by the cleanup, at mode 750 in the archive: "made: PATH" for it, that
+#                         folder back at mode 750, the version folder put back as it was, and the same PASS and checks
 #   records-changed       a record planted in the live installed_plugins.json after the copy: COULD NOT RUN "changed
-#                         after the uninstall"
+#                         after the uninstall". Then, in a run of its own, a stand-in mktemp first on PATH appends one
+#                         byte to the live installed_plugins.json when the script makes the new one, as a concurrent
+#                         writer would: COULD NOT RUN "changed during the run", installed_plugins.json the copy after the
+#                         uninstall with that byte, and no temporary file left in P
 #   archive-differs       another plugin's record differs between the archive and the copy: COULD NOT RUN "differs from
 #                         the copy after the uninstall"
 #   outside-cache         -3's installPath is P/cache/../outside/... in the archive's file: COULD NOT RUN "is not under"
@@ -42,7 +47,7 @@
 #                         COULD NOT RUN "still has a record in installed_plugins.json", naming it
 #   folder-missing        -2's cache folder, deleted by the cleanup, is missing from the archive too: COULD NOT RUN "is
 #                         missing from the archive"
-# Each refusal must change nothing: a listing of P (each entry's path, type, mode and modification time, and each
+# Each refusal of the checks (the refusal cases' first runs) must change nothing: a listing of P (each entry's path, type, mode and modification time, and each
 # file's sha256) is the same before and after the run, and a WRONG line names what changed. Each assertion that fails
 # gets its own WRONG line.
 # PASS when every case gives its expected result; FAIL names the others; COULD NOT RUN when a case cannot be set up or
@@ -73,15 +78,20 @@ problems=()
 cases=0
 nwrong=0
 cname="" d="" C="" P="" PR="" A="" RA=""
+# DIR: the folders of a run of the current case, under DIR: C (the configuration folder), P (its plugins folder), A (the
+# archive), RA (the copy after the uninstall), and PR (P resolved). A further run of a case takes a subfolder of its own.
+case_dirs() {
+  d=$1
+  C="$d/claude" P="$d/claude/plugins" A="$d/backups/plugins-before-uninstall.tar.gz"
+  RA="$d/backups/installed_plugins.json.after-uninstall"
+  mkdir -p "$P" "$d/home" "$d/tmp" "$d/backups" || could_not_run "case $cname: cannot make its folders in $d"
+  PR=$(realpath -e -- "$P") || could_not_run "case $cname: cannot resolve $P"
+}
 begin() {
   cname=$1
   cases=$((cases + 1))
   nwrong=0
-  d="$WORK/cases/$cname"
-  C="$d/claude" P="$d/claude/plugins" A="$d/backups/plugins-before-uninstall.tar.gz"
-  RA="$d/backups/installed_plugins.json.after-uninstall"
-  mkdir -p "$P" "$d/home" "$d/tmp" "$d/backups" || could_not_run "case $cname: cannot make its folders"
-  PR=$(realpath -e -- "$P") || could_not_run "case $cname: cannot resolve $P"
+  case_dirs "$WORK/cases/$cname"
   echo "case $cname:"
 }
 wrong() {
@@ -203,18 +213,20 @@ changed_paths() {
   { diff "$1" "$2" || true; } | sed -n 's/^[<>] //p' | cut -f1 | LC_ALL=C sort -u | sed 's|^$|.|' | paste -sd ' '
 }
 # OUT NAME_ARGUMENT...: runs the script under test with the case's environment; its status goes to st. The paths it
-# passes are checked first.
+# passes are checked first. With RUN_PATH set, it is the script's PATH, its first folder in the scratch folder.
+RUN_PATH=""
 st=0
 run_script() {
   local out=$1 a
   shift
   local -a paths=("$A" "$P" "$RA" "$d/home" "$C" "$d/tmp" "$WORK")
+  if [ -n "$RUN_PATH" ]; then paths+=("${RUN_PATH%%:*}"); fi
   for a in "$@"; do
     case $a in @*) paths+=("${a#@}") ;; esac
   done
   inside "${paths[@]}" || could_not_run "case $cname: a path it would pass is outside the scratch folder; nothing was run"
   st=0
-  HOME="$d/home" CLAUDE_CONFIG_DIR="$C" TMPDIR="$d/tmp" TEST_SCRATCH_DIR="$WORK" \
+  HOME="$d/home" CLAUDE_CONFIG_DIR="$C" TMPDIR="$d/tmp" TEST_SCRATCH_DIR="$WORK" PATH="${RUN_PATH:-$PATH}" \
     "$WORK/src/restore-plugins.sh" "$A" "$P" "$RA" "$@" </dev/null >"$out" 2>&1 || st=$?
   sed 's/^/    /' "$out"
   echo "    restore-plugins.sh ended with status $st"
@@ -266,13 +278,13 @@ put_back_checks() {
   cmp -s "$d/outside.before" "$d/outside.after" \
     || wrong "files outside the put-back paths changed: $(changed_paths "$d/outside.before" "$d/outside.after")"
 }
-# LISTING: its lines without the put-back paths and installed_plugins.json.
+# LISTING: its lines without the put-back paths, installed_plugins.json, and the made parent folder MADE_PARENT if any.
 outside() {
-  awk -F '\t' -v a="cache/$CPO/$P2/2.0.0" -v b="data/$P1-$CPO" -v c="data/$P2-$CPO" -v e="$KEPT_DATA" '
+  awk -F '\t' -v a="cache/$CPO/$P2/2.0.0" -v b="data/$P1-$CPO" -v c="data/$P2-$CPO" -v e="$KEPT_DATA" -v f="$MADE_PARENT" '
     function under(p, x) { return x != "" && (p == x || index(p, x "/") == 1) }
-    !(under($1, a) || (under($1, b) && b != e) || under($1, c) || $1 == "installed_plugins.json")' "$1"
+    !(under($1, a) || (under($1, b) && b != e) || under($1, c) || (f != "" && $1 == f) || $1 == "installed_plugins.json")' "$1"
 }
-KEPT_DATA=""
+KEPT_DATA="" MADE_PARENT=""
 
 begin clean
 build_plugins
@@ -294,6 +306,32 @@ want_line "kept: $PR/cache/$CPO/$P1/1.0.0 (exists)"
 want_line "kept: $PR/cache/$CPO/$P3/3.0.0 (exists)"
 want_line "records: 4 records of 3 plugins put back in installed_plugins.json"
 put_back_checks ""
+# Then -2's whole cache folder deleted by the cleanup, the folder that holds its version folder, at mode 750 in the
+# archive: it is made with that mode ("made:"), and the version folder put back into it.
+case_dirs "$WORK/cases/$cname/parent-missing"
+build_plugins
+chmod 750 "$P/cache/$CPO/$P2" || could_not_run "case $cname: cannot set mode 750 on the cache folder of $P2"
+take_archive
+tar -tvzf "$A" >"$d/members.v" || could_not_run "case $cname: cannot list the archive"
+awk -v m="plugins/cache/$CPO/$P2/" '$NF == m && $1 == "drwxr-x---" { f = 1 } END { exit !f }' "$d/members.v" \
+  || could_not_run "case $cname: the archive does not hold the cache folder of $P2 at mode 750"
+play_uninstall "$P1" "$P2" "$P3"
+rm -rf -- "$P/cache/$CPO/$P2"
+[ ! -e "$P/cache/$CPO/$P2" ] || could_not_run "case $cname: the cache folder of $P2 is still there"
+copy_records
+chmod 600 "$P/installed_plugins.json" || could_not_run "case $cname: cannot set the live file's mode"
+change_outside
+MADE_PARENT="cache/$CPO/$P2"
+listing "$P" "$d/list.before" || could_not_run "case $cname: cannot list the plugins folder"
+run_script "$d/out" "$P1" "$P2" "$P3"
+[ "$st" = 0 ] || wrong "parent missing: status $st, not 0"
+want_line "made: $PR/cache/$CPO/$P2"
+want_line "put back: $PR/cache/$CPO/$P2/2.0.0"
+want_line "PASS: put back 2 data folders, 1 cache folders and the records of 3 plugins; kept 2 folders as they were"
+m=$(stat -c %a -- "$P/cache/$CPO/$P2" 2>/dev/null) || m="(none)"
+[ "$m" = 750 ] || wrong "parent missing: the cache folder of $P2 has the mode $m, not the archive's 750"
+put_back_checks ""
+MADE_PARENT=""
 end
 
 begin records-changed
@@ -307,6 +345,46 @@ jq '.plugins["planted-new@claude-plugins-official"] = [{scope: "user", installPa
   || could_not_run "case $cname: cannot plant a record"
 if cmp -s "$P/installed_plugins.json" "$RA"; then could_not_run "case $cname: the live file is still the copy"; fi
 refusal "changed after the uninstall"
+# Then installed_plugins.json changed by someone else during the run, after the checks and the folders: a stand-in
+# mktemp, first on PATH, calls the real one and then, asked for the new installed_plugins.json, appends one byte to the
+# live file, as a concurrent writer would. The last check before the rename must refuse.
+case_dirs "$WORK/cases/$cname/during-the-run"
+build_plugins
+take_archive
+play_uninstall "$P1" "$P2" "$P3"
+copy_records
+change_outside
+real_mktemp=$(command -v mktemp) || could_not_run "case $cname: mktemp is not on PATH"
+case $real_mktemp in /*) ;; *) could_not_run "case $cname: mktemp is not a program file ($real_mktemp)" ;; esac
+mkdir -p "$d/bin" || could_not_run "case $cname: cannot make $d/bin"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf '# Stand-in mktemp of test-restore-plugins.sh: the real mktemp, then one byte appended to the live\n'
+  printf '# installed_plugins.json when the template is the one of the new installed_plugins.json.\n'
+  printf 'real=%q\nmarker=%q\n' "$real_mktemp" "$d/mktemp-appended"
+  cat <<'EOF'
+"$real" "$@" || exit
+for a in "$@"; do
+  case $a in
+    */.installed_plugins.json.restore-plugins.*)
+      printf 'x' >>"${a%/*}/installed_plugins.json" && : >"$marker" || exit 1 ;;
+  esac
+done
+EOF
+} >"$d/bin/mktemp" || could_not_run "case $cname: cannot write the stand-in mktemp"
+chmod 755 "$d/bin/mktemp" || could_not_run "case $cname: cannot make the stand-in mktemp executable"
+{ cat "$RA" && printf 'x'; } >"$d/expected-live" || could_not_run "case $cname: cannot write the expected live file"
+RUN_PATH="$d/bin:$PATH"
+run_script "$d/out" "$P1" "$P2" "$P3"
+RUN_PATH=""
+[ -e "$d/mktemp-appended" ] || could_not_run "case $cname: the stand-in mktemp did not append its byte"
+[ "$st" = 2 ] || wrong "during the run: status $st, not 2"
+want_cnr "installed_plugins.json changed during the run"
+cmp -s "$P/installed_plugins.json" "$d/expected-live" \
+  || wrong "during the run: installed_plugins.json is not the copy after the uninstall with the concurrent byte"
+find "$P" \( -name '.installed_plugins.json.restore-plugins.*' -o -name '.restore-plugins.*' \) >"$d/leftovers" \
+  || could_not_run "case $cname: cannot look for temporary files"
+[ ! -s "$d/leftovers" ] || wrong "during the run: temporary files left: $(paste -sd ' ' "$d/leftovers")"
 end
 
 begin archive-differs
