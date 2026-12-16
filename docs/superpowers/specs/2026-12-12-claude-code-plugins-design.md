@@ -714,12 +714,12 @@ everything built after it are checked under them.
          entry, each "none" when there is none. The debug log, which could tell, is not written: security-guidance
          starts the inner reviewer with no debug option, and in trials the environment alone
          (`CLAUDE_CODE_DEBUG_LOGS_DIR`, `CLAUDE_DEBUG=1`) turned no debug log on.
-       - plugin-guard (decision 14) is recorded from the commit session itself, which loads it as any session does.
-         That session's debug log has a message "Hooks: SessionStart:startup [COMMAND] (plugin ID) finished with
+       - plugin-guard (decision 14) is recorded from the commit session itself, which loads it as a normal session
+         does. That session's debug log has a message "Hooks: SessionStart:startup [COMMAND] (plugin ID) finished with
          status N", followed by the hook's time in milliseconds, for each hook that finishes, one that prints nothing
          included, unlike the "Hook <name> (<event>) <outcome>:" message above. For a plugin of the skills directory
          the ID ends in `@skills-dir`. A hook that does not finish has another ending in place of "finished with
-         status N".
+         status N" (read in the program, not run).
        - Measured with Claude Code 2.1.337 on 2026-12-16, offline, in a scratch home. The user's decision of that day:
          the record says what can be seen, and says plainly what cannot.
      - If it fails, the work stops and the user decides.
