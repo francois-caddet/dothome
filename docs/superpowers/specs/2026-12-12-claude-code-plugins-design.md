@@ -361,8 +361,9 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       off.
 
     Not refused, since none links or starts anything beyond that text: `context` (the text written as `CLAUDE.md`),
-    `configDir`, `mutableSettings`, `package`, and the other keys of `settings`. Today both home configurations leave every refused option empty. The assertions are in
-    the module, so they hold in the two standalone configurations and in the NixOS system alike. The 24 keys share
+    `configDir`, `mutableSettings`, `package`, and the other keys of `settings`. Today both home configurations leave
+    every refused option empty. The assertions are in the module, so they hold in the two standalone configurations
+    and in the NixOS system alike. The 24 keys share
     decision 8's version limit: a key a later Claude Code adds would pass, so the list is read again in the schema and
     documentation of a newer Claude Code before the module installs it. An assertion, or one key of the list, is lifted
     only by the user's decision, later: one edit of `claude-code.nix` takes it out, the same commit updates its test,
@@ -393,8 +394,8 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       13 does not refuse it.
     - Its cost: Claude Code runs SessionStart hooks when a session starts, resumes, is cleared, compacted or forked.
       Each run is one `claude plugin list --json` and one jq, and sends Claude Code's telemetry event for that command
-      unless telemetry is off. The list alone took 0.57 to 0.63 s in the user's home (ten runs, 2026-12-16). Sessions that other programs start pay it too,
-      such as security-guidance's commit reviewer. The hook is timed in a scratch home before the switch and in the
+      unless telemetry is off. The list alone took 0.57 to 0.63 s in the user's home (ten runs, 2026-12-16).
+      Sessions that other programs start pay it too, such as security-guidance's commit reviewer. The hook is timed in a scratch home before the switch and in the
       user's home after it.
     - plugin-guard is the one exception to decision 8's rule of 2026-12-15 (no plugin beyond the 14 before the check
       handles its known limits). The user agreed to a 15th plugin that dothome owns; that it is the one exception was
