@@ -22,7 +22,9 @@ named and pinned. Amended on 2026-12-16, after the review of the phase 2 plan: d
 that goes with them, written here for the first time; decisions 13 (the build refuses what `programs.claude-code`
 would add outside decision 8's check) and 14 (plugin-guard), decided by the user that day, with the parts the user
 left to the lead of this work ("I let you decide") marked as such; and what follows from them in step 2, step 3 item
-2, the undo and the out-of-scope list.
+2, the undo and the out-of-scope list. Approved by the user that day (`4056866`). Amended again the same day, after
+the plan's check against it: step 2 item 5 records plugin-guard from the commit session's debug log, since the inner
+reviewer's transcript cannot show it (the user's decision).
 
 ## Problem
 
@@ -700,7 +702,11 @@ everything built after it are checked under them.
        - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
          run the inner Claude Code.
      - The finding reaches Claude with the new framing.
-     - Whether the inner reviewer loads the 15 linked plugins (the 14 and plugin-guard) is recorded.
+     - Whether the inner reviewer loads the 14 linked plugins from upstream is recorded. plugin-guard (decision 14) is
+       recorded from the commit session's own debug log, which names each plugin the session loads and each
+       SessionStart hook it runs. The inner reviewer's transcript cannot show it: a hook that prints nothing leaves no
+       trace there, and no plugin is named in it; and the inner reviewer, which security-guidance starts, writes no
+       debug log. Measured with Claude Code 2.1.337 on 2026-12-16; the user's decision of that day.
      - If it fails, the work stops and the user decides.
 
 ### Step 3: serena
