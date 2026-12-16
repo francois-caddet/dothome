@@ -24,7 +24,8 @@ would add outside decision 8's check) and 14 (plugin-guard), decided by the user
 left to the lead of this work ("I let you decide") marked as such; and what follows from them in step 2, step 3 item
 2, the undo and the out-of-scope list. Approved by the user that day (`4056866`). Amended again the same day, after
 the plan's check against it: step 2 item 5 records plugin-guard from the commit session's debug log, since the inner
-reviewer's transcript cannot show it (the user's decision).
+reviewer's transcript cannot show it (the user's decision), and says what trials showed that day: the inner reviewer,
+as security-guidance starts it, is expected to load none of the linked plugins.
 
 ## Problem
 
@@ -703,23 +704,24 @@ everything built after it are checked under them.
          run the inner Claude Code.
      - The finding reaches Claude with the new framing.
      - What is recorded about the plugins that load:
-       - Whether the inner reviewer loads the 14 linked plugins from upstream is recorded from its transcript, which
-         names a plugin through the plugin's skills, commands and agents (`PLUGIN:NAME` in its listings).
-       - Two of the 14 have none of these. explanatory-output-style is recorded by its SessionStart hook, which prints
-         its text at every start: the transcript's entry for a hook run at startup that prints something holds the
-         hook's command as its `hooks.json` gives it, and no other of the 15 plugins that dothome declares, the 14 and
-         plugin-guard, uses that command. security-guidance's hooks are not relied on to print, so whether the inner
-         reviewer loads security-guidance is not recorded.
-       - plugin-guard (decision 14) has none of these either, and its SessionStart hook prints nothing when all is
-         well, which leaves no entry in a transcript. What is recorded for it is that the commit session itself loaded
-         it and ran that hook. That session's debug log has a message "Hooks: SessionStart:startup [COMMAND] (plugin
-         ID) finished with status N", followed by the hook's time in milliseconds, for each hook that finishes, one
-         that prints nothing included, unlike the "Hook <name> (<event>) <outcome>:" message above.
-       - Whether the inner reviewer loads plugin-guard is not recorded. security-guidance starts it with no debug
-         option, and in trials the environment alone (`CLAUDE_CODE_DEBUG_LOGS_DIR`, `CLAUDE_DEBUG=1`) turned no debug
-         log on.
-       - Measured with Claude Code 2.1.337 on 2026-12-16, with plugins given by `--plugin-dir`; the line's format is
-         the same for every plugin in the binary's text. The user's decision of that day.
+       - The inner reviewer. security-guidance starts it with no setting sources (`setting_sources=[]`) and only the
+         tools Read, Grep and Glob. A session started with the same tools and setting sources, in a scratch home,
+         loaded none of the plugins in `~/.claude/skills`. With those tools alone, the plugins loaded, but the
+         transcript held no skill or agent listing. A normal session, the control, loaded them and named them.
+       - So the inner reviewer is expected to load none of the 15 linked plugins, and its transcript could name none
+         by its skills, commands or agents even if they loaded. The commit review records what the inner reviewer's
+         transcripts show all the same: the plugins their listings name, and the command of each SessionStart hook
+         entry, each "none" when there is none. The debug log, which could tell, is not written: security-guidance
+         starts the inner reviewer with no debug option, and in trials the environment alone
+         (`CLAUDE_CODE_DEBUG_LOGS_DIR`, `CLAUDE_DEBUG=1`) turned no debug log on.
+       - plugin-guard (decision 14) is recorded from the commit session itself, which loads it as any session does.
+         That session's debug log has a message "Hooks: SessionStart:startup [COMMAND] (plugin ID) finished with
+         status N", followed by the hook's time in milliseconds, for each hook that finishes, one that prints nothing
+         included, unlike the "Hook <name> (<event>) <outcome>:" message above. For a plugin of the skills directory
+         the ID ends in `@skills-dir`. A hook that does not finish has another ending in place of "finished with
+         status N".
+       - Measured with Claude Code 2.1.337 on 2026-12-16, offline, in a scratch home. The user's decision of that day:
+         the record says what can be seen, and says plainly what cannot.
      - If it fails, the work stops and the user decides.
 
 ### Step 3: serena
