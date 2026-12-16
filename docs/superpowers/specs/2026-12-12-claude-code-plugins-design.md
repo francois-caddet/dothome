@@ -19,10 +19,10 @@ checks after the switch; step 2 item 2; step 3 item 2). It passed three review r
 fixed here. It was approved by the user on 2026-12-15 (`c455c09`), with its three scope choices: markdown examples
 left as they are, store paths inside scripts and Nix-built programs run by name allowed, and `hooks/run-hook.cmd`
 named and pinned. Amended on 2026-12-16, after the review of the phase 2 plan: decision 8's known limits and the rule
-that goes with them, written here for the first time; decisions 13 (the build refuses what
-`programs.claude-code` would add outside decision 8's check) and 14 (plugin-guard), decided by the user that day, with
-the parts the user left to the lead of this work ("I let you decide") marked as such; and what follows from them in
-step 2, step 3 item 2, the undo and the out-of-scope list.
+that goes with them, written here for the first time; decisions 13 (the build refuses what `programs.claude-code`
+would add outside decision 8's check) and 14 (plugin-guard), decided by the user that day, with the parts the user
+left to the lead of this work ("I let you decide") marked as such; and what follows from them in step 2, step 3 item
+2, the undo and the out-of-scope list.
 
 ## Problem
 
@@ -290,9 +290,10 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
        made the build's rule by the user on 2026-12-16, decision 13), is added before the check handles them. The
        one exception is plugin-guard, decided on 2026-12-16 by the lead of this work under the user's delegation
        (decision 14).
-     - An update of the 14 lists every command text in one of these forms, and each `#!/usr/bin/env` line whose
-       program word holds a `/` or a variable, each marked new or already present, and fails on none of them (the
-       user's decision of 2026-12-15; step 2 item 2).
+     - An update of the 14 lists the command texts in these forms that its rules recognise, and each
+       `#!/usr/bin/env` line whose program word holds a `/` or a variable, each marked new or already present, and
+       fails on none of them (the user's decision of 2026-12-15; step 2 item 2). Its rules are the plan's, with exact
+       lists of wrappers, shells and interpreters; a form outside them, and the version gap, are not listed.
 9. **Before the uninstall, the 15 entries are deleted from `settings.json` and the new copies tested alone**, so that a
    check of the new copies cannot be answered by the old ones; the old plugins stay installed until step 1 item 8, and
    `claude plugin enable` reverts. The entries are deleted, not disabled, because a disabled entry still hides the new
@@ -360,26 +361,26 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       a prefix that wraps every command Claude Code starts. The phase 2 plan lists the 24, and the keys read and left
       off.
 
-    Not refused, since none links or starts anything beyond that text: `context` (the text written as `CLAUDE.md`),
-    `configDir`, `mutableSettings`, `package`, and the other keys of `settings`. Today both home configurations leave
-    every refused option empty. The assertions are in the module, so they hold in the two standalone configurations
-    and in the NixOS system alike. The 24 keys share decision 8's version limit: a key a later Claude Code adds would
-    pass, so the list is read again in the schema and documentation of a newer Claude Code before the module installs
-    it. An assertion, or one key of the list, is lifted only by the user's decision, later: one edit of
-    `claude-code.nix` takes it out, the same commit updates its test, and the commit's message records the decision.
-    Declaring the user's settings in home-manager later remains a separate change (decision 6); a plugin of the
-    user's own would go in `claude-code/plugins.nix`, through decision 8's check and its rule.
+    Not refused: `context` (the text written as `CLAUDE.md`, which runs nothing), `package` (Claude Code itself),
+    `configDir` and `mutableSettings` (where and how home-manager writes its files), and the other keys of
+    `settings`. Today both home configurations leave every refused option empty. The assertions are in the module,
+    so they hold in the two standalone configurations and in the NixOS system alike. The 24 keys share decision 8's
+    version limit: a key a later Claude Code adds would pass, so the list is read again in the schema and
+    documentation of a newer Claude Code before the module installs it. An assertion, or one key of the list, is
+    lifted only by the user's decision, later: one edit of `claude-code.nix` takes it out, the same commit updates its
+    test, and the commit's message records the decision. Declaring the user's settings in home-manager later remains a
+    separate change (decision 6); a plugin of the user's own would go in `claude-code/plugins.nix`, through decision
+    8's check and its rule.
 14. **plugin-guard warns about plugins outside decision 8's check; no managed settings.** Chosen by the user on
     2026-12-16, among the options reported that day: a check run from a terminal, `check-plugin-list.sh steady`, and
     a SessionStart hook in a 15th plugin that dothome owns, plugin-guard. `/etc/nixos` does not change.
     - Both apply one rule to what `claude plugin list --json` prints, with the names of the plugins dothome declares.
       Allowed: the built-in plugins (`@builtin`); the plugins synced from claude.ai (`@synced`);
       `rust-analyzer-lsp@claude-plugins-official` (decision 10), at any scope and in any number of projects; and each
-      declared plugin's
-      `@skills-dir` row at user scope. A problem: any other marketplace plugin, enabled or not; a skills-directory
-      plugin dothome does not declare, or a second copy of a declared one in a project; a plugin given on the command
-      line; a row that names no source; and a declared plugin without exactly one `@skills-dir` row at user scope,
-      enabled and without an error, plugin-guard itself included.
+      declared plugin's `@skills-dir` row at user scope. A problem: any other marketplace plugin, enabled or not; a
+      skills-directory plugin dothome does not declare, or a second copy of a declared one in a project; a plugin
+      given on the command line; a row that names no source; and a declared plugin without exactly one `@skills-dir`
+      row at user scope, enabled and without an error, plugin-guard itself included.
     - The hook warns and never stops a session: what it finds is the user's to remove. It prints nothing when all is
       well; otherwise one message that Claude Code shows the user, naming plugin ids, scopes and reasons only, never a
       path, an error text, a project or a setting. When it cannot check, it says so. It runs only programs given by
