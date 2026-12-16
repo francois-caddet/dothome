@@ -707,9 +707,9 @@ everything built after it are checked under them.
          names a plugin through the plugin's skills, commands and agents (`PLUGIN:NAME` in its listings).
        - Two of the 14 have none of these. explanatory-output-style is recorded by its SessionStart hook, which prints
          its text at every start: the transcript's entry for a hook run at startup that prints something holds the
-         hook's command as its `hooks.json` gives it, and no other of the 15 plugins uses that command.
-         security-guidance's hooks are not relied on to print, so whether the inner reviewer loads security-guidance
-         is not recorded.
+         hook's command as its `hooks.json` gives it, and no other of the 15 plugins that dothome declares, the 14 and
+         plugin-guard, uses that command. security-guidance's hooks are not relied on to print, so whether the inner
+         reviewer loads security-guidance is not recorded.
        - plugin-guard (decision 14) has none of these either, and its SessionStart hook prints nothing when all is
          well, which leaves no entry in a transcript. What is recorded for it is that the commit session itself loaded
          it and ran that hook. That session's debug log has a message "Hooks: SessionStart:startup [COMMAND] (plugin
