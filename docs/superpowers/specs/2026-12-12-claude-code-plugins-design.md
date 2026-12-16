@@ -363,13 +363,12 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     Not refused, since none links or starts anything beyond that text: `context` (the text written as `CLAUDE.md`),
     `configDir`, `mutableSettings`, `package`, and the other keys of `settings`. Today both home configurations leave
     every refused option empty. The assertions are in the module, so they hold in the two standalone configurations
-    and in the NixOS system alike. The 24 keys share
-    decision 8's version limit: a key a later Claude Code adds would pass, so the list is read again in the schema and
-    documentation of a newer Claude Code before the module installs it. An assertion, or one key of the list, is lifted
-    only by the user's decision, later: one edit of `claude-code.nix` takes it out, the same commit updates its test,
-    and the commit's message records the decision. Declaring the user's settings in home-manager later remains a
-    separate change (decision 6); a plugin of the user's own would go in `claude-code/plugins.nix`, through decision
-    8's check and its rule.
+    and in the NixOS system alike. The 24 keys share decision 8's version limit: a key a later Claude Code adds would
+    pass, so the list is read again in the schema and documentation of a newer Claude Code before the module installs
+    it. An assertion, or one key of the list, is lifted only by the user's decision, later: one edit of
+    `claude-code.nix` takes it out, the same commit updates its test, and the commit's message records the decision.
+    Declaring the user's settings in home-manager later remains a separate change (decision 6); a plugin of the
+    user's own would go in `claude-code/plugins.nix`, through decision 8's check and its rule.
 14. **plugin-guard warns about plugins outside decision 8's check; no managed settings.** Chosen by the user on
     2026-12-16, among the options reported that day: a check run from a terminal, `check-plugin-list.sh steady`, and
     a SessionStart hook in a 15th plugin that dothome owns, plugin-guard. `/etc/nixos` does not change.
@@ -395,8 +394,8 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - Its cost: Claude Code runs SessionStart hooks when a session starts, resumes, is cleared, compacted or forked.
       Each run is one `claude plugin list --json` and one jq, and sends Claude Code's telemetry event for that command
       unless telemetry is off. The list alone took 0.57 to 0.63 s in the user's home (ten runs, 2026-12-16).
-      Sessions that other programs start pay it too, such as security-guidance's commit reviewer. The hook is timed in a scratch home before the switch and in the
-      user's home after it.
+      Sessions that other programs start pay it too, such as security-guidance's commit reviewer. The hook is timed in
+      a scratch home before the switch and in the user's home after it.
     - plugin-guard is the one exception to decision 8's rule of 2026-12-15 (no plugin beyond the 14 before the check
       handles its known limits). The user agreed to a 15th plugin that dothome owns; that it is the one exception was
       decided by the lead of this work under the user's delegation ("I let you decide"): its one hook command has no
