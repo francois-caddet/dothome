@@ -704,12 +704,17 @@ everything built after it are checked under them.
      - The finding reaches Claude with the new framing.
      - What is recorded about the plugins that load:
        - Whether the inner reviewer loads the 14 linked plugins from upstream is recorded from its transcript, which
-         names a plugin through the plugin's skills and agents (`PLUGIN:NAME` in its listings).
-       - plugin-guard (decision 14) has neither, and its SessionStart hook prints nothing when all is well, which leaves
-         no entry in a transcript. What is recorded for it is that the commit session itself loaded it and ran that
-         hook. That session's debug log has a line "Hooks: SessionStart:startup [COMMAND] (plugin ID) finished with
-         status N" for every hook it runs, one that prints nothing included, unlike the "Hook <name> (<event>)
-         <outcome>:" message above.
+         names a plugin through the plugin's skills, commands and agents (`PLUGIN:NAME` in its listings).
+       - Two of the 14 have none of these. explanatory-output-style is recorded by its SessionStart hook, which prints
+         its text at every start: the transcript's entry for a hook run at startup that prints something holds the
+         hook's command as its `hooks.json` gives it, and no other of the 15 plugins uses that command.
+         security-guidance's hooks are not relied on to print, so whether the inner reviewer loads security-guidance
+         is not recorded.
+       - plugin-guard (decision 14) has none of these either, and its SessionStart hook prints nothing when all is
+         well, which leaves no entry in a transcript. What is recorded for it is that the commit session itself loaded
+         it and ran that hook. That session's debug log has a message "Hooks: SessionStart:startup [COMMAND] (plugin
+         ID) finished with status N", followed by the hook's time in milliseconds, for each hook that finishes, one
+         that prints nothing included, unlike the "Hook <name> (<event>) <outcome>:" message above.
        - Whether the inner reviewer loads plugin-guard is not recorded. security-guidance starts it with no debug
          option, and in trials the environment alone (`CLAUDE_CODE_DEBUG_LOGS_DIR`, `CLAUDE_DEBUG=1`) turned no debug
          log on.
