@@ -18,7 +18,11 @@ now covers every declared plugin, not only ralph-loop's two scripts (fact 17; in
 checks after the switch; step 2 item 2; step 3 item 2). It passed three review rounds; the third found one issue,
 fixed here. It was approved by the user on 2026-12-15 (`c455c09`), with its three scope choices: markdown examples
 left as they are, store paths inside scripts and Nix-built programs run by name allowed, and `hooks/run-hook.cmd`
-named and pinned.
+named and pinned. Amended on 2026-12-16, after the review of the phase 2 plan: decision 8's known limits and the rule
+the user set with them on 2026-12-15, written here for the first time; decisions 13 (the build refuses what
+`programs.claude-code` would add outside decision 8's check) and 14 (plugin-guard), decided by the user that day, with
+the parts the user left to the lead of this work ("I let you decide") marked as such; and what follows from them in
+step 2, step 3 item 2, the undo and the out-of-scope list.
 
 ## Problem
 
@@ -260,6 +264,20 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
      that security-guidance's launcher runs (decision 12), is allowed, and so are programs that Nix builds and a
      plugin runs by name, such as serena's wrapper (step 3), whose own line 1 is a store path. Examples and mentions
      in markdown that Claude Code does not run are text, and are left as they are.
+   - **Known limits, and the rule that comes with them** (the user's decisions of 2026-12-15). The check reads one
+     program per command text, and its lists of keys, events and places come from Claude Code 2.1.337. It does not
+     see: a later command after `&&`, `||`, `|`, `;`, a lone `&` or a line break, or inside `$(…)`, `<(…)`, `>(…)`
+     or backticks; the later lines of a ```` ```! ```` block; a command in a group or after a negation; the program
+     after a wrapper (`env /bin/sh`, `bash -c '/bin/sh'`) or run by `eval`, `source`, `.`, `builtin` or `coproc`;
+     code given inline to an interpreter (`python3 -c`); a `#!/usr/bin/env` line whose program word holds a `/`, or
+     comes after an assignment, a variable or an option's argument; a first word that is a shell keyword; and what a
+     Claude Code other than 2.1.337 adds. None of these was found in the 14 plugins, at phase 1's revisions or at the
+     upstream heads of 2026-12-15. They stay known limits for the 14, and the version limit is a real gap, to be
+     fixed when there is time or when it matters. No plugin beyond the 14, and no MCP server, LSP server or skill
+     through `programs.claude-code`, is added before the check handles them, with one exception, plugin-guard
+     (decision 14). An update of the 14 lists every command text with an operator or a wrapper, and each
+     `#!/usr/bin/env` line whose program word holds a `/`, marked new or already present, and fails on none of them
+     (step 2 item 2).
 9. **Before the uninstall, the 15 entries are deleted from `settings.json` and the new copies tested alone**, so that a
    check of the new copies cannot be answered by the old ones; the old plugins stay installed until step 1 item 8, and
    `claude plugin enable` reverts. The entries are deleted, not disabled, because a disabled entry still hides the new
@@ -310,6 +328,68 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       prompt wait (fact 15). Before anything is built, its time is measured on copies of the user's largest
       repositories. The user then chooses: keep it, drop it from the linked copy, or keep it with a time limit.
       Chosen by the user, 2026-12-13.
+13. **The build refuses whatever `programs.claude-code` would add outside decision 8's check.** Chosen by the user on
+    2026-12-16: the rule of decision 8 that `claude-code.nix` stated only as a comment is enforced by home-manager
+    assertions in the module, and they cover every option of `programs.claude-code` that makes home-manager link or
+    start something Claude Code would load or run, and the keys of its `settings` that make Claude Code run a command.
+    Each refusal names its option or key:
+    - a plugin that is not one of the trees decision 8's check builds, compared by store path, so that a value under
+      one of the declared names that bypasses the check is refused too;
+    - any entry of `mcpServers`, `lspServers`, `skills`, `hooks`, `agents`, `commands`, `outputStyles`, `rules` and
+      `marketplaces`, any folder in `hooksDir`, `agentsDir`, `commandsDir` and `rulesDir`, and `enableMcpIntegration`
+      set to true. home-manager links the MCP and LSP servers into a plugin of its own that decision 8's check never
+      sees;
+    - any of the 24 keys of `settings` that make Claude Code 2.1.337 run a command, or load a plugin, a marketplace
+      or an MCP server, read in the settings schema the binary carries and in Claude Code's documentation: among
+      them `hooks`, `statusLine`, `apiKeyHelper`, `enabledPlugins`, `extraKnownMarketplaces` and `env`, which can set
+      a prefix that wraps every command Claude Code starts. The phase 2 plan lists the 24, and the keys read and left
+      off.
+
+    Not refused: `context` (the text written as `CLAUDE.md`), `configDir`, `mutableSettings`, `package`, and the
+    other keys of `settings`. Today both home configurations leave every refused option empty. The assertions are in
+    the module, so they hold in the two standalone configurations and in the NixOS system alike. The 24 keys share
+    decision 8's version limit: a key a later Claude Code adds would pass, so the list is read again in the schema and
+    documentation of a newer Claude Code before the module installs it. An assertion, or one key of the list, is lifted
+    only by the user's decision, later: one edit of `claude-code.nix` takes it out, the same commit updates its test,
+    and the commit's message records the decision. Declaring the user's settings in home-manager later remains a
+    separate change (decision 6); a plugin of the user's own would go in `claude-code/plugins.nix`, through decision
+    8's check and its rule.
+14. **plugin-guard warns about plugins outside decision 8's check; no managed settings.** Chosen by the user on
+    2026-12-16, among the options reported that day: a check run from a terminal, `check-plugin-list.sh steady`, and
+    a SessionStart hook in a 15th plugin that dothome owns, plugin-guard. `/etc/nixos` does not change.
+    - Both apply one rule to what `claude plugin list --json` prints, with the names of the plugins dothome declares.
+      Allowed: the built-in plugins (`@builtin`); the plugins synced from claude.ai (`@synced`); rust-analyzer-lsp
+      from the marketplace, at any scope and in any number of projects (decision 10); and each declared plugin's
+      `@skills-dir` row at user scope. A problem: any other marketplace plugin, enabled or not; a skills-directory
+      plugin dothome does not declare, or a second copy of a declared one in a project; a plugin given on the command
+      line; a row that names no source; and a declared plugin without exactly one `@skills-dir` row at user scope,
+      enabled and without an error, plugin-guard itself included.
+    - The hook warns and never stops a session: what it finds is the user's to remove. It prints nothing when all is
+      well; otherwise one message that Claude Code shows the user, naming plugin ids, scopes and reasons only, never a
+      path, an error text, a project or a setting. When it cannot check, it says so. It runs only programs given by
+      their store paths (the Claude Code home-manager installs, jq, `timeout`), and bash through `#!/usr/bin/env`
+      (decision 8). Its time limit for the list, with the second after it in which `timeout` kills, stays below the
+      hook's own timeout, so that it can still say it gave up; its test checks this.
+    - The plugins synced from claude.ai are plugins the user enabled on claude.ai, which Claude Code downloads to
+      `~/.claude/plugins/synced` and loads in every session. They stay allowed (the user's choice, "Allow all
+      synced"), with a known limit: such a plugin can carry hooks or MCP servers that decision 8's check never reads,
+      and plugin-guard does not warn about it. The setting `syncClaudeAiPlugins: false` turns the sync off; decision
+      13 does not refuse it.
+    - Its cost: Claude Code runs SessionStart hooks when a session starts, resumes, is cleared, compacted or forked.
+      Each run is one `claude plugin list --json` and one jq, about 0.6 s as measured on 2026-12-16, and sends Claude
+      Code's telemetry event for that command unless telemetry is off. Sessions that other programs start pay it too,
+      such as security-guidance's commit reviewer. The hook is timed in a scratch home before the switch and in the
+      user's home after it.
+    - plugin-guard is the one exception to decision 8's rule of 2026-12-15 (no plugin beyond the 14 before the check
+      handles its known limits). The user agreed to a 15th plugin that dothome owns; that it is the one exception was
+      decided by the lead of this work under the user's delegation ("I let you decide"): its one hook command has no
+      chain and no wrapper, and its one file with a `#!` line has `#!/usr/bin/env bash`, so none of the known limits
+      applies to it. It goes through decision 8's check and decision 13's assertions like every declared plugin.
+    - Left out: Claude Code's managed settings, `/etc/claude-code/managed-settings.json` written through
+      `environment.etc` in `/etc/nixos`, with `strictKnownMarketplaces` set to the official marketplace and the
+      skills directory. They would stop a plugin of another marketplace before its download, where plugin-guard warns
+      once it is listed, but would not catch a second plugin of the official marketplace itself, which plugin-guard
+      does.
 
 ## Design
 
@@ -439,6 +519,9 @@ Between items 5 and 7, sessions use the old marketplace copies, as before the sw
 used from item 7 on.
 
 ### Step 2: the latest plugin versions
+
+Before item 1, the module gains decision 13's assertions and decision 14's plugin-guard, so that the update and
+everything built after it are checked under them.
 
 1. `nix flake update superpowers claude-plugins-official huggingface-skills`. Claude Code stays at its revision. The
    report names the release tag each new revision corresponds to, if any (superpowers: v7.1.0 today).
@@ -606,8 +689,13 @@ used from item 7 on.
    main branch on 2026-12-15), not `serena-env`, which would also put its own `python3` on `PATH`. It goes in the
    user's profile, which puts it on `PATH`. The arguments are read from `external_plugins/serena/.mcp.json` at the
    pinned `claude-plugins-official` revision (today: `start-mcp-server`). This creates the generated plugin
-   `claude-code-home-manager` (fact 8): 15 `@skills-dir` plugins from then on. Decision 8's check also reads that
-   generated plugin.
+   `claude-code-home-manager` (fact 8): 16 `@skills-dir` plugins from then on, with plugin-guard. Decision 8's check
+   also reads that generated plugin.
+   - Two decisions of 2026-12-16 stand in the way of this item as written, and step 3 settles them first. Decision 8's
+     rule wants the check to handle its known limits before anything is added beyond the 14, so step 3 starts by
+     extending it. Decision 13 refuses any entry of `mcpServers`, so step 3's plan proposes how serena meets it: the
+     assertion lifted for serena alone, or serena brought in another way. The user decides.
+   - serena's plugin is added to plugin-guard's names, or plugin-guard warns about it at every session start.
 3. Check that the server starts and that its tools appear in a new session (named `mcp__plugin_hm_serena__…`).
 4. To check: whether serena downloads language servers itself at run time, a download the flake would not pin.
 5. Its tools are offered in every session.
@@ -637,11 +725,16 @@ step, and the output goes to the user. Nothing is retried until it turns green.
   the put-back must change, goes to the user instead if it changed after the uninstall in any other way (a plugin
   installed meanwhile). Every other file under `~/.claude/plugins/` is left as it is, including the ones Claude Code
   rewrites by itself.
+- An undo of step 2 keeps decision 13's assertions (the user's decision of 2026-12-16) and decision 14's plugin-guard
+  (decided the same day by the lead of this work, under the user's delegation): it goes back to phase 1's plugin
+  versions, which still need both. How the undo tells their commits from the others is settled in the plan.
 
 ## Out of scope
 
 - The user's own skills, hooks and `CLAUDE.md` (decision 7).
 - rust-analyzer-lsp, which stays on the marketplace (decision 10).
 - Switching the standalone setups on their machines (decision 11).
-- Updating Claude Code itself (`nix flake update claude-code` can be done at any time, separately).
+- Updating Claude Code itself (`nix flake update claude-code` can be done at any time, separately). Decision 13's
+  keys are read again in the new version before it is installed, and decision 8's version limit applies from then on.
+- Claude Code's managed settings (decision 14).
 - The marketplace registration (`extraKnownMarketplaces`, `known_marketplaces.json`) stays as it is.
