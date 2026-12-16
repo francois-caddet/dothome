@@ -682,8 +682,8 @@ everything built after it are checked under them.
            "stdout:" part and a "stderr:" part, each present only when not empty. An outcome "error" adds " status
            code N" after the colon when the exit code is known, and is logged at level ERROR; other outcomes at level
            DEBUG.
-         - Nothing is logged for a hook that succeeded with no output; an output over 4,000,000 characters is replaced
-           by a notice.
+         - No such message is logged for a hook that succeeded with no output; an output over 4,000,000 characters is
+           replaced by a notice.
          - The file holds one entry per line, `<time> [<LEVEL>] <message>`. A message that spans several lines, as
            each of these that carries output does, is stored as a single JSON string, so the reader decodes it
            before looking for the metrics.
@@ -702,11 +702,19 @@ everything built after it are checked under them.
        - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
          run the inner Claude Code.
      - The finding reaches Claude with the new framing.
-     - Whether the inner reviewer loads the 14 linked plugins from upstream is recorded. plugin-guard (decision 14) is
-       recorded from the commit session's own debug log, which names each plugin the session loads and each
-       SessionStart hook it runs. The inner reviewer's transcript cannot show it: a hook that prints nothing leaves no
-       trace there, and no plugin is named in it; and the inner reviewer, which security-guidance starts, writes no
-       debug log. Measured with Claude Code 2.1.337 on 2026-12-16; the user's decision of that day.
+     - What is recorded about the plugins that load:
+       - Whether the inner reviewer loads the 14 linked plugins from upstream is recorded from its transcript, which
+         names a plugin through the plugin's skills and agents (`PLUGIN:NAME` in its listings).
+       - plugin-guard (decision 14) has neither, and its SessionStart hook prints nothing when all is well, which leaves
+         no entry in a transcript. What is recorded for it is that the commit session itself loaded it and ran that
+         hook. That session's debug log has a line "Hooks: SessionStart:startup [COMMAND] (plugin ID) finished with
+         status N" for every hook it runs, one that prints nothing included, unlike the "Hook <name> (<event>)
+         <outcome>:" message above.
+       - Whether the inner reviewer loads plugin-guard is not recorded. security-guidance starts it with no debug
+         option, and in trials the environment alone (`CLAUDE_CODE_DEBUG_LOGS_DIR`, `CLAUDE_DEBUG=1`) turned no debug
+         log on.
+       - Measured with Claude Code 2.1.337 on 2026-12-16, with plugins given by `--plugin-dir`; the line's format is
+         the same for every plugin in the binary's text. The user's decision of that day.
      - If it fails, the work stops and the user decides.
 
 ### Step 3: serena
