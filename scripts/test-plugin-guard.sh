@@ -7,8 +7,9 @@
 # - plugin-guard, as declared and once per case with the case's stand-in for claude, builds through decision 8's check;
 # - the hooks.json plugin-guard as declared was built with holds one hook, the SessionStart command
 #   ${CLAUDE_PLUGIN_ROOT}/hooks/session-start (the file this test runs), with a timeout in whole seconds; and the time
-#   limit of plugin-guard as declared, a whole number of seconds, with the 1 s that timeout waits before its KILL, ends
-#   before that timeout, so that the hook can still say it gave up before Claude Code stops it;
+#   limit of plugin-guard as declared, a whole number of seconds, at least 1 (timeout reads 0 as no limit at all), with
+#   the 1 s that timeout waits before its KILL, ends before that timeout, so that the hook can still say it gave up
+#   before Claude Code stops it;
 # - the rule refuses the two forms of input no case's list reaches, two JSON values and a list that holds null (rows.jq's
 #   head: anything but exactly one list of objects stops jq with an error, never an output), each with its own error,
 #   run with the hook's own jq;
@@ -26,10 +27,10 @@
 # FAIL, with the tail of its log above it, unless nix then fails to evaluate the index too, which makes it COULD NOT
 # RUN: a build that fails for a reason of the machine (a full disk, a download, the daemon) while nix still evaluates
 # the index is FAIL, and the log's tail says why. Before the FAIL that counts the problems, the test checks again that
-# nix evaluates the index and that jq runs; when either no longer does, the outcome is COULD NOT RUN. (The FAIL that
-# fcaddet declares no plugin-guard rests on the index just evaluated and read.) What a WRONG line quotes (the hook's,
-# steady's or the rule's output, hooks.json) is one JSON string in ASCII (jq -a), so that a line break, a control
-# character or a format character in it is escaped, never printed raw.
+# nix evaluates the index, and that jq and the hook's own jq run; when one no longer does, the outcome is COULD NOT RUN.
+# (The FAIL that fcaddet declares no plugin-guard rests on the index just evaluated and read.) What a WRONG line quotes
+# (the hook's, steady's or the rule's output, hooks.json) is one JSON string in ASCII (jq -a), so that a line break, a
+# control character or a format character in it is escaped, never printed raw.
 # Usage: test-plugin-guard.sh (no argument). PASS names the cases; FAIL counts the problems and names each.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 0 ] || could_not_run "usage: test-plugin-guard.sh (no argument)"
@@ -55,11 +56,14 @@ nix_ok() {
     could_not_run "$1, and nix now fails on the index too, which evaluated at the start: that may be nix's doing, not plugin-guard's"
   }
 }
-# jq_ok: the same for jq, which reads every output the checks below compare.
+# jq_ok: the same for jq, which reads every output the checks below compare, and for the hook's own jq ($hook_jq, set
+# from the index before any check can find a problem), which the rule's checks run.
 jq_ok() {
   local v
   v=$(jq -nr '"jq still runs"' 2>/dev/null) && [ "$v" = "jq still runs" ] \
     || could_not_run "the checks above found ${#problems[@]} problem(s), and jq no longer runs: they may be jq's doing, not plugin-guard's"
+  v=$("$hook_jq" -nr '"jq still runs"' 2>/dev/null) && [ "$v" = "jq still runs" ] \
+    || could_not_run "the checks above found ${#problems[@]} problem(s), and the hook's jq, $hook_jq, no longer runs: they may be its doing, not plugin-guard's"
 }
 # flag KEY: sets flag to the index's KEY, true or false; a jq that fails, or any other value (a missing key reads null),
 # is COULD NOT RUN, never a verdict.
@@ -120,21 +124,25 @@ count "$guard_out/hooks/session-start" "$claude"
 if [ ! -r "$guard_out/hooks/declared-plugins" ] || differ "$WORK/names" "$guard_out/hooks/declared-plugins"; then
   wrong "the hook's declared-plugins is not the names of the index"
 fi
-# plugin-guard's time limit is its own value, so a limit that is not a whole number of seconds is a WRONG, as a
-# hooks.json timeout that is not. jq decides, whatever the literal (8.0 is whole): "whole L", L written as an integer,
-# or "not whole V", V being the index's value as JSON. No shell test reads the limit or the timeout.
-limit_check=$(jq -r '.limit | if type == "number" and . == floor then "whole \(floor)" else "not whole \(tojson)" end' "$IDX") \
+# plugin-guard's time limit is its own value, so a limit that is not a whole number of seconds, at least 1, is a WRONG,
+# as a hooks.json timeout that is not whole. A limit of 0 is no limit at all, for timeout reads a duration of 0 as none
+# (the hook would wait until Claude Code stops it, without its warning); a negative one is an option timeout does not
+# know (status 125, every hook's warning then says so). jq decides, whatever the literal (8.0 is whole): "ok L", L being
+# the limit as jq writes a whole number (as T below), or "wrong V", V being the index's value as JSON. No shell test
+# reads the limit or the timeout.
+limit_check=$(jq -r '.limit | if type == "number" and . == floor and . >= 1 then "ok \(floor)" else "wrong \(tojson)" end' "$IDX") \
   || could_not_run "cannot read plugin-guard's time limit from the index"
 limit=null
 case $limit_check in
-  "whole "*) limit=${limit_check#whole } ;;
-  *) wrong "plugin-guard's time limit (${limit_check#not whole }) is not a whole number of seconds" ;;
+  "ok "*) limit=${limit_check#ok } ;;
+  *) wrong "plugin-guard's time limit (${limit_check#wrong }) is not a whole number of seconds, at least 1" ;;
 esac
 # hooks.json is read once, and jq alone decides, comparing numbers whatever their literal (9.0, 1e1). "not one hook"
 # when the file is not exactly one SessionStart command hook that runs the file this test runs, with a timeout in whole
-# seconds; otherwise "no limit" when the time limit is not whole (its WRONG is above), "ends before T" when the time
+# seconds; otherwise "no limit" when the time limit is refused (its WRONG is above), "ends before T" when the time
 # limit, with timeout's 1 s before its KILL, ends before the timeout, and "too short T" when it does not, T being the
-# timeout written as an integer.
+# timeout as jq writes a whole number: its digits (10), except for some of magnitude 1e16 or more, which jq writes with
+# an exponent (1e+16, -1e+20).
 timeout_check=$(jq -r --argjson limit "$limit" '(try .hooks.SessionStart[0].hooks[0].timeout catch null) as $t
   | if (. == {hooks: {SessionStart: [{hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/session-start", timeout: $t}]}]}}
       and ($t | type) == "number" and $t == ($t | floor)) | not then "not one hook"
