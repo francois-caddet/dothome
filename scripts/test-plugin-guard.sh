@@ -7,33 +7,45 @@
 # - plugin-guard, as declared and once per case with the case's stand-in for claude, builds through decision 8's check;
 # - the hooks.json plugin-guard as declared was built with holds one hook, the SessionStart command
 #   ${CLAUDE_PLUGIN_ROOT}/hooks/session-start (the file this test runs), with a timeout in whole seconds; and the time
-#   limit of plugin-guard as declared, with the 1 s that timeout waits before its KILL, ends before that timeout, so that
-#   the hook can still say it gave up before Claude Code stops it;
+#   limit of plugin-guard as declared, a whole number of seconds, with the 1 s that timeout waits before its KILL, ends
+#   before that timeout, so that the hook can still say it gave up before Claude Code stops it;
 # - the rule refuses the two forms of input no case's list reaches, two JSON values and a list that holds null (rows.jq's
-#   head: anything but exactly one list of objects stops jq with an error, never an output), each with its own error;
+#   head: anything but exactly one list of objects stops jq with an error, never an output), each with its own error,
+#   run with the hook's own jq;
 # - for each case, the hook, run by its path as Claude Code runs it, with only bash's folder on PATH and nothing else in
-#   its environment: it holds the case's stand-in, ends with status 0, writes nothing on stderr, prints nothing when the
-#   list is clean and otherwise one line, {"systemMessage": TEXT}, TEXT being exactly the case's message; no output of
-#   the hook holds PLANTED-SECRET, which the cases put where a warning must not take text from (an error, a path, a
-#   project, an MCP server, the stand-in's stderr);
-# - check-plugin-list.sh steady, with the same stand-in as `claude` on PATH and the same names: PASS for a clean list,
-#   FAIL with exactly the case's lines (each after "WRONG: ") otherwise, COULD NOT RUN when the list cannot be read.
-# A tool the test itself runs (nix, jq, grep, cmp, head, ln) that fails is COULD NOT RUN, never a verdict. What a WRONG
-# line quotes (the hook's, steady's or the rule's output, hooks.json) is one JSON string, so that a line break or a
-# control character in it is escaped, never printed raw. Before the FAIL of a failed build, the test checks that nix
-# still evaluates the index, which evaluated at the start; before the FAIL that counts the problems, that nix still does
-# and that jq still runs: when either no longer does, the failure may be the tool's, not plugin-guard's, and the outcome
-# is COULD NOT RUN. (The FAIL that fcaddet declares no plugin-guard rests on the index just evaluated and read.)
+#   its environment, under the test's own time limit (hook_limit below): it holds the case's stand-in, ends with status
+#   0, writes nothing on stderr, prints nothing when the list is clean and otherwise one line, {"systemMessage": TEXT},
+#   TEXT being exactly the case's message; no output of the hook holds PLANTED-SECRET, which the cases put where a
+#   warning must not take text from (an error, a path, a project, an MCP server, the stand-in's stderr);
+# - check-plugin-list.sh steady, with the same stand-in as `claude` on PATH and the same names, for every case but slow
+#   (steady has no time limit): PASS for a clean list, FAIL with exactly the case's lines (each after "WRONG: ")
+#   otherwise, COULD NOT RUN when the list cannot be read.
+# A tool the test runs that fails while it reads, compares or quotes (jq, grep, cmp, head, ln), or while it starts a
+# hook (timeout, env: status 125), is COULD NOT RUN, never a verdict; so are an index that does not evaluate, timeout
+# missing from PATH, and a bash for the hooks that is not in the store. A failed build of plugin-guard and its cases is
+# FAIL, with the tail of its log above it, unless nix then fails to evaluate the index too, which makes it COULD NOT
+# RUN: a build that fails for a reason of the machine (a full disk, a download, the daemon) while nix still evaluates
+# the index is FAIL, and the log's tail says why. Before the FAIL that counts the problems, the test checks again that
+# nix evaluates the index and that jq runs; when either no longer does, the outcome is COULD NOT RUN. (The FAIL that
+# fcaddet declares no plugin-guard rests on the index just evaluated and read.) What a WRONG line quotes (the hook's,
+# steady's or the rule's output, hooks.json) is one JSON string in ASCII (jq -a), so that a line break, a control
+# character or a format character in it is escaped, never printed raw.
 # Usage: test-plugin-guard.sh (no argument). PASS names the cases; FAIL counts the problems and names each.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 0 ] || could_not_run "usage: test-plugin-guard.sh (no argument)"
 command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
+command -v timeout >/dev/null 2>&1 || could_not_run "timeout is not on PATH"
 need_jq
 make_workdir
 SET=$REPO_ROOT/scripts/test-plugin-guard.nix
 IDX=$WORK/index.json
-# The test set's size, one case per form of list it plants: the guard below and the PASS line use it.
-expected_cases=20
+# The test set's size, one case per form of list it plants, and the number of its cases that run check-plugin-list.sh
+# steady, all but slow: the guards below and the PASS line use them.
+expected_cases=20 expected_steady=19
+# The test's own limit on each run of a hook, in seconds (timeout's TERM, then its KILL 5 s later): far above the
+# hook's own time limit and its 1 s, and above the 30 s of slow's stand-in, which a hook whose own limit is broken waits
+# for, so that such a hook is judged on what it prints, not stopped.
+hook_limit=60
 
 # nix_ok WHAT: WHAT says something of plugin-guard only while nix still evaluates the index, which evaluated at the
 # start; when it no longer does (its store, its daemon), WHAT may be nix's doing: COULD NOT RUN.
@@ -69,9 +81,10 @@ differ() {
   [ "$st" -le 1 ] || could_not_run "cmp failed on $1 and $2"
   [ "$st" -eq 1 ]
 }
-# shown FILE BYTES: sets shown to the first BYTES bytes of FILE as one JSON string (jq -Rs), so that a line break or a
-# control character in what a WRONG line quotes is written as an escape, never printed raw.
-shown() { shown=$(head -c "$2" -- "$1" | jq -Rs .) || could_not_run "cannot quote the start of $1"; }
+# shown FILE BYTES: sets shown to the first BYTES bytes of FILE as one JSON string in ASCII (jq -aRs), so that a line
+# break, a control character (C0 or C1) or a format character (U+202E) in what a WRONG line quotes is written as an
+# escape, never printed raw.
+shown() { shown=$(head -c "$2" -- "$1" | jq -aRs .) || could_not_run "cannot quote the start of $1"; }
 
 # The index evaluates first: an evaluation error there is COULD NOT RUN, never a verdict.
 nix eval --impure --json --file "$SET" --argstr repo "$REPO_ROOT" index >"$IDX" 2>"$WORK/eval.log" \
@@ -87,16 +100,17 @@ mapfile -t cases <"$WORK/cases"
 jq -r '.names[]' "$IDX" >"$WORK/names" || could_not_run "cannot read plugin-guard's names from the index"
 mapfile -t names <"$WORK/names"
 claude=$(jq -r '.claude' "$IDX") && bash_folder=$(jq -r '.bashFolder' "$IDX") && guard_out=$(jq -r '.guardOut' "$IDX") \
-  || could_not_run "cannot read the index"
+  && hook_jq=$(jq -r '.hookJq' "$IDX") || could_not_run "cannot read the index"
 flag claudeIsInstalled
 [ "$flag" = true ] || wrong "plugin-guard runs $claude, not the claude of fcaddet's programs.claude-code.finalPackage"
 flag namesAreDeclared
 [ "$flag" = true ] || wrong "plugin-guard's names (${names[*]}) are not the plugins fcaddet declares"
 
-# plugin-guard as declared and every case, in one build: each through decision 8's check.
-attrs=(guard)
+# plugin-guard as declared and every case, in one build: each through decision 8's check; with them the bash the hooks
+# run with. The links under $WORK (built, built-1, ...) keep what it built in the store while the test runs.
+attrs=(guard bash)
 for c in "${cases[@]}"; do attrs+=("cases.$c"); done
-if ! nix build --no-link --impure --file "$SET" --argstr repo "$REPO_ROOT" "${attrs[@]}" 2>"$WORK/build.log"; then
+if ! nix build --out-link "$WORK/built" --impure --file "$SET" --argstr repo "$REPO_ROOT" "${attrs[@]}" 2>"$WORK/build.log"; then
   tail -n 30 "$WORK/build.log" | sed 's/^/    /'
   nix_ok "the build of plugin-guard and its cases failed"
   fail "plugin-guard, as declared or in a case, does not build through decision 8's check (above)"
@@ -106,33 +120,47 @@ count "$guard_out/hooks/session-start" "$claude"
 if [ ! -r "$guard_out/hooks/declared-plugins" ] || differ "$WORK/names" "$guard_out/hooks/declared-plugins"; then
   wrong "the hook's declared-plugins is not the names of the index"
 fi
-limit=$(jq -r '.limit' "$IDX") || could_not_run "cannot read plugin-guard's time limit from the index"
-[[ $limit =~ ^[0-9]+$ ]] || could_not_run "plugin-guard's time limit ($limit) is not a whole number of seconds"
-# hooks.json is read once, and jq alone decides, comparing numbers whatever their literal (9.0, 1e1): no shell test
-# reads the timeout. "not one hook" when the file is not exactly one SessionStart command hook that runs the file this
-# test runs, with a timeout in whole seconds; otherwise "ends before T" when the time limit, with timeout's 1 s before
-# its KILL, ends before the timeout, and "too short T" when it does not, T being the timeout written as an integer.
+# plugin-guard's time limit is its own value, so a limit that is not a whole number of seconds is a WRONG, as a
+# hooks.json timeout that is not. jq decides, whatever the literal (8.0 is whole): "whole L", L written as an integer,
+# or "not whole V", V being the index's value as JSON. No shell test reads the limit or the timeout.
+limit_check=$(jq -r '.limit | if type == "number" and . == floor then "whole \(floor)" else "not whole \(tojson)" end' "$IDX") \
+  || could_not_run "cannot read plugin-guard's time limit from the index"
+limit=null
+case $limit_check in
+  "whole "*) limit=${limit_check#whole } ;;
+  *) wrong "plugin-guard's time limit (${limit_check#not whole }) is not a whole number of seconds" ;;
+esac
+# hooks.json is read once, and jq alone decides, comparing numbers whatever their literal (9.0, 1e1). "not one hook"
+# when the file is not exactly one SessionStart command hook that runs the file this test runs, with a timeout in whole
+# seconds; otherwise "no limit" when the time limit is not whole (its WRONG is above), "ends before T" when the time
+# limit, with timeout's 1 s before its KILL, ends before the timeout, and "too short T" when it does not, T being the
+# timeout written as an integer.
 timeout_check=$(jq -r --argjson limit "$limit" '(try .hooks.SessionStart[0].hooks[0].timeout catch null) as $t
-  | if . == {hooks: {SessionStart: [{hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/session-start", timeout: $t}]}]}}
-      and ($t | type) == "number" and $t == ($t | floor)
-    then (if $limit + 1 < $t then "ends before" else "too short" end) + " \($t | floor)"
-    else "not one hook" end' "$guard_out/hooks/hooks.json") \
+  | if (. == {hooks: {SessionStart: [{hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/session-start", timeout: $t}]}]}}
+      and ($t | type) == "number" and $t == ($t | floor)) | not then "not one hook"
+    elif $limit == null then "no limit"
+    elif $limit + 1 < $t then "ends before \($t | floor)"
+    else "too short \($t | floor)" end' "$guard_out/hooks/hooks.json") \
   || could_not_run "cannot read the hooks.json of plugin-guard as declared"
 case $timeout_check in
   "not one hook")
     shown "$guard_out/hooks/hooks.json" 600
     wrong "the hooks.json of plugin-guard as declared is not one SessionStart command hook that runs \${CLAUDE_PLUGIN_ROOT}/hooks/session-start with a timeout in whole seconds: $shown" ;;
-  "ends before "*) ;;
+  "ends before "* | "no limit") ;;
   *) wrong "plugin-guard's time limit, $limit s, and timeout's 1 s before its KILL do not end before hooks.json's timeout, ${timeout_check#too short } s" ;;
 esac
 
 # The two forms of input no case's list reaches (the cases empty, notJson and notList give no value, what is not JSON,
 # and an object): two JSON values, and a list that holds null, which jq would otherwise read as a row with no id. The
 # rule plugin-guard as declared was built with, applied as the hook and steady apply it (jq -n, the names as
-# arguments), with the jq on PATH, must end with jq's status for an error, 5, print nothing, and give its own error.
+# arguments), with the hook's own jq, must end with jq's status for an error, 5, print nothing, and give its own error.
+# The index names the hook's jq; the hook must name it too, or these checks would run with another jq.
+count "$guard_out/hooks/session-start" "$hook_jq"
+[ "$n" -ge 1 ] \
+  || could_not_run "the hook of plugin-guard as declared does not run $hook_jq, the jq the index names: the rule's checks would not run with the hook's own jq"
 rule_refuses() { # WHAT INPUT ERROR
   local st=0 out
-  printf '%s\n' "$2" | jq -nr -f "$guard_out/hooks/rows.jq" --args "${names[@]}" >"$WORK/rule.out" 2>"$WORK/rule.err" || st=$?
+  printf '%s\n' "$2" | "$hook_jq" -nr -f "$guard_out/hooks/rows.jq" --args "${names[@]}" >"$WORK/rule.out" 2>"$WORK/rule.err" || st=$?
   count "$WORK/rule.err" "$3"
   if [ "$st" -eq 5 ] && [ ! -s "$WORK/rule.out" ] && [ "$n" -ge 1 ]; then
     echo "ok: the rule refuses $1"
@@ -146,7 +174,10 @@ rule_refuses() { # WHAT INPUT ERROR
 rule_refuses "two JSON values" '[] []' "2 JSON values, not one list"
 rule_refuses "a list that holds null" '[null]' "not a list of rows"
 
-checked=()
+# The bash the hooks run with: the build above fetched it; without it every hook would end with 127, which is not the
+# hooks' doing.
+[ -x "$bash_folder/bash" ] || could_not_run "the bash the hooks run with, $bash_folder/bash, is not there"
+checked=() steady_ran=()
 for c in "${cases[@]}"; do
   jq -r --arg c "$c" '.cases[$c] | .out, .claude, .steady, (.message == null)' "$IDX" >"$WORK/case" \
     && jq -r --arg c "$c" '.cases[$c].lines[]' "$IDX" >"$WORK/$c.lines" \
@@ -163,8 +194,17 @@ for c in "${cases[@]}"; do
     continue
   fi
   issues=()
-  if env -i PATH="$bash_folder" "$hook" >"$WORK/$c.out" 2>"$WORK/$c.err" </dev/null; then st=0; else st=$?; fi
-  [ "$st" -eq 0 ] || issues+=("the hook ended with status $st")
+  if timeout -k 5 "$hook_limit" env -i PATH="$bash_folder" "$hook" >"$WORK/$c.out" 2>"$WORK/$c.err" </dev/null; then
+    st=0
+  else
+    st=$?
+  fi
+  case $st in
+    0) ;;
+    124 | 137) issues+=("the hook ended with status $st, which timeout gives when the hook runs past the test's limit of $hook_limit s") ;;
+    125) could_not_run "timeout or env could not run the hook of case $c (status 125)" ;;
+    *) issues+=("the hook ended with status $st") ;;
+  esac
   if [ -s "$WORK/$c.err" ]; then
     shown "$WORK/$c.err" 300
     issues+=("the hook wrote on stderr: $shown")
@@ -190,15 +230,22 @@ for c in "${cases[@]}"; do
   fi
   # check-plugin-list.sh steady, with the stand-in as claude: the link must lead to it, or steady would run the next
   # claude on PATH.
+  case $steady in
+    pass) want=0 ;;
+    fail) want=1 ;;
+    could-not-run) want=2 ;;
+    null) ;;
+    *) could_not_run "the index's case $c has '$steady' for steady, none of pass, fail, could-not-run and null" ;;
+  esac
   if [ "$steady" != null ]; then
     { mkdir -p "$WORK/bin-$c" && ln -s "$stand_in" "$WORK/bin-$c/claude" && [ -x "$WORK/bin-$c/claude" ]; } \
       || could_not_run "cannot put the stand-in of case $c on PATH as claude"
+    steady_ran+=("$c")
     if PATH="$WORK/bin-$c:$PATH" "$REPO_ROOT/scripts/check-plugin-list.sh" steady "$WORK/names" >"$WORK/$c.steady" 2>&1; then
       sst=0
     else
       sst=$?
     fi
-    case $steady in pass) want=0 ;; fail) want=1 ;; *) want=2 ;; esac
     if [ "$sst" -ne "$want" ]; then
       tail -n 3 "$WORK/$c.steady" >"$WORK/$c.tail"
       shown "$WORK/$c.tail" 600
@@ -220,6 +267,8 @@ done
 
 if [ "${#problems[@]}" -eq 0 ]; then
   [ "${#checked[@]}" -eq "$expected_cases" ] || could_not_run "no problem found, yet ${#checked[@]} of $expected_cases cases were checked"
+  [ "${#steady_ran[@]}" -eq "$expected_steady" ] \
+    || could_not_run "no problem found, yet check-plugin-list.sh steady ran for ${#steady_ran[@]} of the $expected_cases cases, not $expected_steady"
   pass "plugin-guard is declared as it must be, builds through decision 8's check, and its hook and check-plugin-list.sh steady give what each of the $expected_cases cases must give (${checked[*]})"
 fi
 nix_ok "the checks above found ${#problems[@]} problem(s)"

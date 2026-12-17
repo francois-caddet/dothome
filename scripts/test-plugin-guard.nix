@@ -5,13 +5,16 @@
 # override, `claude`, a stand-in that prints the case's list (or fails, for the cases where the hook cannot check).
 #   guard        plugin-guard as declared
 #   cases.CASE   plugin-guard as declared, with the case's stand-in for claude (and a time limit of 1 s for `slow`)
+#   bash         the bash the test runs the hooks with: the test builds it with the rest, so that it is in the store
+#                (nothing plugin-guard's builds need holds it)
 #   index        what the test reads: the guard's names, claude and time limit, whether they are the configuration's,
-#                bash's folder, and for each case its output, its stand-in, and what the hook and steady must say
+#                the folder of that bash, the jq the hook runs, and for each case its output, its stand-in, and what the
+#                hook and steady must say
 { repo }:
 let
   dothome = builtins.getFlake "git+file://${repo}";
   pkgs = dothome.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
-  inherit (pkgs) lib;
+  inherit (pkgs) lib bash;
   cfg = dothome.homeConfigurations.fcaddet.config.programs.claude-code;
   # null while fcaddet declares no plugin-guard: the index then says so, and nothing else.
   guard = cfg.plugins.plugin-guard or null;
@@ -149,7 +152,7 @@ let
   ) specs;
 in
 {
-  inherit guard cases;
+  inherit guard cases bash;
   index = if guard == null then { hasGuard = false; } else {
     hasGuard = true;
     inherit names;
@@ -158,7 +161,10 @@ in
     claudeIsInstalled = guard.claude == "${cfg.finalPackage}/bin/claude";
     namesAreDeclared = lib.sort lib.lessThan names == builtins.attrNames cfg.plugins;
     guardOut = "${guard}";
-    bashFolder = "${pkgs.bash}/bin";
+    bashFolder = "${bash}/bin";
+    # The jq that claude-code/plugin-guard.nix writes into the hook (callPackage's jq). The test checks that the hook
+    # names it, then runs the rule's checks with it.
+    hookJq = "${pkgs.jq}/bin/jq";
     cases = lib.mapAttrs (case: s: {
       out = "${cases.${case}}";
       claude = "${claudeOf case s}";
