@@ -175,7 +175,9 @@ cmd_mapped() {
   expand_names "${args[@]}"
   make_workdir
   read_map "$mapf" ref
-  printf '%s\n' "${NAMES[@]}" | LC_ALL=C sort -u >"$WORK/given"
+  printf '%s\n' "${NAMES[@]}" | LC_ALL=C sort >"$WORK/given"
+  LC_ALL=C uniq -d "$WORK/given" >"$WORK/given-twice"
+  [ ! -s "$WORK/given-twice" ] || could_not_run "$(head -n 1 "$WORK/given-twice") is given twice"
   printf '%s\n' "${!ref[@]}" | LC_ALL=C sort >"$WORK/mapped"
   if ! same_bytes "$WORK/given" "$WORK/mapped"; then
     LC_ALL=C comm -23 "$WORK/given" "$WORK/mapped" | sed 's/^/  given, not in the map: /'
