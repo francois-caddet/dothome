@@ -13,6 +13,10 @@
 # - A configuration or a plant that fails without that list is WRONG only while nix still evaluates the index, which
 #   evaluated at the start; when nix no longer does (its store, its daemon), the failure is nix's: COULD NOT RUN.
 # - The settings plant names the 24 keys of the test set's own list, each once: another number is COULD NOT RUN.
+# - The allowed case (the user's decision of 2026-12-17), fcaddet with context, configDir, mutableSettings and settings
+#   outside the 24 keys set away from their defaults, builds: the assertions leave those alone. Each value it sets must
+#   then be in its configuration, and none of its settings may be one of the 24 keys; otherwise COULD NOT RUN. A failed
+#   assertion there, whichever it is, is WRONG: "allowed is refused: MESSAGE".
 # The plants are small: each changes a few small derivations of fcaddet. When an assertion is missing, its plant builds
 # (the plan's TEMPORARY mutations rely on this).
 # Usage: test-claude-code-assertions.sh (no argument). PASS names the plants refused; FAIL counts the problems and
@@ -29,9 +33,9 @@ IDX=$WORK/index.json
 # The test set's sizes: the home configurations flake.nix declares; one plant per assertion, two for the plugins
 # assertion (its attribute set and list forms) and two for the skills assertion (its attribute set and folder forms,
 # the folder one by the user's decision of 2026-12-17); and the keys the settings plant names, each once: the test
-# set's own list of the 24 of fact 15, so that a key left out of that list is seen. The guards and the messages below
-# use them.
-expected_configurations="f_caddet fcaddet" expected_plants=18 expected_settings_keys=24
+# set's own list of the 24 of fact 15, so that a key left out of that list is seen; and the values the allowed case
+# sets, context, configDir, mutableSettings and three settings. The guards and the messages below use them.
+expected_configurations="f_caddet fcaddet" expected_plants=18 expected_settings_keys=24 expected_allowed_values=6
 # The sentence that ends every message of claude-code.nix's assertions, the end of its `rule`: the plan's step 8a counts
 # the module's assertions by it.
 message_end="(claude-code.nix; the user's decisions of 2026-12-16)"
@@ -50,6 +54,9 @@ nk=$(jq '.plants.settings.holds | unique | length' "$IDX") \
   || could_not_run "cannot read the settings plant's keys from the index"
 [ "$nk" -eq "$expected_settings_keys" ] \
   || could_not_run "the settings plant names $nk distinct keys, not $expected_settings_keys"
+ar=$(jq -r '.allowedRefused | if type == "array" then join(", ") else error("not a list") end' "$IDX") \
+  || could_not_run "cannot read the allowed case's refused keys from the index"
+[ -z "$ar" ] || could_not_run "the allowed case sets keys the assertions refuse: $ar"
 
 problems=()
 wrong() { echo "WRONG: $*"; problems+=("$*"); }
@@ -91,6 +98,32 @@ for c in "${configurations[@]}"; do
   fi
 done
 
+# The allowed case: it builds; then each value it sets is read from its configuration, not before, since home-manager
+# throws on any read of a configuration while one of its assertions fails.
+if nix build --no-link --print-out-paths --impure --expr "$set_expr.allowed.activationPackage" >"$WORK/allowed.out" 2>"$WORK/allowed.log"; then
+  echo "ok: allowed builds with context, configDir, mutableSettings and settings outside the $expected_settings_keys keys set: $(cat "$WORK/allowed.out")"
+  nix eval --impure --json --expr "$set_expr.allowedReached" >"$WORK/reached.json" 2>"$WORK/reached.log" || {
+    sed 's/^/    /' "$WORK/reached.log" >&2
+    could_not_run "allowed builds, but its values cannot be read from its configuration"
+  }
+  nv=$(jq 'length' "$WORK/reached.json") \
+    && missed=$(jq -r 'to_entries | map(select(.value != true) | .key) | join(" ")' "$WORK/reached.json") \
+    || could_not_run "cannot read which allowed values reached the configuration"
+  [ "$nv" -eq "$expected_allowed_values" ] \
+    || could_not_run "the allowed case checks $nv values in its configuration, not $expected_allowed_values"
+  [ -z "$missed" ] || could_not_run "the allowed values did not reach the configuration: $missed"
+else
+  failed "$WORK/allowed.log" "$WORK/allowed.failed"
+  if [ -s "$WORK/allowed.failed" ]; then
+    sed 's/^/    - /' "$WORK/allowed.failed"
+    while IFS= read -r m; do wrong "allowed is refused: $m"; done <"$WORK/allowed.failed"
+  else
+    tail -n 20 "$WORK/allowed.log" | sed 's/^/    /'
+    nix_ok "allowed"
+    wrong "allowed fails, but not with a failed assertion"
+  fi
+fi
+
 refused=()
 for p in "${plants[@]}"; do
   starts=$(jq -r --arg p "$p" '.plants[$p].starts' "$IDX") || could_not_run "cannot read starts for $p from the index"
@@ -129,7 +162,7 @@ done
 if [ "${#problems[@]}" -eq 0 ]; then
   [ "${#refused[@]}" -eq "$expected_plants" ] \
     || could_not_run "no problem found, yet ${#refused[@]} of $expected_plants plants were checked"
-  pass "fcaddet and f_caddet build as declared, and the $expected_plants plants are each refused by their own assertion alone (${refused[*]})"
+  pass "fcaddet and f_caddet build as declared, the allowed case builds with its values in the configuration, and the $expected_plants plants are each refused by their own assertion alone (${refused[*]})"
 fi
 all=""
 for i in "${problems[@]}"; do all+="${all:+; }$i"; done
