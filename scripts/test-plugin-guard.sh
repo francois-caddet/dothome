@@ -4,7 +4,11 @@
 # of 2026-12-16). With the test set of scripts/test-plugin-guard.nix:
 # - homeConfigurations.fcaddet declares plugin-guard; it runs the claude that configuration installs, and it is given
 #   the names of every plugin that configuration declares, its own included;
-# - plugin-guard, as declared and once per case with the case's stand-in for claude, builds through decision 8's check;
+# - plugin-guard refuses an empty list of names: its evaluation stops (the assert of claude-code/plugin-guard.nix),
+#   while the same evaluation with one name succeeds (the control, without which the check could hold whatever the
+#   assert does: COULD NOT RUN when it fails);
+# - plugin-guard, as declared and once per case with the case's stand-in for claude (and the case's time limit, names
+#   or jq), builds through decision 8's check;
 # - the hooks.json plugin-guard as declared was built with holds one hook, the SessionStart command
 #   ${CLAUDE_PLUGIN_ROOT}/hooks/session-start (the file this test runs), with a timeout in whole seconds; and the time
 #   limit of plugin-guard as declared, a whole number of seconds, at least 1 (timeout reads 0 as no limit at all), with
@@ -19,8 +23,8 @@
 #   TEXT being exactly the case's message; no output of the hook holds PLANTED-SECRET, which the cases put where a
 #   warning must not take text from (an error, a path, a project, an MCP server, the stand-in's stderr);
 # - check-plugin-list.sh steady, with the same stand-in as `claude` on PATH and the same names, for every case but slow
-#   (steady has no time limit): PASS for a clean list, FAIL with exactly the case's lines (each after "WRONG: ")
-#   otherwise, COULD NOT RUN when the list cannot be read.
+#   (steady has no time limit), blankNames and jqFails (their names and jq are the hook's alone): PASS for a clean list,
+#   FAIL with exactly the case's lines (each after "WRONG: ") otherwise, COULD NOT RUN when the list cannot be read.
 # A tool the test runs that fails while it reads, compares or quotes (jq, grep, cmp, head, ln), or while it starts a
 # hook (timeout, env: status 125), is COULD NOT RUN, never a verdict; so are an index that does not evaluate, timeout
 # missing from PATH, and a bash for the hooks that is not in the store. A failed build of plugin-guard and its cases is
@@ -40,12 +44,13 @@ need_jq
 make_workdir
 SET=$REPO_ROOT/scripts/test-plugin-guard.nix
 IDX=$WORK/index.json
-# The test set's size, one case per form of list it plants, and the number of its cases that run check-plugin-list.sh
-# steady, all but slow: the guards below and the PASS line use them.
-expected_cases=20 expected_steady=19
+# The test set's size, one case per form of list it plants and per guard of the hook it reaches, and the number of its
+# cases that run check-plugin-list.sh steady, all but slow, blankNames and jqFails: the guards below and the PASS line
+# use them.
+expected_cases=22 expected_steady=19
 # The test's own limit on each run of a hook, in seconds (timeout's TERM, then its KILL 5 s later): far above the
-# hook's own time limit and its 1 s, and above the 30 s of slow's stand-in, which a hook whose own limit is broken waits
-# for, so that such a hook is judged on what it prints, not stopped.
+# hook's own time limit and its 1 s, and above the 3 s after which slow's stand-in prints its list, which a hook whose
+# own limit is broken waits for, so that such a hook is judged on what it prints, not stopped.
 hook_limit=60
 
 # nix_ok WHAT: WHAT says something of plugin-guard only while nix still evaluates the index, which evaluated at the
@@ -109,6 +114,11 @@ flag claudeIsInstalled
 [ "$flag" = true ] || wrong "plugin-guard runs $claude, not the claude of fcaddet's programs.claude-code.finalPackage"
 flag namesAreDeclared
 [ "$flag" = true ] || wrong "plugin-guard's names (${names[*]}) are not the plugins fcaddet declares"
+flag oneNameEvaluates
+[ "$flag" = true ] \
+  || could_not_run "plugin-guard with one name, x, does not evaluate: the test cannot tell whether it refuses no names"
+flag refusesNoNames
+[ "$flag" = true ] || wrong "plugin-guard evaluates with no names: claude-code/plugin-guard.nix does not refuse an empty list"
 
 # plugin-guard as declared and every case, in one build: each through decision 8's check; with them the bash the hooks
 # run with. The links under $WORK (built, built-1, ...) keep what it built in the store while the test runs.

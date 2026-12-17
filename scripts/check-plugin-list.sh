@@ -3,7 +3,9 @@
 # Usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall|steady DECLARED_NAMES_FILE
 #   steady: the rule of plugin-guard, dothome's own plugin (claude-code/plugin-guard/hooks/rows.jq, the file its
 #   SessionStart hook applies; the user's decisions of 2026-12-16), with the names of DECLARED_NAMES_FILE: one line
-#   "WRONG: PROBLEM" for each problem it finds, then FAIL; PASS when it finds none. The other modes are below.
+#   "WRONG: PROBLEM" for each problem it finds, then FAIL; PASS when it finds none. It applies rows.jq as it is in this
+#   working tree, the hook the copy in the generation last switched to: the two differ between an edit of rows.jq and
+#   the next switch. The other modes are below.
 #   The state of an entry, from the list alone (it carries the reason a copy is not loaded):
 #     absent                       not listed;
 #     enabled, disabled            listed with no errors;

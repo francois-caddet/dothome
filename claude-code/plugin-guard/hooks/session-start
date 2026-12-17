@@ -10,18 +10,22 @@
 # claude-code/plugin-guard.nix writes the @...@ values when it builds the plugin: the programs by their store paths, so
 # that nothing is taken from PATH, and the time limit, in seconds. timeout sends TERM at the limit and KILL 1 s later
 # (Claude Code installs TERM handlers), and the limit and that second stay below the hooks.json timeout (8 + 1 < 10),
-# so that the hook can say it ran out of time.
+# so that the hook can say it ran out of time. timeout signals claude's process group, so a process claude starts in a
+# group of its own (setsid) is not ended, and if it keeps claude's output open, the $(...) below waits for it: 15 s
+# with `setsid sleep 15 &` in a stand-in (2026-12-17). With Claude Code 2.1.337 the hook took 0.13 s (Task 5b, step 10).
 claude=@claude@ jq=@jq@ timeout=@timeout@ limit=@limit@
 here=${BASH_SOURCE[0]%/*}
 exec 2>/dev/null
+# say TEXT: prints {"systemMessage": "plugin-guard: TEXT"} and ends the hook. TEXT goes to jq on its input, not as an
+# argument: an argument of 128 KiB or more (some 1400 problems) would stop jq from starting at all.
 say() {
-  "$jq" -cn --arg m "plugin-guard: $1" '{systemMessage: $m}' || printf '%s\n' '{"systemMessage":"plugin-guard: it cannot write its warning"}'
+  printf '%s' "plugin-guard: $1" | "$jq" -Rsc '{systemMessage: .}' || printf '%s\n' '{"systemMessage":"plugin-guard: it cannot write its warning"}'
   exit 0
 }
+# A declared-plugins that is missing or cannot be read leaves no name, as one with blank lines only: one warning.
 names=()
-while IFS= read -r n; do [ -z "$n" ] || names+=("$n"); done <"$here/declared-plugins" \
-  || say "could not run: it cannot read its list of dothome's plugins; no plugin was checked"
-[ "${#names[@]}" -gt 0 ] || say "could not run: its list of dothome's plugins is empty; no plugin was checked"
+while IFS= read -r n; do [ -z "$n" ] || names+=("$n"); done <"$here/declared-plugins"
+[ "${#names[@]}" -gt 0 ] || say "could not run: its list of dothome's plugins is missing or empty; no plugin was checked"
 list=$("$timeout" -k 1 "$limit" "$claude" plugin list --json </dev/null)
 status=$?
 [ "$status" -eq 0 ] \
