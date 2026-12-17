@@ -7,8 +7,9 @@
 #     plugin folder itself included; a FOLDER that is itself a link is read through it), and no file in it holds
 #     ${CLAUDE_PLUGIN_ROOT}/.. or $CLAUDE_PLUGIN_ROOT/.. . Only those two forms, written out, are seen: a file that
 #     reaches outside another way ("$CLAUDE_PLUGIN_ROOT"/.., a path built in steps) is not, so the ok line "no
-#     ${CLAUDE_PLUGIN_ROOT}/.. in its files" means none of those two forms, not that nothing reaches outside. A folder
-#     at ROOT/plugins/NAME must also be listed exactly once in ROOT/.claude-plugin/marketplace.json, with source
+#     ${CLAUDE_PLUGIN_ROOT}/.. in its files" means none of those two forms, not that nothing reaches outside. A loop
+#     through two links or more is not seen here; decision 8's check and unseen stop on it. A folder at
+#     ROOT/plugins/NAME must also be listed exactly once in ROOT/.claude-plugin/marketplace.json, with source
 #     "./plugins/NAME" and description keys only (name, source, description, author, homepage, category, tags,
 #     keywords, version, displayName, license, repository): a key such as "strict" or "skills" would let the
 #     marketplace add components the folder does not hold.
