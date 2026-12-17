@@ -55,7 +55,9 @@ problems=()
 wrong() { echo "WRONG: $*"; problems+=("$*"); }
 # failed LOG OUT: the messages of the last "Failed assertions:" list in LOG, one per line in OUT, without their "- ".
 # nix prints the thrown text indented, one line per assertion.
-# It takes each message to be one line, which holds for today's assertions, home-manager's own included.
+# It takes each message to be one line. That holds for the messages a plant can make fail, claude-code.nix's and
+# home-manager's claude-code module's own (24 on 2026-12-17, with the plan's step 5 draft, none holding a newline);
+# many other modules' messages hold several lines (1176 of fcaddet's 1223 on 2026-12-17).
 failed() {
   awk '{ t = $0; sub(/^[ \t]+/, "", t) }
     t == "Failed assertions:" { n = 0; inb = 1; next }
