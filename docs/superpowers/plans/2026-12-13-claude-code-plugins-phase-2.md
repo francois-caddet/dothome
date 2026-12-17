@@ -270,7 +270,7 @@ Records, in `$M/reference/phase-2/`. No script overwrites one: each refuses an o
 - `dothome-flake.lock.before` and `etc-flake.lock.before`;
 - `heads.txt`;
 - `trees-old.map`, `trees-new.map` and `trees-built.map`;
-- `session-names-old.txt`, `session-names-new.txt` and `plan-headers.txt`;
+- `session-names-old.txt`, `session-names-new.txt` and `plan-headers.txt`; `session-names-synced.txt`, the claude.ai skills the session before the update showed (Task 14, step 3a);
 - `probe-before-update.jsonl` and `probe-after-switch.jsonl`;
 - `details-skills-dir/`;
 - `texts-changed.txt` and `texts-hooks.txt`; the readers' lists `reader-superpowers.txt`, `reader-huggingface-skills.txt` and `reader-others.txt`; their section files `sections-superpowers.md`, `sections-huggingface-skills.md` and `sections-others.md`; and `contradiction-report.md`;
@@ -7531,6 +7531,27 @@ Expected:
 A FAIL or a COULD NOT RUN stops the work and goes to the user with its lines (rule 3). Nothing is retried without the user: a new session is another model call. In particular:
 - COULD NOT RUN "no hook result with sdk_bootstrap …" while the `Registering async hook … (SessionStart…)` line is there: the hook had not ended when the print session did (choice 10: a print run stops unfinished background hooks; fact 11: the 30 s wait at its end does not cover this hook). If the message ends with "entries whose metrics cannot be read: hidden at line …", the log hid a result instead (fact 11). The report says which, and the user decides whether to run this step's session again.
 - A FAIL of an `installs` check: the report gives the entries found, and the user decides.
+
+- [ ] **Step 3a: The claude.ai skills still show (the user's decision of 2026-12-17)**
+
+The skills synced from claude.ai (`anthropic-skills:<name>`, 15 on 2026-12-17) are not plugins of this plan, and the update must not hide them. Their names come from the session before the update (Task 5, step 3), not from a list written here. The check reads the first new session's saved output again (`--reuse`), so it starts no session. The control removes one of those names, the list's first, from a copy of that output, and the check must then report it missing.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
+PR=$R/scripts/probe-session-skills.sh; SY=$P2/session-names-synced.txt
+if [ -e "$SY" ]; then echo "STOP: $SY exists; nothing is checked"; exit 2; fi
+nix run --inputs-from "$R" nixpkgs#jq -- -r 'select(.type == "system" and .subtype == "init") | (.skills // [])[], (.slash_commands // [])[] | (if type == "object" then (.name // "") else tostring end) | select(startswith("anthropic-skills:")) | "skill " + .' "$P2/probe-before-update.jsonl" | LC_ALL=C sort -u > "$SY"
+echo "claude.ai skills the session before the update showed: $(wc -l < "$SY")"
+"$R/scripts/run-check.sh" "$L" "item 3: the first new session still shows the claude.ai skills the session before the update showed" -- "$PR" --reuse --require "$SY" "$P2/probe-after-switch.jsonl" "$P2/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+X=$(awk 'NR == 1 { print $2 }' "$SY"); if [ -z "$X" ]; then echo "COULD NOT RUN: no claude.ai skill in $SY, so the control has no name to remove"; exit 2; fi
+nix run --inputs-from "$R" nixpkgs#jq -- -c --arg x "$X" 'if .type == "system" and .subtype == "init" then (.skills, .slash_commands) |= ((. // []) | map(select((if type == "object" then (.name // "") else tostring end) != $x))) else . end' "$P2/probe-after-switch.jsonl" > "$M/work/p2-synced-missing.jsonl"
+"$R/scripts/run-check.sh" "$L" "control: a claude.ai skill missing from the session" --expect 1 --expect-text "WRONG: the session shows no skill $X" -- "$PR" --reuse --require "$SY" "$M/work/p2-synced-missing.jsonl" "$P2/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
+```
+Expected:
+1. "claude.ai skills the session before the update showed: 15". Another number is the user's synced list on the day of Task 5, step 3, and goes into the report; 0 makes the check COULD NOT RUN "--require: no line in …", and the control's line COULD NOT RUN too.
+2. The 14 lines of step 3's item 2, then "required names: 15, shown: 15" (or the number of item 1), then PASS.
+3. The same 14 lines, "WRONG: the session shows no skill anthropic-skills:<the list's first name>", "required names: 15, shown: 14", FAIL, then `as expected`.
+
+A FAIL of item 2 stops the work and goes to the user with its WRONG lines (rule 3): a claude.ai skill that the session before the update showed is gone after the switch, or the user removed it on claude.ai since Task 5. A STOP, a COULD NOT RUN or a NOT AS EXPECTED goes to the user too.
 
 - [ ] **Step 4: Prepare the scratch repository of the commit review**
 
