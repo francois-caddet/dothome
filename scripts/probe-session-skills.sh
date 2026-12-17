@@ -6,14 +6,16 @@
 #   --require FILE one line per name the session must show, "KIND NAME[|ALIAS]..." (plugin-tree.sh session-names): one
 #                  of the alternatives among the session's skills and slash commands for KIND skill or command, among
 #                  its agents for KIND agent. The file is read whole before the session starts, and these are COULD NOT
-#                  RUN with no session started: a file that cannot be read or holds no line; a line of another form,
-#                  or with an empty alternative; another KIND; a name given twice among the skill and command lines,
-#                  or twice among the agent lines (the session's one entry could not tell the two apart).
+#                  RUN with no session started: a path that is not a readable file, or a file that holds no line; a
+#                  line of another form, with an empty alternative or with a control character (a CRLF line end);
+#                  another KIND; a name given twice among the skill and command lines, or twice among the agent lines
+#                  (the session's one entry could not tell the two apart; the message names both lines).
 #   --write        the session also writes one file in its scratch folder with the Write tool (a second short model
-#                  request), so that the plugins' PostToolUse hooks for Write run; the stream must show a Write done
-#                  without error.
-#   --debug-file FILE  the new session's debug log (claude --debug-file); never overwritten; not with --reuse. An
-#                  absolute path, since the session runs in a scratch folder.
+#                  request), so that the plugins' PostToolUse hooks for Write run; the stream must show a Write to a
+#                  file named probe-write.txt done without error. The paths of the Writes done are printed.
+#   --debug-file FILE  the new session's debug log (claude --debug-file); never overwritten, nor written through a
+#                  link; its folder must exist; not with --reuse. An absolute path, since the session runs in a
+#                  scratch folder. All checked before the session starts.
 #   An option with an empty argument, --require or --debug-file given twice, and an unknown option are COULD NOT RUN.
 #   OUT_FILE       the session's stream-json output; never overwritten. With --reuse an earlier OUT_FILE is read
 #                  instead of starting a session (for controls).
@@ -44,17 +46,24 @@ done
 [ $# -ge 5 ] || could_not_run "usage: probe-session-skills.sh [--reuse] [--require FILE] [--write] [--debug-file FILE] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE..."
 if [ "$reuse" = yes ] && [ -n "$debug_file" ]; then could_not_run "--debug-file is for a new session, not for --reuse"; fi
 case $debug_file in '' | /*) ;; *) could_not_run "--debug-file needs an absolute path, since the session runs in a scratch folder: $debug_file" ;; esac
+# The debug log is a record: nothing may be at its path, not even a link that points nowhere (written through, the log
+# would land elsewhere), and its folder must exist and be writable; checked here, before any session starts.
+[ -z "$debug_file" ] || need_new_output "$debug_file"
 # The requirement file is read whole before the session starts, so that a file the check cannot use costs no model
 # call. Each line's KIND gives the list its names are looked for in: "skill" (the skills and slash commands) or "agent".
-# A name may appear once in each list: twice, the session's one entry could not tell the two requirements apart.
+# A name may appear once in each list: twice, the session's one entry could not tell the two requirements apart, so the
+# file is refused, and the message names both lines (counted from 1, blank lines included) with their KIND.
 req_kind=() req_list=() req_alts=()
-declare -A req_seen=()
+declare -A req_seen=() # "LIST NAME": "LINE KIND" of the line that named it first
 if [ -n "$require" ]; then
-  [ -r "$require" ] || could_not_run "--require: cannot read $require"
+  { [ -f "$require" ] && [ -r "$require" ]; } || could_not_run "--require: cannot read $require (not a readable file)"
+  lineno=0
   while IFS=' ' read -r kind alts rest || [ -n "$kind" ]; do
+    lineno=$((lineno + 1))
     if [ -z "$kind" ]; then continue; fi
-    # Two words, the second made of names joined by "|", none of them empty.
-    if [ -n "$rest" ] || [[ -z $alts || $alts == '|'* || $alts == *'|' || $alts == *'||'* ]]; then
+    # Two words, the second made of names joined by "|", none of them empty, and no control character (a CRLF line end
+    # would stay in the last name, which the session would then never show).
+    if [ -n "$rest" ] || [[ -z $alts || $alts == '|'* || $alts == *'|' || $alts == *'||'* || $kind$alts == *[[:cntrl:]]* ]]; then
       could_not_run "$require: a line is not \"KIND NAME[|ALIAS]...\": $kind $alts $rest"
     fi
     case $kind in
@@ -64,8 +73,12 @@ if [ -n "$require" ]; then
     esac
     IFS='|' read -r -a alt <<<"$alts"
     for a in "${alt[@]}"; do
-      [ -z "${req_seen[$list $a]+set}" ] || could_not_run "$require: $a is required twice (skill and command lines share one list, agent lines have theirs)"
-      req_seen[$list $a]=1
+      if [ -n "${req_seen[$list $a]+set}" ]; then
+        read -r first first_kind <<<"${req_seen[$list $a]}"
+        if [ "$first" = "$lineno" ]; then could_not_run "$require: line $lineno ($kind) names $a twice"; fi
+        could_not_run "$require: lines $first ($first_kind) and $lineno ($kind) both name $a; the session lists it once for both, so this check cannot tell whether both are loaded; ask the user how to check them"
+      fi
+      req_seen[$list $a]="$lineno $kind"
     done
     req_kind+=("$kind") req_list+=("$list") req_alts+=("$alts")
   done <"$require"
@@ -95,9 +108,9 @@ else
     extra+=(--allowedTools Write)
   fi
   if [ -n "$debug_file" ]; then
-    [ ! -e "$debug_file" ] || could_not_run "$debug_file exists already"
     extra+=(--debug-file "$debug_file")
   fi
+  # --allowedTools takes a list (<tools...> in Claude Code 2.1.337): nothing positional may follow it, so extra comes last.
   (cd "$WORK/cwd" && env "${unset_args[@]}" claude -p "$prompt" --output-format stream-json --verbose --no-session-persistence "${extra[@]}" </dev/null) \
     >"$out" 2>"$WORK/err" || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "the headless session failed"; }
 fi
@@ -153,17 +166,24 @@ if [ -n "$require" ]; then
   problems=$((problems + missing))
 fi
 if [ "$write" = yes ]; then
-  # One jq run counts both, "CALLS DONE": the Write calls (tool_use blocks of the assistant messages, by id), and those
-  # a tool_result of a user message answers without is_error.
-  counts=$(jq -n -r '[inputs] as $all
+  # One jq run. Its first line counts "CALLS DONE": the Write calls (tool_use blocks of the assistant messages, by id)
+  # to a file named probe-write.txt, the one the prompt asks for (in the scratch folder of the session that wrote the
+  # stream), and those of them a tool_result of a user message answers without is_error. Each next line is the
+  # file_path of a Write call so answered, whatever its file.
+  write_report=$(jq -n -r '[inputs] as $all
     | ([$all[] | select(.type == "assistant") | .message.content | if type == "array" then .[] else empty end | objects
-        | select(.type == "tool_use" and .name == "Write") | .id] | unique) as $calls
+        | select(.type == "tool_use" and .name == "Write")] | unique_by(.id)) as $writes
     | ([$all[] | select(.type == "user") | .message.content | if type == "array" then .[] else empty end | objects
         | select(.type == "tool_result" and (.is_error // false) != true) | .tool_use_id] | unique) as $done
-    | "\($calls | length) \([$calls[] | select(IN($done[]))] | length)"' "$out") \
+    | [$writes[] | select(.input.file_path // "" | tostring | endswith("/probe-write.txt")) | .id] as $calls
+    | "\($calls | length) \([$calls[] | select(IN($done[]))] | length)",
+      ($writes[] | select(.id | IN($done[])) | .input.file_path // "" | tostring)' "$out") \
     || could_not_run "cannot read the tool calls and their results in $out"
-  read -r calls written <<<"$counts"
-  echo "Write calls: $calls, done without error: $written"
+  { read -r calls written; mapfile -t paths; } <<<"$write_report"
+  echo "Write calls: $calls, done without error: $written (counting only the calls to a file named probe-write.txt)"
+  for p in "${paths[@]}"; do
+    echo "written with the Write tool: $p"
+  done
   if [ "$written" -eq 0 ]; then echo "WRONG: the session wrote no file with the Write tool"; problems=$((problems + 1)); fi
 fi
 note=""
