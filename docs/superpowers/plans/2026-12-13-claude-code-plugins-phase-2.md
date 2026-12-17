@@ -11,12 +11,12 @@
 
 (Line 3 of this file must stay the "REQUIRED SUB-SKILL" line: Task 7 reads the first 5 lines of each plan for its citations.)
 
-**Goal:** The three plugin inputs, `superpowers`, `claude-plugins-official` and `huggingface-skills`, move to their upstream heads, and Claude Code stays at `1d5632bc` (2.1.337). What changes is read and reported to the user before anything is built, with the time security-guidance's prompt hook takes and the plugins' new or changed texts that contradict the user's `CLAUDE.md`. security-guidance becomes a patched derivation (design decision 12): no end-of-turn review, the SDK from Nix, and findings reported to the user, never fixed without the user's say. At the end, a new session shows every skill, command and agent of the 14 plugins under its name, and one commit review, started by the user, shows the patched plugin at work.
+**Goal:** The three plugin inputs, `superpowers`, `claude-plugins-official` and `huggingface-skills`, move to their upstream heads, and Claude Code stays at `1d5632bc` (2.1.337). What changes is read and reported to the user before anything is built, with the time security-guidance's prompt hook takes and the plugins' new or changed texts that contradict the user's `CLAUDE.md`. security-guidance becomes a patched derivation (design decision 12): no end-of-turn review, the SDK from Nix, and findings reported to the user, never fixed without the user's say. Before the update, dothome gets its own plugin, plugin-guard, whose SessionStart hook warns the user when Claude Code lists a plugin outside decision 8's check, and `scripts/check-plugin-list.sh steady` applies the same rule from a terminal (the user's decisions of 2026-12-16). At the end, a new session shows every skill, command and agent of the 14 upstream plugins under its name, and one commit review, started by the user, shows the patched plugin at work.
 
 **Architecture:**
-- In dothome, `flake.lock` changes, by one `nix flake update` of the three inputs, and `claude-code.nix` changes once: security-guidance becomes a derivation, `claude-code/security-guidance.nix`, a copy of the upstream folder patched by `claude-code/security-guidance-patch.py` (design decision 12). Like the 13 other plugins since phase 1's Task 7b, it goes through decision 8's check, and three plugins are copies whose listed files get line 1 `#!/usr/bin/env bash` (spec fact 17). Task 7 reads line 1 of those 13 files, and runs that check, on the new revisions. A break fails the build by design (spec step 2 item 2), so Task 8 asks the user about each one, and Task 9 then waits until this plan is revised for the user's decisions.
+- In dothome, `flake.lock` changes, by one `nix flake update` of the three inputs, `claude-code.nix` changes, and so does `claude-code/plugins.nix`, the file of the plugins it declares. First, Task 5a adds home-manager assertions to `claude-code.nix`: the build refuses anything declared through `programs.claude-code` that Claude Code would load or run outside decision 8's check, a plugin, an MCP or LSP server, a skill, a hook, an agent, a command, an output style, a rule, a marketplace, or a key of its settings that runs a command (the user's decisions of 2026-12-16), and an undo of this phase keeps them. Then Task 5b adds dothome's own plugin, plugin-guard, the 15th of `claude-code/plugins.nix`: its SessionStart hook warns, at each session start, when Claude Code lists a plugin outside decision 8's check, or when one of dothome's plugins is not loaded (the user's decisions of 2026-12-16), and an undo of this phase keeps it too (the lead of this work's decision of 2026-12-16, under the user's delegation). Then security-guidance becomes a derivation, `claude-code/security-guidance.nix`, a copy of the upstream folder patched by `claude-code/security-guidance-patch.py` (design decision 12), which Task 9c puts in `claude-code/plugins.nix`. Like every other plugin since phase 1's Task 7b, it goes through decision 8's check, and three plugins are copies whose listed files get line 1 `#!/usr/bin/env bash` (spec fact 17). Task 7 reads line 1 of those 13 files, and runs that check, on the new revisions. A break fails the build by design (spec step 2 item 2), so Task 8 asks the user about each one, and Task 9 then waits until this plan is revised for the user's decisions.
 - The plugin folders before and after are fetched by revision with `builtins.fetchTree`, and their NAR hash is checked against the lock. They are listed in "map" files, one `NAME FOLDER` line per plugin. Every reading and comparison works from a map. None uses the marketplace cache, which phase 1 uninstalled.
-- There are three new check scripts and three extensions of phase 1 scripts for the update. security-guidance adds a timing script, two check scripts with two helpers, and the derivation's test. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
+- There are three new check scripts and three extensions of phase 1 scripts for the update. security-guidance adds a timing script, two check scripts with two helpers, and the derivation's test. Task 5a adds the test of the module's assertions, and Task 5b plugin-guard's test and the mode `steady` of `scripts/check-plugin-list.sh`. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
 - `/etc/nixos/flake.lock` gets `nix flake update home-fcaddet` after a backup, in one pkexec prompt. The user switches.
 - Model calls: the session that runs this plan calls the model through its own subagents, the three readers of Task 7, step 9 (the user's choice) and rule 12's reviewers after each task. No other model session is started, except three: the new session before the update, in Task 5, step 3 (one short request: "Reply with the single word OK."); the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers); and the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
 
@@ -28,7 +28,7 @@
 - `unshare -rn`, which keeps the hook checks off the network.
 - Claude Code CLI 2.1.337 (`claude plugin list|details`; `claude -p` for the new session before the update, and with `--allowedTools Write` and `--debug-file` for the first session after the switch; `--debug-file` and `--session-id` for the commit review), and the heavy-job lock wrapper.
 
-Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `d1ff7ba`, section "Step 2: the latest plugin versions", with facts 15 to 17, decisions 8 and 12, and step 2 item 2's report of the texts that contradict the user's `CLAUDE.md`. `bc30d5f` holds the amendment the user approved on 2026-12-14: in step 2 item 2, which rules the texts are compared with, what is read whole and who reads; in step 2 item 5, the debug log entries where the commit review's metrics are read. `d1ff7ba` records the amendment the user approved on 2026-12-15 (`c455c09`): decision 8 covers every declared plugin (fact 17), and step 2 item 2's report also says whether the 13 files of fact 17 still start with `#!/bin/bash`, and lists every file or command of the new revisions that breaks decision 8 ("The build fails on either, by design; the report lists them, and the user decides"). The amendment approved between the two (`8cb21bf`) changed nothing in step 2.
+Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `9b7928c`, section "Step 2: the latest plugin versions", with facts 15 to 17, decisions 8 and 12 to 14, and step 2 item 2's report of the texts that contradict the user's `CLAUDE.md`. `bc30d5f` holds the amendment the user approved on 2026-12-14: in step 2 item 2, which rules the texts are compared with, what is read whole and who reads; in step 2 item 5, the debug log entries where the commit review's metrics are read. `d1ff7ba` records the amendment the user approved on 2026-12-15 (`c455c09`): decision 8 covers every declared plugin (fact 17), and step 2 item 2's report also says whether the 13 files of fact 17 still start with `#!/bin/bash`, and lists every file or command of the new revisions that breaks decision 8 ("The build fails on either, by design; the report lists them, and the user decides"). The amendment approved between the two (`8cb21bf`) changed nothing in step 2. `4056866` holds the amendment of 2026-12-16 (`31d3c45`, with the review fixes and rewraps of `d36665d`, `51d39ec`, `6cc5dcd` and `4056866`), which the user approved that day: decision 8's known limits and the rule that comes with them; decision 13, the build's refusal of whatever `programs.claude-code` would add outside decision 8's check; decision 14, plugin-guard, and no managed settings; step 2's preamble, which puts the assertions and plugin-guard before item 1, the known limits listed in item 2's report, `check-plugin-list.sh steady` and plugin-guard's hook timed in the user's home in item 4, and the 15 linked plugins of item 5; step 3 item 2's two decisions that stand in serena's way (decision 8's rule and decision 13), and serena's plugin in plugin-guard's names; an undo that keeps the assertions and plugin-guard; and, out of scope, Claude Code's managed settings, with decision 13's keys read again before a Claude Code update. `9b7928c` records the amendment the user approved on 2026-12-17 (`66d6da5`): step 2 item 5, amended on 2026-12-16 by the user's decision after this plan's check against `4056866` (`b0ae4d1`, with the spec review fixes of `70a8b1d`, `496683c` and `514f2e3`; `f62cef0`, which says what trials showed that day; and `66d6da5`, the spec review fixes of `f62cef0`). security-guidance starts the inner reviewer with no setting sources and only the tools Read, Grep and Glob. In trials with Claude Code 2.1.337, a session started that way loaded none of the plugins in `~/.claude/skills`, and with those tools alone the plugins loaded but the transcript held no skill or agent listing. So the inner reviewer is expected to load none of the 15 linked plugins, and its transcript could name none by their skills, commands or agents even if they loaded. What its transcripts show is recorded all the same: the plugins their listings name (`PLUGIN:NAME`), and the command of each SessionStart hook entry, each "none" when there is none; the debug log, which could tell, is not written for the inner reviewer. plugin-guard is recorded from the commit session itself, which loads it as a normal session does: that session's own debug log has the message "Hooks: SessionStart:startup [COMMAND] (plugin ID) END" for each hook that ends, whatever the END (fact 11; an END other than "finished with status N" is read in the program, not run), and so says that the session loaded it, and how each start of its hook ended. Task 5a comes from decision 13, the user's decisions of 2026-12-16: home-manager assertions in `claude-code.nix` make the build enforce the rule the module stated only as a comment, no plugin, MCP server, LSP server or skill through `programs.claude-code` beyond the plugins through decision 8's check, extended to every option of `programs.claude-code` that links or starts something and to the keys of its settings that run a command; and an undo keeps them, the user's decision too. Task 5b comes from decision 14, the user's decisions of 2026-12-16 too: a 15th plugin, plugin-guard, and the mode `steady`; there is no change of `/etc/nixos`. Two parts are the lead of this work's decision of 2026-12-16, under the user's delegation ("I let you decide"), and the spec marks them as such: plugin-guard is the one exception to the rule of 2026-12-15 (decision 8's rule and decision 14), and an undo keeps it (the spec's undo). "Spec conflicts" says how the amendment settles the two conflicts this plan named before it.
 Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md`, with the edits of "Phase 1 revision 34" and its addendum, of "Phase 1 revision 35" and its addendum, of "Phase 1 revision 36", of "Phase 1 revision 37" and its addendum, of "Phase 1 revision 38", of "Phase 1 revision 39", of "Phase 1 revision 40", of "Phase 1 revision 41" and its addendum, of "Phase 1 revision 42", of "Phase 1 revision 43", of "Phase 1 revision 44", of "Phase 1 revision 45", and of "Phase 1 revision 46" (2026-12-15). Its Task 7b gives what this plan runs again on the new revisions: the line-1 patch of the 13 files of spec fact 17, with its test `scripts/test-plugin-patch.sh`; decision 8's check, `claude-code/check-plugin-programs.sh NAME DIR`, with its test `scripts/test-plugin-programs.sh`; and the rule of `compare-plugins.sh` that a patched file keeps its upstream executable bit. Its Task 9 gives `$M/reference/patched-files.txt`, the 13 files as `NAME RELPATH` lines, and `scripts/test-plugin-script.sh`. The check has two kinds of finding lines: a break of decision 8, and a case it does not read, worded `not handled by this check yet` and "not a defect of the plugin" (phase 1, Task 7b; the user's decision of 2026-12-15).
 Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins-phase-2.md`.
 
@@ -39,8 +39,11 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 | Spec "Step 2" item | Tasks |
 |---|---|
 | Preflight, and the check scripts the items need | 0 to 5 |
+| Before item 1: decision 13's assertions (the user's decisions of 2026-12-16) | 5a |
+| Before item 1: decision 14's plugin-guard, dothome's own plugin, and `check-plugin-list.sh steady` (the user's decisions of 2026-12-16) | 5b |
 | 1. Update the three inputs; release tags | 6 |
 | 2. Read and report before building, security-guidance included | 7 |
+| 2. The commands decision 8's check cannot see into (its known limits), each marked new or already present; they fail nothing | 3 (`check-plugin-sources.sh unseen`), 7 (step 5), 8 |
 | 2. The texts that contradict the user's `CLAUDE.md` | 2 (`plugin-tree.sh texts`, `search` and `read-report`), 7 (steps 8 to 10), 8 |
 | 2. The prompt hook's time, on copies of the largest repositories | 7a |
 | 2. The report, and the user's choice for the prompt hook | 8 (GATE) |
@@ -50,17 +53,21 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 | 4. `nix flake update home-fcaddet` | 12 (GATE) |
 | 4. The user's switch | 13 (GATE) |
 | 4. A new session shows the skills under their names | 14, steps 1 to 3 |
+| 4. `check-plugin-list.sh steady` passing, and plugin-guard's hook timed in the user's home (decision 14) | 14, step 1 |
 | 5. security-guidance checks before the switch | 9a (red runs), 9b, 10 |
 | 5. security-guidance checks after the switch: the first new session, which edits a file (step 3), and the one commit review | 14, steps 3 to 7 (step 5 is a GATE) |
+| 5. Recorded: what the inner reviewer's transcripts show (the plugins their listings name, and the command of each SessionStart hook entry, each "none" when empty; none of the 15 linked plugins is expected there), and plugin-guard (the commit session's own debug log: each end of its SessionStart hook) | 9a (`check-commit-review.sh`), 14, steps 6 and 7 |
 
 **Order note (not a reorder of the spec):**
 - The work is on the branch `claude-code-plugins`, as in phase 1, whose work the user merged into master before phase 1's push. Task 0 brings the branch level with master; Task 11 asks the user to merge it into master again, before this phase's push (rule 6).
 - The check scripts are written, controlled and committed in Tasks 1 to 5, before the lock changes, so each one runs red, or against a planted defect, first.
+- Task 5a adds the module's assertions (the user's decisions of 2026-12-16) before Task 6, so that the update, and every evaluation and build after it, runs under them. They change no derivation (Task 5a, step 6), and an undo keeps them at every stage: its reverts leave out the commits that end with the line `Phase-2-undo: keep` ("Undo, by stage").
+- Task 5b adds plugin-guard (the user's decisions of 2026-12-16) after Task 5a, so that the assertions hold it, and before Task 6, so that the update, and every evaluation and build after it, hold it; Task 8 is still where the work stops for the user's choice. Its two commits carry the line `Phase-2-undo: keep`, as Task 5a's do: an undo keeps plugin-guard ("Undo, by stage").
 - Task 6 changes the lock, but Task 9 commits it, after the user's choice at Task 8. Until then, `git checkout -- flake.lock` undoes it.
 - Task 7a commits its timing script while the lock is still uncommitted; it stages that script's path only.
-- Tasks 9a to 9c come after the lock commit, because the derivation patches the locked upstream folder. Task 9a writes the security-guidance checks and runs them red on the upstream folder; Task 9b writes the derivation, test first; Task 9c puts it into `claude-code.nix`. No system or home-manager configuration is built before Task 10.
+- Tasks 9a to 9c come after the lock commit, because the derivation patches the locked upstream folder. Task 9a writes the security-guidance checks and runs them red on the upstream folder; Task 9b writes the derivation, test first; Task 9c puts it into `claude-code/plugins.nix`. Apart from Task 5a's test, which builds the two home configurations as phase 1 left them and 17 small plants, and Task 5b, whose tests build plugin-guard and the two configurations with it and whose step 10 builds fcaddet's generation for a scratch home, no system or home-manager configuration is built before Task 10.
 - The timing copies are deleted at Task 8, step 2, whatever the user chooses.
-- Task headers and log labels written before the spec's amendment say "spec item 3" and "item 3:" for what the amended spec numbers item 4. They stay as they are. New labels start with "item 3 (security-guidance):" for the derivation, and with "item 5:" for its checks.
+- Task headers and log labels written before the spec's security-guidance amendment of 2026-12-13 (`8d41f63`, approved at `39b0285`) say "spec item 3" and "item 3:" for what the amended spec numbers item 4. They stay as they are. New labels start with "item 3 (security-guidance):" for the derivation, and with "item 5:" for its checks.
 
 ## Facts this plan relies on (read on 2026-12-13; nothing was written)
 
@@ -127,7 +134,8 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - One hook run in ten cleans old files in the state folder (`cleanup_old_state_files`, `session_state.py` line 78), so every hook this plan runs gets a scratch `HOME` and state folder.
 11. **Claude Code 2.1.337, read in the program (not run):**
    - `--debug-file FILE` writes the debug log to FILE, one entry per line, `<time> [<LEVEL>] <message>` (the file writer, at byte 347769413 of `bin/.claude-unwrapped`). A message that spans several lines is stored as one JSON string: `JSON.stringify`, then a few invisible characters escaped as `\uXXXX` (byte 347679466). A reader decodes it before it looks for anything else.
-   - Each command hook's result is logged when the hook ends, whether it ran in the foreground, in the background, or in the background with a wake-up (`asyncRewake`), as the message "Hook <name> (<event>) <outcome>:" (byte 358807694). When the outcome is "error" and the exit code is known, " status code N" follows the colon. When there is output, a newline and the output follow: the hook's stdout alone when the outcome is "success" and stderr is empty; otherwise a "stdout:" part and a "stderr:" part, each label on its own line, each part only when not empty. The level is ERROR for the outcome "error", DEBUG otherwise. Nothing is logged for a success with no output, and an output over 4,000,000 characters is replaced by "output not logged: it has N characters".
+   - Each command hook's result is logged when the hook ends, whether it ran in the foreground, in the background, or in the background with a wake-up (`asyncRewake`), as the message "Hook <name> (<event>) <outcome>:" (byte 358807694). When the outcome is "error" and the exit code is known, " status code N" follows the colon. When there is output, a newline and the output follow: the hook's stdout alone when the outcome is "success" and stderr is empty; otherwise a "stdout:" part and a "stderr:" part, each label on its own line, each part only when not empty. The level is ERROR for the outcome "error", DEBUG otherwise. No such message is logged for a success with no output, and an output over 4,000,000 characters is replaced by "output not logged: it has N characters".
+   - Another message is logged for each command hook when it ends, one that prints nothing included: "Hooks: <name> [<command>] (plugin <id>) <end> (<N>ms)", <name> being the hook's name as in the message above (for example "SessionStart:startup"), the plugin part only for a plugin's hook, its format the same for every plugin (byte 365411293). <end> is "finished with status N" for a hook that finished, and "cancelled", "timed out after Nms", "moved to the background", "not run" or "failed to start" otherwise (read in the program, not run). The lead measured it on 2026-12-16, at level DEBUG, for a plugin given by `--plugin-dir`: "Hooks: SessionStart:startup [<path>/hooks/session-start] (plugin pg-silent@inline) finished with status 0 (12ms)"; and the same day for a plugin in `~/.claude/skills`, where dothome links its plugins: "Hooks: SessionStart:startup [<path>/.claude/skills/sl-plug/hooks/start] (plugin sl-plug@skills-dir) finished with status 0 (11ms)". Task 9a's record of plugin-guard reads it, whatever the <end> (spec step 2 item 5).
    - So the commit review that finds something, which writes its metrics to stdout and its findings to stderr and exits 2 (`security_reminder_hook.py` lines 2681-2690), is logged as "Hook <name> (PostToolUse) error: status code 2" at level ERROR, with its metrics in the "stdout:" part. The Edit hook's pattern warning (exit 0, empty stderr) has the success form, at level DEBUG. `ensure_agent_sdk.py` prints two stdout lines, `{"async": true, "asyncTimeout": 180000}` and then its metrics. The lines "Hooks: Parsed initial response" and "Hooks: Found sync response" are not read: a hook with a wake-up never reaches the second (spec step 2 item 5).
    - `CLAUDE_CODE_DEBUG_LOG_LEVEL` sets the lowest level written (verbose, debug, info, warn, error; "debug" when unset, byte 347767635); set above "debug", it drops the success-form entries. `--debug=<filter>` writes only the messages its filter names. Each session whose debug file is read runs without that variable and without `--debug=`: phase 1's probe unsets every `CLAUDE_CODE_*` variable (Task 14, step 3), and the command of Task 14, step 5 unsets it.
    - Each message first goes through a redaction step; when that step throws, the whole message is written as "[hidden for privacy]" (byte 347713768). `lib/hook-metrics.py` reports such an entry as a row of its own, and a check that does not find its metrics then says COULD NOT RUN, never "no metrics".
@@ -145,6 +153,16 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - 1.1 TB is free on the volume of `/home`.
    - The work trees with the most tracked files were `Devel/nixpkgs` (51026), `Devel/nix/nixpkgs` (49232, the same origin) and `Devel/mcus/alif-sdk/zephyr` (43191, no origin). `Devel/llms/rocm-libraries` holds 7.2 GB of tracked files.
    - The global git configuration sets none of `core.fsmonitor`, `core.untrackedCache`, `feature.manyFiles`, `core.splitIndex`, `index.version` and `index.threads`, so a copy behaves as its source. It sets the git-lfs filters, but git-lfs is not installed.
+15. **home-manager's Claude Code options and assertions (read on 2026-12-16 for Task 5a, in the home-manager dothome locks, `8eb1f6c4`; nothing was written):**
+   - `modules/programs/claude-code/options.nix`: `enableMcpIntegration` (line 56, a boolean, false by default); `settings` (line 127, any JSON value, empty by default); `context` (line 183, the text written as `CLAUDE.md`); `plugins` (line 200: an attribute set, or the older list, of packages or paths); `marketplaces` (line 243, an attribute set of packages or paths); `agents` (line 265), `commands` (line 291), `hooks` (line 331), `rules` (line 351) and `outputStyles` (line 421), attribute sets of texts or paths, empty by default (`mkContentOption`, lines 12 to 18); `rulesDir` (line 380), `agentsDir` (line 391), `commandsDir` (line 401) and `hooksDir` (line 411), each a path or null, null by default (`mkDirOption`, lines 20 to 26); `skills` (line 444: an attribute set of texts or paths, or one folder), `lspServers` (line 498) and `mcpServers` (line 525), both attribute sets, empty by default.
+   - `modules/programs/claude-code/default.nix`: the MCP servers of `programs.mcp` join Claude Code's only when `enableMcpIntegration` and `programs.mcp.enable` are both true (lines 47 to 50); the MCP and LSP servers are written into a plugin the module makes, linked as `claude-code-home-manager` (lines 146 to 198), which decision 8's check never sees; `settings.json` is `settings` with `extraKnownMarketplaces` made from `marketplaces` (lines 83 to 95, the marketplaces at line 89, each a `directory` source, `lib.nix` line 12), and it is written only when one of them is not empty (line 97; lines 359 to 365), `known_marketplaces.json` at line 378; `agents`, `commands` and `rules` become markdown files under the configuration folder (lines 380 to 382, `lib.nix` line 38), and the four folder options are linked whole, recursively (lines 383 to 386, `lib.nix` line 86); `hooks` become executable files under `hooks/` (line 394, `lib.nix` line 22), and `outputStyles` markdown files under `output-styles/` (line 396); the module's own assertions are at lines 292 to 325, among them one for each of `rules`, `agents`, `commands` and `hooks` against its folder form (line 301).
+   - `modules/default.nix`, for the standalone configurations: when an assertion fails, the configuration throws "Failed assertions:" and one `- MESSAGE` line for each failed assertion (lines 39 to 53), so evaluating any of its attributes fails, its activation package included; `extendModules` (line 74) gives the same configuration with more modules, which is how Task 5a's test plants a definition.
+   - `nixos/common.nix`, for the NixOS system: each user's assertions join the system's, each message prefixed with the user's name and " profile: " (lines 191 to 199).
+   - Measured on 2026-12-16 at `81ca47c`, in fcaddet and f_caddet alike: `hooks`, `agents`, `commands`, `outputStyles`, `rules`, `marketplaces` and `settings` have no key, the four folder options are null, and `context` is the empty text.
+   - The keys of `settings` that make Claude Code 2.1.337 run a command, or load a plugin, a marketplace or an MCP server, read in the settings schema the binary carries (each key's `describe(…)` text in `/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337`, searched for every key whose text names a script, a command, a program, an executable, a plugin, a marketplace or an MCP server) and in the documentation (code.claude.com, `settings-reference` and `env-vars`, read through Context7 on 2026-12-16):
+     - a program or command it runs: `apiKeyHelper` ("Path to a script that outputs authentication values"), `awsAuthRefresh` and `awsCredentialExport` ("Path to a script that refreshes AWS authentication", "… exports AWS credentials"), `gcpAuthRefresh` ("Command to refresh GCP authentication"), `otelHeadersHelper` ("Path to a script that outputs OpenTelemetry headers"), `proxyAuthHelper` ("Shell command that outputs a Proxy-Authorization header value"), all but the last also in `settings-reference`; `processWrapper` ("Corporate launcher argv prefix for the background-agent supervisor, the sessions and workers it hosts, …"); `policyHelper` ("Executable that computes managed settings at startup", honored only from policy sources) and `policyHelpers` (its per-system form); `fileSuggestion`, `statusLine` and `subagentStatusLine` (each `{type: "command", command}`); `hooks` ("Custom commands to run before/after tool executions"); `sshHostCommands` ("Desktop runs `command` on this computer"); `sandbox.ripgrep` (`{command, args}`), `sandbox.bwrapPath` and `sandbox.socatPath` (the paths of programs the sandbox starts, the last two from managed settings only); and `env` (`settings-reference`: environment variables "for every session and for the subprocesses Claude Code starts"), since `env-vars` documents `CLAUDE_CODE_SHELL_PREFIX` as the "Command prefix that wraps shell commands Claude Code spawns: Bash tool calls, hook commands, status line commands, and stdio MCP server startup commands";
+     - a plugin, a marketplace or an MCP server it loads: `enabledPlugins`, `extraKnownMarketplaces` and its other name `additionalMarketplaces`, `enableAllProjectMcpServers` ("automatically approve all MCP servers in the project"), `enabledMcpjsonServers` ("approved MCP servers from .mcp.json") and `managedMcpServers` (MCP servers "Honored from managed settings only").
+     A key honored only from managed or policy settings does nothing in the user settings home-manager writes; it is refused all the same, which costs nothing and holds if a later version reads it there. The binary's strings were searched as extracted text, which missed a few strings holding UTF-8 characters; a key described only in such a string could be missing from this list. Read and left off the list: `spellcheck.checker` (one of `aspell`, `hunspell` and `ispell`, or `auto`, "the first of those found on PATH"), `teammateMode` ("How spawned teammates execute (tmux, iterm2, in-process, auto)") and `defaultShell` (`bash` or `powershell`, "Default shell for input-box ! commands"): each picks a program from a fixed list that Claude Code names itself, so a setting cannot make it run another; and `prependPlugins` and `appendPlugins` ("Managed plugins … whose hooks run first, outermost", "… whose hooks run last among plugins"), which only order the hooks of plugins already loaded.
 
 ## Findings for the user (reported at Task 8)
 
@@ -161,7 +179,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 
 ## Spec conflicts
 
-None. The possible conflict of the earlier revision (upstream security-guidance installs the SDK with pip, against the user's rule) is settled by decision 12: the SDK comes from Nix, and Tasks 9b, 10 and 14 check that nothing is installed.
+None remain: the spec at `4056866` settles both conflicts this plan named before its amendment of 2026-12-16. The first was for phase 3: spec step 3, item 2 declares serena through `programs.claude-code.mcpServers`, which Task 5a's assertion refuses (decision 13). Step 3 item 2 now says how the two meet: step 3 starts by extending decision 8's check, since decision 8's rule wants it before anything is added beyond the 14; step 3's plan proposes how serena meets decision 13, the assertion lifted for serena alone or serena brought in another way, and the user decides; and serena's plugin joins plugin-guard's names (Task 5b, in `claude-code/plugins.nix`), or plugin-guard warns about it at every session start. Nothing in this plan depends on it. The second: Task 5b adds a 15th plugin, plugin-guard, which the rule of 2026-12-15 kept in `claude-code.nix` and `claude-code/check-plugin-programs.sh`, "no plugin beyond these 14 … before the check handles its known limits", does not allow as written. Decision 8's rule now names plugin-guard as its one exception, and decision 14 says why: the user agreed on 2026-12-16 to a 15th plugin that dothome owns, and the lead of this work decided the same day, under the user's delegation ("I let you decide"), that plugin-guard is that exception, since none of the check's known limits applies to it (one hook command, with no chain and no wrapper, and one file with a `#!` line, `#!/usr/bin/env bash`); decision 8's check stays pinned to Claude Code 2.1.337 as it is. The spec's undo keeps plugin-guard (the lead's decision, the same day) and decision 13's assertions (the user's). Task 5b records the exception in `claude-code.nix`'s comment. It leaves the comment of `claude-code/check-plugin-programs.sh`, which still says 14, as it is: any change of that file would give every checked plugin a new store path, which the undo's check of plugin-guard's commits refuses. The possible conflict of the earlier revision (upstream security-guidance installs the SDK with pip, against the user's rule) is settled by decision 12: the SDK comes from Nix, and Tasks 9b, 10 and 14 check that nothing is installed.
 
 These are additions, and none changes a decision:
 - the report lists hooks and MCP servers as well as skill names;
@@ -174,7 +192,7 @@ These are additions, and none changes a decision:
 - "the user's largest repositories" are read as the three work trees with the most tracked files, one per origin (Task 7a);
 - the timing copies are clones refreshed with `git status`, and one copy is also timed before that refresh, so the report shows both (the spec allows either way);
 - all three prompt hook choices are built and checked in Task 9b, not only the one chosen;
-- the inner reviewer's transcripts are kept (`SECURITY_GUIDANCE_PERSIST_SESSIONS=1`), to record whether it loads the 14 plugins;
+- the inner reviewer's transcripts are kept (`SECURITY_GUIDANCE_PERSIST_SESSIONS=1`), to record what they show: the plugins their skill and agent listings name, and the command of each SessionStart hook entry, each "none" when empty, which is the expected result: the inner reviewer is expected to load none of the 15 linked plugins, and its transcript could name none by a listing even if they loaded. plugin-guard is recorded from the commit session, which loads it as a normal session does: that session's own debug log shows it loaded plugin-guard, and how each start of its hook ended (spec step 2 item 5, at `9b7928c`);
 - after the switch, this plan makes no commit or push of its own (rule 10);
 - the first new session after the switch writes its file with `probe-session-skills.sh --write`, and `check-security-guidance.sh first-session` checks that security-guidance's SessionStart hook ran to its end with nothing to install, that its PostToolUse hook ran for the Write, and that it spawned no install (Task 14, step 3);
 - the contradiction report's word search also runs on the files read whole, as a second method after the reading; a script checks that every listed text has a verdict, that every line the search finds is in an entry or has a stated reason, and that the spec's three examples are in the report, which the readers' brief does not name (Task 7, steps 8 to 10);
@@ -207,6 +225,11 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
    - Three ordinary subagents read, as the user chose under `CLAUDE.md`'s "Parallelization": one for superpowers, one for huggingface-skills, one for the other plugins and the hook texts. Each compares its files with every section of `CLAUDE.md` and writes each file's section to its own file as soon as that file is read. The session running this plan checks each reader's file and every entry in it, merges the three files and writes the summary: the verdicts it reports are its own.
    - A word search finds passages, but cannot tell an instruction from a description, nor see a rule broken in other words. For a file read whole it runs after the reading, as a second method; for the other files it is where the reading starts. Its eleven groups of words, chosen by the user on 2026-12-14, each point at the sections of `CLAUDE.md` that its comment names (`search_groups` in `plugin-tree.sh`); many sections have no group, and Task 7, step 9 names them: for those, only the reading finds a contradiction. In every listed file, each line it finds gets an entry or a stated reason, and a file where it finds nothing says so.
    - `plugin-tree.sh read-report` then checks that every listed file has one section and a verdict, that every line the search finds is in an entry or on a pointer line, and that the spec's three examples from `executing-plans` are in the report. Those examples are a positive control of the format, of the check and of the reading of known passages (the readers' brief does not name them); they cannot show that nothing else was missed.
+14. **plugin-guard warns; no managed settings** (the user's decisions of 2026-12-16; spec decision 14). Of the options reported that day, the user chose a check run from a terminal (`check-plugin-list.sh steady`) and a SessionStart hook in a plugin that dothome owns, plugin-guard (Task 5b), and no change of `/etc/nixos`. The hook never stops a session: what it finds is the user's to remove. The plugins synced from claude.ai (`@synced`: plugins the user enabled on claude.ai, which Claude Code downloads to `~/.claude/plugins/synced` and loads in every session) stay allowed, by the user's decision of 2026-12-16 ("Allow all synced"), with its known limit: such a plugin can carry hooks or MCP servers that decision 8's check never reads, and plugin-guard does not warn about it. The setting `syncClaudeAiPlugins: false` turns the sync off ("Only false is honored"); it is not among the 24 keys that Task 5a's assertions refuse. plugin-guard is the one exception to the rule of 2026-12-15 (spec decision 8's rule; "Spec conflicts"), and an undo keeps it, as it keeps Task 5a's assertions (the spec's undo): the exception and the undo's keeping plugin-guard are the lead of this work's decision of 2026-12-16, under the user's delegation, and the undo's keeping the assertions is the user's decision of the same day. Left out, option 3b: Claude Code's managed settings, `strictKnownMarketplaces` set to the official marketplace (`anthropics/claude-plugins-official` on GitHub) and the skills directory, written to `/etc/claude-code/managed-settings.json` through `environment.etc` in `/etc/nixos`.
+   - It would stop a plugin of any other marketplace before its download, at every scope, where plugin-guard warns once it is listed.
+   - It would not catch a second plugin of `claude-plugins-official` itself, which plugin-guard does.
+   - It would cut off every other marketplace (none is in use: `known_marketplaces.json` holds only `claude-plugins-official`, read on 2026-12-16), and it is a system change outside dothome, which every undo would have to name.
+   - It would make this machine one with managed settings, whose effects in Claude Code were not mapped (a built-in plugin that places itself first, policy locks shown by `/plugin`).
 
 ## File structure (dothome)
 
@@ -227,10 +250,19 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 | `claude-code/security-guidance.nix` | Create. The derivation: a copy of the upstream folder, patched. |
 | `scripts/test-security-guidance-patch.nix` | Create. The test set: the patched plugin for each prompt hook choice, ten planted upstream changes, two wrong choices. |
 | `scripts/test-security-guidance-patch.sh` | Create. Builds and checks the test set. |
-| `claude-code.nix` | Modify (Task 9c): security-guidance becomes the derivation. |
+| `scripts/test-claude-code-assertions.nix` | Create (Task 5a). The test set: the two home configurations as declared, and 17 plants of fcaddet, one for each assertion and two for the plugins one. |
+| `scripts/test-claude-code-assertions.sh` | Create (Task 5a). Builds the test set: the configurations must build, and each plant must fail with its own assertion's message alone. |
+| `claude-code/plugin-guard/` | Create (Task 5b). dothome's own plugin: `.claude-plugin/plugin.json`; `hooks/hooks.json`, its SessionStart hook; `hooks/session-start`, which reads `claude plugin list --json` and warns; `hooks/rows.jq`, the rule, which `check-plugin-list.sh steady` applies too. |
+| `claude-code/plugin-guard.nix` | Create (Task 5b). Builds plugin-guard: writes into its hook the store paths of claude, jq and `timeout`, the time limit, and the names of the plugins dothome declares. |
+| `scripts/test-plugin-guard.nix` | Create (Task 5b). The test set: plugin-guard as fcaddet declares it, and twenty cases, each with a stand-in for claude. |
+| `scripts/test-plugin-guard.sh` | Create (Task 5b). Checks plugin-guard's declaration, and in each case its hook's output and `check-plugin-list.sh steady`. |
+| `claude-code.nix` | Modify: the assertions (Task 5a); two comments (Task 5b). |
+| `claude-code/plugins.nix` | Modify: plugin-guard, the 15th plugin (Task 5b); then security-guidance becomes the derivation (Task 9c). |
+| `scripts/check-plugin-list.sh` | Modify: the mode `steady`, plugin-guard's rule from a terminal (Task 5b). |
+| `scripts/test-plugin-programs.sh` | Modify: 15 plugins (Task 5b). |
 | `flake.lock` | Modify: the three inputs move. |
 
-Unchanged: `flake.nix`; phase 1's line-1 patch (`claude-code/ralph-loop.nix` and the Nix files of its Task 7b); decision 8's check (`claude-code/check-plugin-programs.sh` and the Nix file that runs it); and every other phase 1 script. A break of decision 8, or a case its check does not handle yet, at the new revisions (Task 7, step 5) may change some of them after the user's decision; this plan is then revised first (Task 8).
+Unchanged: `flake.nix`; phase 1's line-1 patch (`claude-code/ralph-loop.nix` and the Nix files of its Task 7b); decision 8's check (`claude-code/check-plugin-programs.sh`, whose comment Task 5b leaves as it is, and the Nix file that runs it); and every other phase 1 script, but `scripts/check-plugin-list.sh`, `scripts/test-plugin-programs.sh` and the comments of `scripts/test-plugin-programs.nix` (Task 5b). A break of decision 8, or a case its check does not handle yet, at the new revisions (Task 7, step 5) may change some of them after the user's decision; this plan is then revised first (Task 8).
 
 Outside dothome, in Task 12 only: `/etc/nixos/flake.lock`, backed up as `flake.lock.bak-claude2`.
 
@@ -244,10 +276,11 @@ Records, in `$M/reference/phase-2/`. No script overwrites one: each refuses an o
 - `texts-changed.txt` and `texts-hooks.txt`; the readers' lists `reader-superpowers.txt`, `reader-huggingface-skills.txt` and `reader-others.txt`; their section files `sections-superpowers.md`, `sections-huggingface-skills.md` and `sections-others.md`; and `contradiction-report.md`;
 - `repo-census.txt`, `prompt-hook-copies.txt` and `prompt-hook-timing/`;
 - `prompt-hook-choice.txt`;
+- `declared-plugins.txt`, the names of the 15 plugins dothome declares from Task 5b on (Task 5b, step 7), and `guard-cost.txt`, the times of plugin-guard's hook, its first line in a scratch home (Task 5b, step 10), its second in the user's home after the switch (Task 14, step 1);
 - `first-session/`: the start mark, the debug log and the plugin's log of the first session after the switch (Task 14, step 3);
 - `paid-review/`: the commit review's scratch repository and its evidence.
 
-Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log is `$M/phase-2.log`; plants and other throwaway files go in `$M/work/p2-*`. Among them: the hook Python's link `p2-hook-python`, the timing copies `p2-timing/` (deleted at Task 8), and the one-off scripts `p2-time-all.sh`, `p2-make-review-repo.sh`, `p2-review-fixture.sh` and `p2-mutate-sg.sh`.
+Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log is `$M/phase-2.log`; plants and other throwaway files go in `$M/work/p2-*`. Among them: the hook Python's link `p2-hook-python`, the timing copies `p2-timing/` (deleted at Task 8), the one-off scripts `p2-time-all.sh`, `p2-make-review-repo.sh`, `p2-review-fixture.sh`, `p2-mutate-sg.sh` and `p2-mutate-assertions.sh` (with its copies `p2-mutate-assertions.committed` and `.mutated`, deleted at Task 5a, step 9), `p2-system-assertions.err` (Task 5a, step 8a, deleted there), `p2-guard-names-fcaddet.txt` and `p2-guard-names-f_caddet.txt` (Task 5b, step 7), `p2-mutate-guard.sh` with its copies `p2-mutate-guard.committed` and `.mutated` (deleted at Task 5b, step 9), and `p2-guard-runtime.sh` with its scratch home `p2-guard-home/` (deleted at Task 5b, step 10).
 
 ## Rules for every task
 
@@ -2288,7 +2321,1786 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: no `mode change` line, then the commit line, then nothing between the porcelain command and `porcelain-end`.
 
-- [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 6**
+- [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 5a**
+
+### Task 5a: The module refuses whatever programs.claude-code would add outside decision 8's check (the user's decisions of 2026-12-16)
+
+**Files:**
+- Create: `scripts/test-claude-code-assertions.nix`, `scripts/test-claude-code-assertions.sh` (the test)
+- Modify: `claude-code.nix` (the assertions)
+- Throwaway: `$M/work/p2-mutate-assertions.sh`, and the copies it makes, `$M/work/p2-mutate-assertions.committed` and `.mutated`; step 8a's `$M/work/p2-system-assertions.err`
+
+The user decided on 2026-12-16 that the rule `claude-code.nix` states only as a comment, "No plugin beyond these 14, and no MCP server, LSP server or skill through programs.claude-code", is enforced by the build, and then, the same day, that it covers every option of `programs.claude-code` that makes home-manager link or start something Claude Code would load or run, and the keys of `programs.claude-code.settings` that make Claude Code run a command. home-manager assertions in the module refuse, each with its own message:
+1. a value of `programs.claude-code.plugins` that is not one of the trees decision 8's check builds from `claude-code/plugins.nix`, compared by store path, so that a value under one of the 14 names that bypasses the check is refused too;
+2. any entry of `mcpServers`, `lspServers`, `skills` (an attribute set or a folder), `hooks`, `agents`, `commands`, `outputStyles`, `rules` and `marketplaces`, one assertion for each option;
+3. any folder in `hooksDir`, `agentsDir`, `commandsDir` and `rulesDir`, one assertion for each option;
+4. `enableMcpIntegration` set to true;
+5. any of the 24 keys of `settings` that make Claude Code 2.1.337 run a command, or load a plugin, a marketplace or an MCP server (fact 15), `env` among them, since it can set the program that wraps every command Claude Code starts; the message names each key it finds.
+
+That makes 16 assertions, so that each refusal names its option. The options exist in the home-manager that dothome locks, and today both home configurations leave every one of them empty (fact 15). `agentsDir`, `commandsDir` and `rulesDir` are the folder forms of `agents`, `commands` and `rules`, linked as `hooksDir` is (fact 15), so they are refused with it. `context`, the text written as `CLAUDE.md`, and `configDir`, `mutableSettings` and `package` are not refused: none links or starts anything beyond that text. The 24 keys have the known limit of decision 8's check: they were read in Claude Code 2.1.337's settings schema and documentation (fact 15), so a key that a later Claude Code adds would pass unrefused; the list is read again, in the schema and documentation of any newer Claude Code, before `claude-code.nix` installs it, as the module's comment says. An assertion is lifted only by the user's decision, later: one edit in `claude-code.nix` takes it (or one key of the list) out, the same commit updates the test, whose plant for it would then build, and the commit's message records the user's decision. The assertions are in the module, so they hold wherever `homeModules.fcaddet` is imported: in the two standalone configurations, which the test builds, and in the NixOS system, whose home-manager module adds each user's assertions to the system's (fact 15); step 8a evaluates them there. This task comes before Task 6, so that the update, and everything evaluated or built after it, runs under them. They change no derivation of either configuration (step 6).
+
+The module's `programs.claude-code.plugins` is one binding, `plugins`, and assertion 1 accepts exactly the store paths of that binding. A plugin is therefore added in that binding or in `claude-code/plugins.nix`, which it reads: Task 5b adds plugin-guard there, and Task 9c, step 2 replaces security-guidance's source there by its patched derivation, which the module then passes through decision 8's check, as every other plugin. A value set anywhere else is refused by assertion 1, under its name or by its place in a list, and every evaluation of the configuration then fails with that message, Task 5b's and Task 9c's included.
+
+The assertions survive an undo of this phase (the user's decision of 2026-12-16). Both commits of this task end with the line `Phase-2-undo: keep`, just before rule 6's two closing lines, and "The reverts" of "Undo, by stage" leave out every commit that carries it, after checking that it changes only this task's three files and no activation package, neither as the configurations are nor with the same stand-in for plugin-guard on both sides, so that a definition that plugin-guard's presence would wake shows too. A fix commit after one of this task's reviews (steps 4a and 10) carries the same line, and changes only those three files and no derivation: the undo checks any other commit with that line as one of plugin-guard's (Task 5b), and refuses it (COULD NOT RUN) unless it changes only plugin-guard's files and, in what is built, plugin-guard alone; so a fix of this task that needs more stops the work and goes to the user (rule 12).
+
+The test follows phase 1's `scripts/test-plugin-programs.sh`: a Nix test set evaluated through the module itself, never a copy of it, and a driver with three outcomes.
+- The two home configurations build as declared.
+- Each of 17 plants, `homeConfigurations.fcaddet` with one module added, fails at evaluation with home-manager's "Failed assertions:" list holding exactly one message, its own assertion's. A plant that fails another assertion too, or that fails without that list (a type error, for example), is WRONG.
+- The plugins plant puts, under the name of the first of the module's plugins (`claude-code-setup` at `81ca47c`), its source as `claude-code/plugins.nix` gives it, not the tree decision 8's check builds from it: only the comparison by store path can refuse it, since the name is one of the module's. The test set derives that name, so it names no plugin of its own. A second plant of that assertion, pluginsList, gives the same source as the one entry of the list form, which home-manager still accepts (with a warning): assertion 1 names it by its place, "list entry 1".
+- The plants of `hooks`, `agents`, `commands`, `outputStyles`, `rules` and `marketplaces` add one entry, `planted-OPTION`; those of the four folder options, and the marketplaces entry, use one small folder the test set makes. The settings plant sets all 24 keys at once, and its refusal must name each one: the test set keeps its own list of the keys, not the module's, so a key the module loses is found.
+- Step 9's TEMPORARY mutations make each assertion always hold in turn, and its plant must then build (both plants, for the plugins assertion); one more takes `statusLine` out of the module's list of keys, and the settings plant's refusal must then lack it; two more change the test set, to show that its "exactly one" and "with that list" checks can fire.
+
+Measured on 2026-12-16, in the planner's trial on a scratch clone of dothome at `81ca47c`, with the 17 plants: the red run took 2 minutes, step 6 21 seconds, the green run 31 seconds and the nineteen mutations 11 minutes. Both configurations were in the store from phase 1, so their builds were immediate; each plant that builds builds a few small derivations.
+
+- [ ] **Step 1: Write `scripts/test-claude-code-assertions.nix`**
+
+```nix
+# The test set of scripts/test-claude-code-assertions.sh, the test of claude-code.nix's assertions (the user's decisions
+# of 2026-12-16: nothing through programs.claude-code that Claude Code would load or run, other than the plugins of
+# claude-code/plugins.nix through decision 8's check). It reads dothome's working tree (no ?rev=), so it tests the
+# module before its commit, and it evaluates the home configurations as flake.nix declares them, through claude-code.nix
+# itself, never through a copy of it.
+#   configurations.NAME   homeConfigurations.NAME as declared, each one clean
+#   plants.PLANT          homeConfigurations.fcaddet extended by one module, which sets what one assertion refuses
+#   index                 the configurations' names; for each plant, how its refusal must read: the one failed
+#                         assertion's message starts with `starts` and holds each of `holds`
+{ repo }:
+let
+  dothome = builtins.getFlake "git+file://${repo}";
+  pkgs = dothome.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  inherit (pkgs) lib;
+  configurations = dothome.homeConfigurations;
+  # The module's plugins as claude-code/plugins.nix gives them, before decision 8's check, read as
+  # scripts/test-plugin-programs.nix reads them.
+  sources = import (/. + "${repo}/claude-code/plugins.nix") {
+    inherit pkgs;
+    inherit (dothome) inputs;
+  };
+  # The plugins plant's name: the first of the module's plugins, so that this file names none of them. With no plugin,
+  # builtins.head fails, and the index with it (COULD NOT RUN).
+  exemplar = builtins.head (builtins.attrNames sources);
+  # A folder for the options that take one: a store path, built only when an assertion is missing.
+  folder = pkgs.writeTextFile {
+    name = "planted-folder";
+    destination = "/planted.md";
+    text = "Planted.\n";
+  };
+  folderPath = builtins.unsafeDiscardStringContext "${folder}";
+  # A plant of an option that holds an attribute set: one entry, planted-OPTION.
+  entry = option: value: {
+    module.programs.claude-code.${option}."planted-${option}" = value;
+    starts = "programs.claude-code.${option} holds ";
+    holds = [ "holds planted-${option}." ];
+  };
+  # A plant of an option that holds a folder.
+  inFolder = option: {
+    module.programs.claude-code.${option} = folder;
+    starts = "programs.claude-code.${option} is the folder ";
+    holds = [ "is the folder ${folderPath}." ];
+  };
+  # The keys of programs.claude-code.settings that make Claude Code 2.1.337 run a command, or load a plugin, a
+  # marketplace or an MCP server (phase 2 plan, fact 15). This list is the test's own, not the module's: each key is
+  # planted, and the refusal must name each one, so that a key the module loses is found.
+  settingsKeys = [
+    [ "additionalMarketplaces" ]
+    [ "apiKeyHelper" ]
+    [ "awsAuthRefresh" ]
+    [ "awsCredentialExport" ]
+    [ "enableAllProjectMcpServers" ]
+    [ "enabledMcpjsonServers" ]
+    [ "enabledPlugins" ]
+    [ "env" ]
+    [ "extraKnownMarketplaces" ]
+    [ "fileSuggestion" ]
+    [ "gcpAuthRefresh" ]
+    [ "hooks" ]
+    [ "managedMcpServers" ]
+    [ "otelHeadersHelper" ]
+    [ "policyHelper" ]
+    [ "policyHelpers" ]
+    [ "processWrapper" ]
+    [ "proxyAuthHelper" ]
+    [ "sandbox" "bwrapPath" ]
+    [ "sandbox" "ripgrep" ]
+    [ "sandbox" "socatPath" ]
+    [ "sshHostCommands" ]
+    [ "statusLine" ]
+    [ "subagentStatusLine" ]
+  ];
+  plantSpecs = {
+    # The exemplar's source, not the tree decision 8's check builds from it, under its own name: only the comparison by
+    # store path can refuse it, since the name is one of the module's.
+    plugins = {
+      module.programs.claude-code.plugins.${exemplar} = lib.mkForce sources.${exemplar};
+      starts = "programs.claude-code.plugins holds what is not a plugin of claude-code/plugins.nix";
+      holds = [ "(compared by store path): ${exemplar}." ];
+    };
+    # The same source as the one entry of the list form, which home-manager still accepts (with a warning): assertion 1
+    # names an entry of that form by its place.
+    pluginsList = {
+      module.programs.claude-code.plugins = lib.mkForce [ sources.${exemplar} ];
+      starts = "programs.claude-code.plugins holds what is not a plugin of claude-code/plugins.nix";
+      holds = [ "(compared by store path): list entry 1." ];
+    };
+    mcpServers = {
+      module.programs.claude-code.mcpServers.planted-mcp = {
+        type = "http";
+        url = "https://example.invalid/mcp";
+      };
+      starts = "programs.claude-code.mcpServers holds ";
+      holds = [ "holds planted-mcp." ];
+    };
+    lspServers = {
+      module.programs.claude-code.lspServers.planted-lsp = {
+        command = "planted-lsp";
+        extensionToLanguage.".planted" = "planted";
+      };
+      starts = "programs.claude-code.lspServers holds ";
+      holds = [ "holds planted-lsp." ];
+    };
+    skills = {
+      module.programs.claude-code.skills.planted-skill = "---\nname: planted-skill\ndescription: planted\n---\n\nPlanted.\n";
+      starts = "programs.claude-code.skills holds ";
+      holds = [ "holds planted-skill." ];
+    };
+    mcpIntegration = {
+      module.programs.claude-code.enableMcpIntegration = true;
+      starts = "programs.claude-code.enableMcpIntegration is true";
+      holds = [ ];
+    };
+    hooks = entry "hooks" "#!/usr/bin/env bash\ntrue\n";
+    hooksDir = inFolder "hooksDir";
+    agents = entry "agents" "---\nname: planted-agents\ndescription: planted\n---\n\nPlanted.\n";
+    agentsDir = inFolder "agentsDir";
+    commands = entry "commands" "Planted.\n";
+    commandsDir = inFolder "commandsDir";
+    outputStyles = entry "outputStyles" "Planted.\n";
+    rules = entry "rules" "Planted.\n";
+    rulesDir = inFolder "rulesDir";
+    marketplaces = entry "marketplaces" folder;
+    # Every key of settingsKeys at once, each set to a string.
+    settings = {
+      module.programs.claude-code.settings = lib.foldl' lib.recursiveUpdate { } (
+        map (p: lib.setAttrByPath p "planted") settingsKeys
+      );
+      starts =
+        "programs.claude-code.settings holds what makes Claude Code run a command, or load a plugin, a marketplace or "
+        + "an MCP server: ";
+      holds = map (p: "`${lib.concatStringsSep "." p}`") settingsKeys;
+    };
+  };
+  plants = lib.mapAttrs (_: s: configurations.fcaddet.extendModules { modules = [ s.module ]; }) plantSpecs;
+in
+{
+  inherit configurations plants;
+  index = {
+    configurations = builtins.attrNames configurations;
+    plants = lib.mapAttrs (_: s: { inherit (s) starts holds; }) plantSpecs;
+  };
+}
+```
+
+- [ ] **Step 2: Write `scripts/test-claude-code-assertions.sh`**
+
+```bash
+#!/usr/bin/env bash
+# Test claude-code.nix's assertions (the user's decisions of 2026-12-16): nothing through programs.claude-code that
+# Claude Code would load or run, other than the plugins of claude-code/plugins.nix through decision 8's check. The test
+# set is scripts/test-claude-code-assertions.nix, which evaluates the home configurations through claude-code.nix
+# itself.
+# - The home configurations build as declared (their activation packages), fcaddet and f_caddet, so no assertion
+#   refuses what dothome declares. The NixOS system, outside this repository, is built by the plan's build checks.
+# - Each plant, fcaddet with one module added, fails at evaluation with home-manager's "Failed assertions:" list holding
+#   exactly one message: its assertion's, which starts with the plant's `starts` and holds each of its `holds`.
+#   Nothing else fails: a plant that fails another assertion too, or fails without that list (a type error, for
+#   example), is WRONG.
+# The plants are small: each changes a few small derivations of fcaddet. When an assertion is missing, its plant builds
+# (the plan's TEMPORARY mutations rely on this).
+# Usage: test-claude-code-assertions.sh (no argument). PASS names the plants refused; FAIL counts the problems and
+# repeats their WRONG lines, joined with "; ". It builds home-manager configurations: run it through heavy-job
+# (--uses cpu).
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
+[ $# -eq 0 ] || could_not_run "usage: test-claude-code-assertions.sh (no argument)"
+[ -f "$REPO_ROOT/claude-code.nix" ] || could_not_run "$REPO_ROOT/claude-code.nix does not exist"
+command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
+need_jq
+make_workdir
+set_expr="(import $REPO_ROOT/scripts/test-claude-code-assertions.nix { repo = \"$REPO_ROOT\"; })"
+IDX=$WORK/index.json
+# The test set's sizes: the home configurations flake.nix declares, and one plant per assertion, two for the plugins
+# assertion (its attribute set and list forms). The guards and the messages below use them.
+expected_configurations="f_caddet fcaddet" expected_plants=17
+
+# The index evaluates first: an evaluation error there is COULD NOT RUN, never a verdict.
+nix eval --impure --json --expr "$set_expr.index" >"$IDX" 2>"$WORK/eval.log" \
+  || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "the test set does not evaluate"; }
+jq -r '.configurations[]' "$IDX" >"$WORK/configurations" || could_not_run "cannot read the configurations from the index"
+mapfile -t configurations <"$WORK/configurations"
+[ "${configurations[*]}" = "$expected_configurations" ] \
+  || could_not_run "the home configurations are '${configurations[*]}', not '$expected_configurations'"
+jq -r '.plants | keys[]' "$IDX" >"$WORK/plants" || could_not_run "cannot read the plants from the index"
+mapfile -t plants <"$WORK/plants"
+[ "${#plants[@]}" -eq "$expected_plants" ] || could_not_run "the test set has ${#plants[@]} plants, not $expected_plants"
+
+problems=()
+wrong() { echo "WRONG: $*"; problems+=("$*"); }
+# failed LOG OUT: the messages of the last "Failed assertions:" list in LOG, one per line in OUT, without their "- ".
+# nix prints the thrown text indented, one line per assertion.
+failed() {
+  awk '{ t = $0; sub(/^[ \t]+/, "", t) }
+    t == "Failed assertions:" { n = 0; inb = 1; next }
+    inb && substr(t, 1, 2) == "- " { m[++n] = substr(t, 3); next }
+    { inb = 0 }
+    END { for (i = 1; i <= n; i++) print m[i] }' "$1" >"$2" || could_not_run "awk could not read $1"
+}
+
+# The configurations as declared.
+for c in "${configurations[@]}"; do
+  if nix build --no-link --print-out-paths --impure --expr "$set_expr.configurations.$c.activationPackage" >"$WORK/$c.out" 2>"$WORK/$c.log"; then
+    echo "ok: $c builds as declared: $(cat "$WORK/$c.out")"
+  else
+    failed "$WORK/$c.log" "$WORK/$c.failed"
+    if [ -s "$WORK/$c.failed" ]; then sed 's/^/    - /' "$WORK/$c.failed"; else tail -n 20 "$WORK/$c.log" | sed 's/^/    /'; fi
+    wrong "$c does not build as declared"
+  fi
+done
+
+refused=()
+for p in "${plants[@]}"; do
+  starts=$(jq -r --arg p "$p" '.plants[$p].starts' "$IDX") || could_not_run "cannot read starts for $p from the index"
+  jq -r --arg p "$p" '.plants[$p].holds[]' "$IDX" >"$WORK/holds" || could_not_run "cannot read holds for $p from the index"
+  mapfile -t holds <"$WORK/holds"
+  if nix build --no-link --print-out-paths --impure --expr "$set_expr.plants.$p.activationPackage" >"$WORK/$p.out" 2>"$WORK/$p.log"; then
+    echo "    built: $(cat "$WORK/$p.out")"
+    wrong "plants.$p builds: no assertion refused it"
+    continue
+  fi
+  failed "$WORK/$p.log" "$WORK/$p.failed"
+  n=$(wc -l <"$WORK/$p.failed")
+  sed 's/^/    - /' "$WORK/$p.failed"
+  if [ "$n" -eq 0 ]; then
+    tail -n 20 "$WORK/$p.log" | sed 's/^/    /'
+    wrong "plants.$p fails, but not with a failed assertion"
+    continue
+  fi
+  if [ "$n" -ne 1 ]; then wrong "plants.$p fails $n assertions, not one"; continue; fi
+  msg=$(cat "$WORK/$p.failed")
+  issues=()
+  case $msg in "$starts"*) ;; *) issues+=("its message does not start with \"$starts\"") ;; esac
+  for h in "${holds[@]}"; do
+    case $msg in *"$h"*) ;; *) issues+=("its message does not hold \"$h\"") ;; esac
+  done
+  if [ "${#issues[@]}" -eq 0 ]; then
+    echo "ok: plants.$p refused by its assertion alone"
+    refused+=("$p")
+  else
+    for i in "${issues[@]}"; do wrong "plants.$p: $i"; done
+  fi
+done
+
+if [ "${#problems[@]}" -eq 0 ]; then
+  [ "${#refused[@]}" -eq "$expected_plants" ] \
+    || could_not_run "no problem found, yet ${#refused[@]} of $expected_plants plants were checked"
+  pass "fcaddet and f_caddet build as declared, and the $expected_plants plants are each refused by their own assertion alone (${refused[*]})"
+fi
+all=""
+for i in "${problems[@]}"; do all+="${all:+; }$i"; done
+fail "${#problems[@]} problem(s) with claude-code.nix's assertions: $all"
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/scripts/test-claude-code-assertions.sh"
+bash -n "$R/scripts/test-claude-code-assertions.sh" && echo "syntax ok"
+nix-instantiate --parse "$R/scripts/test-claude-code-assertions.nix" >/dev/null && echo "parses"
+```
+Expected: `syntax ok`, then `parses`.
+
+- [ ] **Step 3: Red: without the assertions, every plant builds (heavy, in the background)**
+
+The test reads the working tree, so it runs before its files are committed.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: the test of claude-code.nix's assertions, red" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "red: assertions: every plant builds while claude-code.nix has no assertion" --expect 1 --expect-text "17 problem(s) with claude-code.nix's assertions: plants.agents builds: no assertion refused it" -- "$R/scripts/test-claude-code-assertions.sh"
+```
+Run the last command with Bash `run_in_background: true`.
+
+Expected:
+1. "ok: f_caddet builds as declared: /nix/store/…-home-manager-generation", and the same for fcaddet.
+2. For each plant, in the order agents, agentsDir, commands, commandsDir, hooks, hooksDir, lspServers, marketplaces, mcpIntegration, mcpServers, outputStyles, plugins, pluginsList, rules, rulesDir, settings, skills: an indented "built: /nix/store/…-home-manager-generation" line, then WRONG "plants.NAME builds: no assertion refused it". mcpIntegration's path is fcaddet's own: with `programs.mcp` off, the switch alone changes nothing built, which is why its assertion refuses the switch itself.
+3. FAIL "17 problem(s) with claude-code.nix's assertions: plants.agents builds: no assertion refused it; …", then `as expected`, and `heavy-job: done, status 0`.
+
+- [ ] **Step 4: Commit the test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add scripts/test-claude-code-assertions.nix scripts/test-claude-code-assertions.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: the test of claude-code.nix's assertions, before the assertions
+
+Builds fcaddet and f_caddet as declared, and seventeen plants of fcaddet, one for each assertion of the user's
+decisions of 2026-12-16 and two for the plugins one: a plugin's source under its own name without decision 8's
+check, and the same source as the one entry of the list form; an MCP server, an LSP server, a skill, a hook, an
+agent, a command, an output style, a rule and a marketplace; a folder of hooks, agents, commands and rules; the MCP
+integration; and every key of settings that makes Claude Code run a command, or load a plugin, a marketplace or an
+MCP server. Each plant must fail with its own assertion's message alone. It was run red, before claude-code.nix had
+the assertions: every plant built. The undo of phase 2 keeps this commit (Phase-2-undo).
+
+Phase-2-undo: keep
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
+git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
+```
+Expected:
+1. `?? scripts/test-claude-code-assertions.nix` and `?? scripts/test-claude-code-assertions.sh`, and nothing else.
+2. `create mode 100644 scripts/test-claude-code-assertions.nix` and `create mode 100755 scripts/test-claude-code-assertions.sh`.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
+4. `Phase-2-undo: keep`: git reads the line as a trailer, as the undo does. Nothing there means that git does not, and the undo would revert this commit: it stops the work (rule 3).
+
+- [ ] **Step 4a: Review the test commit (rule 12), before step 5**
+
+This task makes two commits, so each gets its own review (the user's `CLAUDE.md`, "No chained series of commits": "One step, its checks, its review, then the next"). The reviewer gets steps 1 to 4 of this task, their lines of `$L` (the red run of step 3), and `git show` of the test commit. Its findings are handled as rule 12 says; a fix commit carries the line `Phase-2-undo: keep`, as this task's introduction says. Then report to the user, and go on to step 5 without waiting, unless rule 12 lists a reason to stop.
+
+- [ ] **Step 5: Write the assertions into `claude-code.nix`**
+
+First check that the file is the one this plan was written against, `claude-code.nix` at `81ca47c`:
+```bash
+R=/home/francois/Devel/nix/dothome
+b=$(git -C "$R" hash-object claude-code.nix); echo "claude-code.nix: $b"
+if [ "$b" = 236ffe37413175d35c1b35102daadd8ac3d1b287 ]; then echo "the file this plan was written against"; else echo "DIFFERENT: claude-code.nix is not the file this plan was written against"; fi
+```
+Expected: the blob `236ffe37413175d35c1b35102daadd8ac3d1b287`, then "the file this plan was written against". DIFFERENT stops the work and goes to the user (rule 12): the content below would replace a change this plan does not know.
+
+Then replace the whole file, with the Write tool, by:
+```nix
+# Claude Code and its plugins, each pinned by flake.lock: `nix flake update <input>` moves one deliberately.
+# Design: docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md.
+# flake.nix passes its inputs here through flake-parts' importApply, which also names this file as the place of its
+# definitions; so this module carries them wherever homeModules.fcaddet is imported (the standalone configurations and
+# the NixOS system alike).
+# Every plugin reaches home-manager through decision 8's check (claude-code/check-plugin-programs.nix): its build fails
+# when the check finds a program started by an absolute path (other than through /usr/bin/env), or something it cannot
+# read yet; what it does not see is under "Known limits" in claude-code/check-plugin-programs.sh. The 14 sources are in
+# claude-code/plugins.nix, which the check's test reads too.
+{ inputs }:
+{ config, lib, pkgs, ... }:
+let
+  # The plugin's tree through decision 8's check, named claude-plugin-NAME.
+  checked = name: src: pkgs.callPackage ./claude-code/check-plugin-programs.nix { inherit name src; };
+  # The plugins, each through decision 8's check: the only values the assertions below accept in
+  # programs.claude-code.plugins. A plugin is added here (or in claude-code/plugins.nix), never elsewhere.
+  plugins = lib.mapAttrs checked (import ./claude-code/plugins.nix { inherit pkgs inputs; });
+  cfg = config.programs.claude-code;
+  # The assertions (the user's decisions of 2026-12-16): programs.claude-code adds nothing that Claude Code would load or
+  # run beyond the plugins above, from this module or any other (home.nix, the NixOS system): home-manager would link or
+  # start it outside decision 8's check. One assertion for each option, so that each refusal names its option. Tested
+  # by scripts/test-claude-code-assertions.sh. One is lifted only by the user's decision, recorded in the commit that
+  # lifts it: one edit here takes the assertion (or a key of settingsKeys) out, and the same commit updates the test,
+  # whose plant for it would then build.
+  checkedPaths = map toString (lib.attrValues plugins);
+  # Each plugin value with its name; the list form, which home-manager still accepts, by its place.
+  pluginEntries =
+    if builtins.isList cfg.plugins then
+      lib.imap1 (i: value: { name = "list entry ${toString i}"; inherit value; }) cfg.plugins
+    else
+      lib.mapAttrsToList lib.nameValuePair cfg.plugins;
+  # The values that are not one of the trees above, compared by store path.
+  unchecked = map (e: e.name) (lib.filter (e: !(builtins.elem (toString e.value) checkedPaths)) pluginEntries);
+  names = set: lib.concatStringsSep ", " (lib.attrNames set);
+  # The keys of programs.claude-code.settings that make Claude Code 2.1.337 run a command, or load a plugin, a
+  # marketplace or an MCP server, read in its settings schema and its documentation (phase 2 plan, fact 15), one per
+  # line; `env` among them, since it can set CLAUDE_CODE_SHELL_PREFIX, the program that wraps every command Claude Code
+  # starts. Known limit, as for decision 8's check: the list holds for 2.1.337, and is read again in the schema and the
+  # documentation of any newer Claude Code before this module installs it, since a key added since then would pass
+  # unrefused.
+  settingsKeys = [
+    [ "additionalMarketplaces" ]
+    [ "apiKeyHelper" ]
+    [ "awsAuthRefresh" ]
+    [ "awsCredentialExport" ]
+    [ "enableAllProjectMcpServers" ]
+    [ "enabledMcpjsonServers" ]
+    [ "enabledPlugins" ]
+    [ "env" ]
+    [ "extraKnownMarketplaces" ]
+    [ "fileSuggestion" ]
+    [ "gcpAuthRefresh" ]
+    [ "hooks" ]
+    [ "managedMcpServers" ]
+    [ "otelHeadersHelper" ]
+    [ "policyHelper" ]
+    [ "policyHelpers" ]
+    [ "processWrapper" ]
+    [ "proxyAuthHelper" ]
+    [ "sandbox" "bwrapPath" ]
+    [ "sandbox" "ripgrep" ]
+    [ "sandbox" "socatPath" ]
+    [ "sshHostCommands" ]
+    [ "statusLine" ]
+    [ "subagentStatusLine" ]
+  ];
+  settingsFound = map (p: "`${lib.concatStringsSep "." p}`") (lib.filter (p: lib.hasAttrByPath p cfg.settings) settingsKeys);
+  rule =
+    "dothome adds nothing through programs.claude-code that Claude Code would load or run beyond the plugins of "
+    + "claude-code/plugins.nix through decision 8's check, since home-manager would link or start it outside that check "
+    + "(claude-code.nix; the user's decisions of 2026-12-16)";
+  # An option that holds an attribute set must stay empty; an option that holds a folder must stay null.
+  empty = option: {
+    assertion = cfg.${option} == { };
+    message = "programs.claude-code.${option} holds ${names cfg.${option}}. ${rule}";
+  };
+  unset = option: {
+    assertion = cfg.${option} == null;
+    message = "programs.claude-code.${option} is the folder ${toString cfg.${option}}. ${rule}";
+  };
+in
+{
+  programs.claude-code = {
+    enable = true;
+    package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    # Each attribute name equals the plugin's manifest name: Claude Code loads the folder home-manager links at
+    # ~/.claude/skills/NAME as the plugin MANIFEST-NAME@skills-dir, so only equal names give the folder and the plugin
+    # one name (design, facts 9 and 10).
+    # No plugin beyond these 14, and no MCP server, LSP server or skill through programs.claude-code (home-manager links
+    # those outside decision 8's check), is added before the check handles its known limits (the user's decision of
+    # 2026-12-15; claude-code/check-plugin-programs.sh, "Known limits").
+    inherit plugins;
+  };
+  assertions = [
+    {
+      assertion = unchecked == [ ];
+      message =
+        "programs.claude-code.plugins holds what is not a plugin of claude-code/plugins.nix through decision 8's "
+        + "check (compared by store path): ${lib.concatStringsSep ", " unchecked}. ${rule}";
+    }
+    (empty "mcpServers")
+    (empty "lspServers")
+    {
+      assertion = cfg.skills == { };
+      message =
+        let
+          what =
+            if builtins.isAttrs cfg.skills && !lib.isDerivation cfg.skills then
+              names cfg.skills
+            else
+              "the folder ${toString cfg.skills}";
+        in
+        "programs.claude-code.skills holds ${what}. ${rule}";
+    }
+    {
+      assertion = !cfg.enableMcpIntegration;
+      message =
+        "programs.claude-code.enableMcpIntegration is true: it would add programs.mcp.servers to Claude Code's MCP "
+        + "servers. ${rule}";
+    }
+    (empty "hooks")
+    (unset "hooksDir")
+    (empty "agents")
+    (unset "agentsDir")
+    (empty "commands")
+    (unset "commandsDir")
+    (empty "outputStyles")
+    (empty "rules")
+    (unset "rulesDir")
+    (empty "marketplaces")
+    {
+      assertion = settingsFound == [ ];
+      message =
+        "programs.claude-code.settings holds what makes Claude Code run a command, or load a plugin, a marketplace or "
+        + "an MCP server: ${lib.concatStringsSep ", " settingsFound}. ${rule}";
+    }
+  ];
+}
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+nix-instantiate --parse "$R/claude-code.nix" >/dev/null && echo "parses"
+git -C "$R" diff --stat -- claude-code.nix; git -C "$R" diff -- claude-code.nix
+```
+Expected: `parses`; "1 file changed, 112 insertions(+), 2 deletions(-)"; the diff shows only these changes: the module's arguments gain `config`; the `let` gains the bindings `plugins`, `cfg`, `checkedPaths`, `pluginEntries`, `unchecked`, `names`, `settingsKeys`, `settingsFound`, `rule`, `empty` and `unset`, with their comments; `plugins = lib.mapAttrs checked (…);` becomes `inherit plugins;`; and the list `assertions` is added. The `package` line and the other comments stay as they were.
+
+- [ ] **Step 6: The assertions change no derivation**
+
+The activation package of each configuration is evaluated at HEAD, whose module has no assertion yet, and in the working tree; both evaluations are light (`nix eval`).
+```bash
+R=/home/francois/Devel/nix/dothome
+H=$(git -C "$R" rev-parse HEAD)
+for c in fcaddet f_caddet; do
+  a=$(nix eval --raw "git+file://$R?rev=$H#homeConfigurations.$c.activationPackage.drvPath" </dev/null) && b=$(nix eval --raw "git+file://$R#homeConfigurations.$c.activationPackage.drvPath" </dev/null) || { echo "COULD NOT RUN: cannot evaluate $c"; exit 2; }
+  echo "$c at HEAD:          $a"; echo "$c in the work tree: $b"
+  if [ "$a" = "$b" ]; then echo "SAME"; else echo "DIFFERENT: the assertions change the activation package of $c"; fi
+done
+```
+Expected: for each configuration, two equal `/nix/store/…-home-manager-generation.drv` paths, then SAME (measured on 2026-12-16 at `81ca47c`, with the 16 assertions: `s97xn1lx…` for fcaddet, `3cwq1281…` for f_caddet). nix warns that the Git tree is dirty. A COULD NOT RUN stops the work (rule 3); a DIFFERENT stops it and goes to the user (rule 12).
+
+- [ ] **Step 7: Green: the configurations build, and each plant is refused by its own assertion alone (heavy, in the background)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: the test of claude-code.nix's assertions, green" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "assertions: fcaddet and f_caddet build, and each plant is refused by its own assertion alone" -- "$R/scripts/test-claude-code-assertions.sh"
+```
+Run the last command with Bash `run_in_background: true`.
+
+Expected:
+1. The two "ok: … builds as declared" lines, with the paths of step 3.
+2. For each plant, in the same order: its message, indented after "- " (for example "- programs.claude-code.agents holds planted-agents. dothome adds nothing through programs.claude-code that Claude Code would load or run beyond …"; the settings plant's names the 24 keys, each in backquotes), then "ok: plants.NAME refused by its assertion alone". The pluginsList plant's message names "list entry 1" where the plugins plant's names `claude-code-setup` ("… (compared by store path): list entry 1. dothome adds nothing …").
+3. PASS "fcaddet and f_caddet build as declared, and the 17 plants are each refused by their own assertion alone (agents agentsDir commands commandsDir hooks hooksDir lspServers marketplaces mcpIntegration mcpServers outputStyles plugins pluginsList rules rulesDir settings skills)", and `heavy-job: done, status 0`.
+
+- [ ] **Step 8: Commit `claude-code.nix`**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add claude-code.nix
+git -C "$R" diff --cached --stat
+git -C "$R" commit -m "claude-code.nix: assertions, nothing through programs.claude-code outside decision 8's check
+
+The rule the module stated as a comment is now enforced, for every option of programs.claude-code that makes
+home-manager link or start something (the user's decisions of 2026-12-16): the build refuses, each with its own
+message, a value of programs.claude-code.plugins that is not one of the trees decision 8's check builds from
+claude-code/plugins.nix (compared by store path); any MCP server, LSP server, skill, hook, agent, command, output
+style, rule or marketplace, and any folder of hooks, agents, commands or rules, declared through
+programs.claude-code; the MCP integration; and the keys of settings that make Claude Code 2.1.337 run a command, or
+load a plugin, a marketplace or an MCP server. They change no derivation of fcaddet or f_caddet;
+scripts/test-claude-code-assertions.sh passes. The undo of phase 2 keeps this commit (Phase-2-undo).
+
+Phase-2-undo: keep
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
+git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
+```
+Expected:
+1. ` M claude-code.nix` only.
+2. The stat names `claude-code.nix` only.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
+4. `Phase-2-undo: keep`, as at step 4; nothing there stops the work (rule 3).
+
+- [ ] **Step 8a: The NixOS system's home-manager carries the 16 assertions, and none fails**
+
+The system imports `homeModules.fcaddet` through its input `home-fcaddet`, so it gets the assertions at its next build (Task 10). This evaluation, with that input overridden by the commit of step 8 and nothing written (as Task 10, step 2 overrides it), shows now that the system declares nothing they refuse. It prints only a count and the messages of failed assertions; nix's own messages go to a file that is not printed, since they may quote `/etc/nixos` files (rule 5). The commit before it (`HEAD~1`) has no assertion: it is the control.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; E=$M/work/p2-system-assertions.err
+for rev in "$(git -C "$R" rev-parse HEAD~1)" "$(git -C "$R" rev-parse HEAD)"; do
+  r=$(nix eval --json --no-write-lock-file --override-input home-fcaddet "git+file://$R?rev=$rev" "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.assertions" --apply 'as: { ours = builtins.length (builtins.filter (a: builtins.match ".*decisions of 2026-12-16.*" a.message != null) as); failed = map (a: a.message) (builtins.filter (a: !a.assertion) as); }' </dev/null 2>"$E") || { echo "COULD NOT RUN: cannot evaluate the system's home-manager assertions at $rev; nix's messages are in $E, not printed, since they may quote /etc/nixos files"; exit 2; }
+  echo "$rev: $r"
+done
+rm "$E" && echo "removed $E"
+```
+Expected: `HEAD~1`'s line ends with `{"failed":[],"ours":0}` and `HEAD`'s with `{"failed":[],"ours":16}`, then "removed …/work/p2-system-assertions.err" (measured on 2026-12-16 on a scratch clone at `81ca47c` with this task's two commits). A COULD NOT RUN stops the work and goes to the user (rule 3), with `$E` left for the user to read. Any other line stops it too and goes to the user (rule 12): a failed message there names what the system declares that the assertions refuse, and Task 10's system build would fail on it.
+
+- [ ] **Step 9: Nineteen TEMPORARY mutations (heavy, in the background)**
+
+Each mutation TEMPORARILY changes one line of a committed file, runs the test, which must FAIL naming what the change undoes, and restores the committed file in a `trap`, whatever happens. Sixteen make one assertion of `claude-code.nix` always hold, so its plant must build (both plants, for the plugins assertion); one leaves `statusLine` out of the module's list of settings keys, so the settings plant's refusal must lack it; two change the test set, so that its "exactly one" and "with that list" checks must fire. A failed restore ends the script with status 3 (`RESTORE FAILED`), and a file that differs from the commit before a mutation, or a line to change that is not in it exactly once, is COULD NOT RUN, nothing planted; any of these stops the series. In the planner's trial, with the line to change taken out of `claude-code.nix`, the plugins mutation gave COULD NOT RUN "the line to change is not in claude-code.nix exactly once; nothing is planted", then `restored: claude-code.nix equals the commit`, and status 2, as did `all`. Write `$M/work/p2-mutate-assertions.sh`:
+```bash
+#!/usr/bin/env bash
+# TEMPORARY mutations for claude-code.nix's assertions (phase 2 plan, Task 5a). Each one changes one line of a committed
+# file, runs the test, which must FAIL naming what the change undoes, and restores the committed file whatever happens.
+# The file must come back byte-identical to the commit, or the script ends with status 3 (RESTORE FAILED); a file that
+# differs from the commit before the change is COULD NOT RUN, nothing planted.
+#   ASSERTION   one of the sixteen below: that assertion of claude-code.nix always holds, so its plant must build (both
+#               plugins plants for plugins)
+#   statusLine  the module's list of settings keys loses `statusLine`: the settings plant's refusal must lack it
+#   two         the test set's mcpServers plant also declares an LSP server: the test must see two failed assertions
+#   other       the test set's mcpIntegration plant gives the switch a string: the test must see a failure that is no
+#               failed assertion
+#   all         the nineteen above, in that order, each run by this script on its own; the first that does not end as
+#               expected stops the rest
+set -euo pipefail
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+assertions="plugins mcpServers lspServers skills mcpIntegration hooks hooksDir agents agentsDir commands commandsDir outputStyles rules rulesDir marketplaces settings"
+usage="usage: p2-mutate-assertions.sh ASSERTION|statusLine|two|other|all, ASSERTION one of: $assertions"
+[ $# -eq 1 ] || { echo "$usage" >&2; exit 2; }
+if [ "$1" = all ]; then
+  for m in $assertions statusLine two other; do
+    echo "== mutation $m"
+    "$0" "$m"
+  done
+  echo "all nineteen mutations ended as expected"
+  exit 0
+fi
+f=claude-code.nix
+new='      assertion = true; # TEMPORARY mutation'
+text="1 problem(s) with claude-code.nix's assertions: plants.$1 builds: no assertion refused it"
+case $1 in
+  plugins) old='      assertion = unchecked == [ ];'
+    text="2 problem(s) with claude-code.nix's assertions: plants.plugins builds: no assertion refused it; plants.pluginsList builds: no assertion refused it" ;;
+  skills) old='      assertion = cfg.skills == { };' ;;
+  mcpIntegration) old='      assertion = !cfg.enableMcpIntegration;' ;;
+  settings) old='      assertion = settingsFound == [ ];' ;;
+  mcpServers | lspServers | hooks | agents | commands | outputStyles | rules | marketplaces)
+    old="    (empty \"$1\")"
+    new="    (empty \"$1\" // { assertion = true; }) # TEMPORARY mutation" ;;
+  hooksDir | agentsDir | commandsDir | rulesDir)
+    old="    (unset \"$1\")"
+    new="    (unset \"$1\" // { assertion = true; }) # TEMPORARY mutation" ;;
+  statusLine)
+    old='    [ "statusLine" ]'
+    new='    # TEMPORARY mutation: [ "statusLine" ] left out'
+    text="1 problem(s) with claude-code.nix's assertions: plants.settings: its message does not hold \"\`statusLine\`\"" ;;
+  two)
+    f=scripts/test-claude-code-assertions.nix
+    old='      starts = "programs.claude-code.mcpServers holds ";'
+    new='      module.programs.claude-code.lspServers.planted-two.command = "planted"; # TEMPORARY mutation\n'"$old"
+    text="1 problem(s) with claude-code.nix's assertions: plants.mcpServers fails 2 assertions, not one" ;;
+  other)
+    f=scripts/test-claude-code-assertions.nix
+    old='      module.programs.claude-code.enableMcpIntegration = true;'
+    new='      module.programs.claude-code.enableMcpIntegration = "yes"; # TEMPORARY mutation'
+    text="1 problem(s) with claude-code.nix's assertions: plants.mcpIntegration fails, but not with a failed assertion" ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+git -C "$R" diff --quiet HEAD -- "$f" || { echo "COULD NOT RUN: $f differs from the commit before the mutation; nothing is planted" >&2; exit 2; }
+bak="$M/work/p2-mutate-assertions.committed"
+cp "$R/$f" "$bak"
+trap 'cp "$bak" "$R/$f"; if git -C "$R" diff --quiet HEAD -- "$f"; then echo "restored: $f equals the commit"; else echo "RESTORE FAILED: $f differs from the commit" >&2; exit 3; fi' EXIT
+awk -v old="$old" -v new="$new" '$0 == old { print new; n++; next } { print } END { exit (n == 1 ? 0 : 3) }' "$bak" \
+  >"$M/work/p2-mutate-assertions.mutated" || { echo "COULD NOT RUN: the line to change is not in $f exactly once; nothing is planted" >&2; exit 2; }
+cp "$M/work/p2-mutate-assertions.mutated" "$R/$f"
+echo "planted lines in $f: $(grep -c 'TEMPORARY mutation' "$R/$f")"
+"$R/scripts/run-check.sh" "$M/phase-2.log" "assertions, mutation $1: the test with $f TEMPORARILY changed" --expect 1 --expect-text "$text" -- "$R/scripts/test-claude-code-assertions.sh"
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/p2-mutate-assertions.sh"; bash -n "$M/work/p2-mutate-assertions.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: the test of claude-code.nix's assertions, nineteen TEMPORARY mutations" --eta 15 --uses cpu -- "$M/work/p2-mutate-assertions.sh" all
+```
+Run the last command with Bash `run_in_background: true`. Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+git -C "$R" status --porcelain; echo "porcelain-end"
+[ -z "$(git -C "$R" status --porcelain)" ] && rm "$M/work/p2-mutate-assertions.sh" "$M/work/p2-mutate-assertions.committed" "$M/work/p2-mutate-assertions.mutated" && echo "removed"
+```
+Expected:
+1. `syntax ok`.
+2. For each of the 16 assertions, in the order of the script's list (plugins, mcpServers, lspServers, skills, mcpIntegration, hooks, hooksDir, agents, agentsDir, commands, commandsDir, outputStyles, rules, rulesDir, marketplaces, settings): "== mutation NAME", `planted lines in claude-code.nix: 1`, then the test's output: the two configurations build, and every plant is refused as in step 7 except that assertion's, which shows an indented "built: …" line and WRONG "plants.NAME builds: no assertion refused it"; then FAIL "1 problem(s) with claude-code.nix's assertions: plants.NAME builds: no assertion refused it", `as expected`, and `restored: claude-code.nix equals the commit`. For plugins, both its plants build: FAIL "2 problem(s) with claude-code.nix's assertions: plants.plugins builds: no assertion refused it; plants.pluginsList builds: no assertion refused it" (measured in the trial).
+3. "== mutation statusLine": `planted lines in claude-code.nix: 1`; the settings plant's message names 23 keys, without `` `statusLine` ``, then WRONG "plants.settings: its message does not hold "`statusLine`""; FAIL "1 problem(s) with claude-code.nix's assertions: plants.settings: its message does not hold "`statusLine`"", `as expected`, and `restored: claude-code.nix equals the commit`.
+4. "== mutation two": `planted lines in scripts/test-claude-code-assertions.nix: 1`; the mcpServers plant shows two messages, its own and the LSP server's, then WRONG "plants.mcpServers fails 2 assertions, not one"; FAIL "1 problem(s) with claude-code.nix's assertions: plants.mcpServers fails 2 assertions, not one", `as expected`, and `restored: scripts/test-claude-code-assertions.nix equals the commit`.
+5. "== mutation other": the same, with nix's type error indented ("A definition for option `programs.claude-code.enableMcpIntegration' is not of type `boolean'") and WRONG "plants.mcpIntegration fails, but not with a failed assertion".
+6. "all nineteen mutations ended as expected", and `heavy-job: done, status 0`.
+7. Nothing between the porcelain command and `porcelain-end`, then `removed`.
+
+`RESTORE FAILED`, a COULD NOT RUN, a NOT AS EXPECTED, or no "all nineteen mutations ended as expected" stops the work and goes to the user (rule 3); the three files are then kept.
+
+- [ ] **Step 10: Review (rule 12), report to the user, and go on to Task 5b**
+
+This review covers steps 5 to 9: their lines of `$L`, the outputs of steps 5, 6, 8a and 9, and `git show` of the module commit (step 8). The test commit had its own review at step 4a. A fix commit carries the line `Phase-2-undo: keep`, as this task's introduction says.
+
+### Task 5b: plugin-guard, dothome's own plugin, warns about plugins outside decision 8's check (the user's decisions of 2026-12-16)
+
+**Files:**
+- Create: `scripts/test-plugin-guard.nix`, `scripts/test-plugin-guard.sh` (the test)
+- Create: `claude-code/plugin-guard/.claude-plugin/plugin.json`, `claude-code/plugin-guard/hooks/hooks.json`, `claude-code/plugin-guard/hooks/rows.jq` and `claude-code/plugin-guard/hooks/session-start` (the plugin), `claude-code/plugin-guard.nix` (its build)
+- Modify: `claude-code/plugins.nix` (plugin-guard, the 15th plugin), `scripts/check-plugin-list.sh` (the mode `steady`), `scripts/test-plugin-programs.sh` (15 plugins); comments in `claude-code.nix` and `scripts/test-plugin-programs.nix`
+- Records: `$P2/declared-plugins.txt` (step 7), `$P2/guard-cost.txt` (step 10; Task 14, step 1 adds its second line)
+- Throwaway: `$M/work/p2-guard-names-fcaddet.txt` and `-f_caddet.txt` (step 7); `$M/work/p2-mutate-guard.sh`, with the copies it makes, `$M/work/p2-mutate-guard.committed` and `.mutated` (step 9); `$M/work/p2-guard-runtime.sh` and its scratch home `$M/work/p2-guard-home` (step 10)
+
+The user chose on 2026-12-16, among the guard options reported that day, options 1 and 2: a check run from a terminal, `scripts/check-plugin-list.sh steady`, and a SessionStart hook in a 15th plugin that dothome owns, plugin-guard. There is no `/etc/nixos` change: option 3, managed settings, is left out, and its form 3b is recorded in "Choices" (choice 14). Both apply one rule, `claude-code/plugin-guard/hooks/rows.jq`, to what `claude plugin list --json` prints, with the names of the plugins dothome declares. In Claude Code 2.1.337 that list has one row per install record of `installed_plugins.json` (listed even when its marketplace is gone), then the session's plugins, the plugins synced from claude.ai, the skills-directory plugins, error rows and the built-in plugins. By the row's source, the text after the last `@` of its id:
+- allowed: the built-in plugins (`@builtin`), the plugins synced from claude.ai (`@synced`: plugins the user enabled on claude.ai, downloaded to `~/.claude/plugins/synced`, which load in every session; the user's decision of 2026-12-16, whose known limit choice 14 records), and `rust-analyzer-lsp@claude-plugins-official`, at any scope and in any number of projects;
+- allowed: each declared plugin's skills-directory row (`NAME@skills-dir`) at user scope, the folder home-manager links in `~/.claude/skills`;
+- a problem: any other marketplace plugin, enabled or not, one of dothome's own names included; a skills-directory plugin dothome does not declare, or a second copy of a declared one at another scope (a project's `.claude/skills`); a plugin of `--plugin-dir` or `--plugin-url` (`@inline`); a row whose id names no source;
+- a problem: a declared plugin without exactly one skills-directory row at user scope, enabled and without an error. plugin-guard's own row is among them, so option 1 checks that the guard itself is loaded.
+
+The hook warns and never stops the session (the user's choice). It always ends with status 0 and writes nothing on stderr. When all is well it prints nothing, so the session's context gets nothing from it; otherwise it prints one JSON object, `{"systemMessage": TEXT}`, which Claude Code shows to the user. TEXT names plugin ids, scopes and reasons only, never an error text, a path, a project or a setting: the rule builds each line from the row's id and scope alone, and the test plants a secret in every other field of a row and on the stand-in's stderr. When the hook cannot check (`claude plugin list` fails, prints what it cannot read, or runs out of time), TEXT says so ("could not run: …; no plugin was checked"). Its time: `claude plugin list --json` took 0.57 to 0.63 s here (ten runs on 2026-12-16, measured for the choice of the guard). The hook gives it 8 s, more than ten times that, through coreutils' `timeout -k 1`, which sends TERM at 8 s and KILL 1 s later, since Claude Code installs TERM handlers and may outlive a TERM; `hooks.json` gives the hook 10 s, and 8 + 1 < 10, so that the hook still has the time to say that it gave up (status 124, or 137 after the KILL) before Claude Code would stop it. A fix that changes the limit (`limit` in plugin-guard's entry of `claude-code/plugins.nix`, 8 by default in `claude-code/plugin-guard.nix`) keeps the limit and that second below the 10 s of `hooks.json`: the test checks it, and step 9's mutation `grace` shows that the check can fail. A session's start waits for the hook; step 10 times it in a scratch home, and Task 14, step 1, right after `steady`, in the user's home after the switch. Claude Code runs SessionStart hooks when a session starts, and also when it resumes, is cleared (`/clear`), is compacted or is forked (the sources of a SessionStart hook's input in 2.1.337), so the hook runs then too. `claude plugin list` starts no session and runs no SessionStart hook, so the hook never calls itself.
+
+The hook runs only programs given by their store paths, written in when `claude-code/plugin-guard.nix` builds it: the claude that `programs.claude-code.package` installs, so that it reads the list of that Claude Code (2.1.337), jq and `timeout`. Only bash comes from PATH, through `#!/usr/bin/env bash`, as decision 8 wants. plugin-guard is a plugin of `claude-code/plugins.nix`, so it goes through decision 8's check and is accepted by Task 5a's assertion 1 like every plugin, and decision 8's check test builds it with the 14 others. It has one hook command, `${CLAUDE_PLUGIN_ROOT}/hooks/session-start`, and one file with a `#!` line, that one: none of the check's known limits applies to it. Its names are `builtins.attrNames` of the 14 upstream plugins of `plugins.nix`, and its own, so a plugin added there later is in them. This task leaves `claude-code/check-plugin-programs.sh` as it is, its comment "no plugin beyond the 14" included: that file is part of the check, so any change of it would give every checked plugin a new store path, and the undo's check of this task's commits would refuse them ("Undo, by stage"). The exception is recorded in `claude-code.nix`'s comment instead.
+
+This task adds a 15th plugin, which the rule of 2026-12-15, "no plugin beyond these 14", does not allow as written. The user agreed on 2026-12-16 to a 15th plugin that dothome owns, and the lead of this work decided the same day, under the user's delegation ("I let you decide"), that plugin-guard is the one exception to that rule: its one hook command has no chain and no wrapper, so decision 8's check, which stays pinned to Claude Code 2.1.337 as it is, reads it as it stands. The spec records it at `4056866`, in decision 8's rule and decision 14 ("Spec conflicts").
+
+An undo keeps plugin-guard (decided the same way, the same day). Both commits of this task end with the line `Phase-2-undo: keep`, just before rule 6's two closing lines, as Task 5a's do, and "The reverts" of "Undo, by stage" leave them out after checking each: it changes only plugin-guard's files (the folder `claude-code/plugin-guard`, `claude-code/plugin-guard.nix`, `claude-code/plugins.nix`, `claude-code.nix`, `scripts/check-plugin-list.sh`, `scripts/test-plugin-guard.nix` and `.sh`, and decision 8's check test, `scripts/test-plugin-programs.nix` and `.sh`, which this task changes), and, with the same stand-in for plugin-guard on both sides (an empty folder, `pkgs.emptyDirectory`, as `programs.claude-code.plugins.plugin-guard`, the assertions off for that comparison only), the activation package of each configuration is the same as at its parent: what it changes in what is built is plugin-guard alone, and a definition that plugin-guard's presence would wake shows on both sides. Any fix of plugin-guard, after one of this task's reviews or later, carries the same line and keeps to the same limits, or the undo refuses it (COULD NOT RUN), and a fix that needs more stops the work and goes to the user (rule 12). After Task 9c, a fix that changes `claude-code/plugins.nix` keeps to plugin-guard's own lines there (its comment, `package` and its entry), which are at least three unchanged lines from each of Task 9c's three changes: a kept change of a line next to one of them makes the undo's revert of Task 9c stop on a conflict (measured, "Undo, by stage").
+
+Each new session pays for the guard, and so does each resume, `/clear` or compaction: one `claude plugin list --json` and one jq, about 0.6 s by the measure above, taken in the user's home (step 10 times the hook in a scratch home, and Task 14, step 1 in the user's home after the switch). That command also sends Claude Code's telemetry event for it, unless telemetry is off, as any `claude plugin list` does. Sessions that other programs start pay it too: security-guidance's commit reviewer starts a Claude Code session that loads the user's plugins (Task 14, step 6 records them).
+
+The test follows Task 5a's: a Nix test set evaluated through the configuration, `homeConfigurations.fcaddet`, never a copy, and a driver with three outcomes. It checks that fcaddet declares plugin-guard, that plugin-guard runs fcaddet's claude (`programs.claude-code.finalPackage`), that its names are exactly the plugins fcaddet declares, and that its time limit, with the 1 s `timeout` waits before its KILL, ends before the timeout of the `hooks.json` it is built with. Its twenty cases each build plugin-guard as fcaddet declares it, through decision 8's check, with plugin-guard's `claude` replaced through `override` by a stand-in that prints one form of the plugin list, or fails. In each case the hook, run by its path with only bash's folder on PATH, must end with status 0, write nothing on stderr, print nothing for a clean list and otherwise exactly the case's systemMessage, and never print the planted secret; and `check-plugin-list.sh steady`, with the stand-in as `claude`, must give PASS, FAIL with the case's lines, or COULD NOT RUN. Step 9's seven TEMPORARY mutations show that the cases and that check can fail. Step 10 runs the plugin under Claude Code itself, in a scratch home.
+
+Measured on 2026-12-16, in the planner's trials on a scratch clone of dothome at `81ca47c` after Task 5a's two commits: the red run took a second, step 6's three tests 65 seconds (68 seconds when measured again without the change of `claude-code/check-plugin-programs.sh` that an earlier form of this task made, 72 seconds, under the lock, with an earlier form's hook and test, and 71 seconds with this form's), step 7 20 seconds, and step 9's seven mutations 3.2 minutes. Step 7a runs Claude Code, which the planner may not run: its expected lines below are what the code prints, not measured. Step 10 ran under Claude Code 2.1.337 in the lead of this work's trial, on an earlier form of this task (step 10 gives the result).
+
+- [ ] **Step 1: Write `scripts/test-plugin-guard.nix`**
+
+```nix
+# The test set of scripts/test-plugin-guard.sh, the test of plugin-guard, dothome's own plugin, and of
+# scripts/check-plugin-list.sh steady (the user's decisions of 2026-12-16). It reads dothome's working tree (no ?rev=),
+# and it builds plugin-guard as homeConfigurations.fcaddet declares it, through claude-code.nix and decision 8's check,
+# never a copy: each case is that value with one argument of plugin-guard's own derivation changed through callPackage's
+# override, `claude`, a stand-in that prints the case's list (or fails, for the cases where the hook cannot check).
+#   guard        plugin-guard as declared
+#   cases.CASE   plugin-guard as declared, with the case's stand-in for claude (and a time limit of 1 s for `slow`)
+#   index        what the test reads: the guard's names, claude and time limit, whether they are the configuration's,
+#                bash's folder, and for each case its output, its stand-in, and what the hook and steady must say
+{ repo }:
+let
+  dothome = builtins.getFlake "git+file://${repo}";
+  pkgs = dothome.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  inherit (pkgs) lib;
+  cfg = dothome.homeConfigurations.fcaddet.config.programs.claude-code;
+  # null while fcaddet declares no plugin-guard: the index then says so, and nothing else.
+  guard = cfg.plugins.plugin-guard or null;
+  names = guard.names;
+  # A plugin dothome declares, other than plugin-guard, derived so that this file names none of them.
+  first = builtins.head (lib.remove "plugin-guard" names);
+  # plugin-guard as declared, with its own derivation's arguments changed.
+  withArgs = args: guard.override (old: { src = old.src.override args; });
+  stand-in =
+    case: body:
+    pkgs.writeShellScript "planted-claude-${case}" ''
+      [ "$*" = "plugin list --json" ] || { echo "planted claude: unexpected arguments: $*" >&2; exit 9; }
+      ${body}
+    '';
+  # The rows of a list, as Claude Code 2.1.337 prints them; the clean list holds one of each allowed kind.
+  own = n: {
+    id = "${n}@skills-dir";
+    version = "1.0.0";
+    scope = "user";
+    enabled = true;
+    installPath = "/planted/home/.claude/skills/${n}";
+  };
+  rust = scope: extra: {
+    id = "rust-analyzer-lsp@claude-plugins-official";
+    version = "1.0.0";
+    inherit scope;
+    enabled = true;
+    installPath = "/planted/cache/rust-analyzer-lsp";
+  } // extra;
+  allowed = [
+    (rust "user" { })
+    (rust "project" { projectPath = "/planted/project-1"; })
+    (rust "project" { projectPath = "/planted/project-2"; })
+    (rust "local" { projectPath = "/planted/project-3"; })
+    { id = "cc-plugin-you-should-know@builtin"; version = "unknown"; scope = "user"; enabled = true; }
+    { id = "anthropic-skills@synced"; version = "1.0.0"; scope = "synced"; enabled = true; installPath = "/planted/synced"; }
+  ];
+  clean = map own names ++ allowed;
+  # The rows without the first plugin's own row.
+  others = map own (lib.remove first names) ++ allowed;
+  market = id: scope: enabled: { inherit id scope enabled; version = "1.0.0"; installPath = "/planted/cache/x"; };
+  prefix = "plugin-guard: Claude Code lists a plugin outside dothome's decision 8 check, or one of dothome's plugins is not loaded: ";
+  suffix = ". The same lines: dothome's scripts/check-plugin-list.sh steady.";
+  # A case with a list: the lines of rows.jq it must give, sorted as rows.jq sorts them (by code point).
+  listCase = rows: lines: {
+    inherit rows;
+    lines = lib.sort lib.lessThan lines;
+    message = if lines == [ ] then null else prefix + lib.concatStringsSep "; " (lib.sort lib.lessThan lines) + suffix;
+    steady = if lines == [ ] then "pass" else "fail";
+  };
+  cannot = "plugin-guard: could not run: ";
+  noCheck = "; no plugin was checked";
+  specs = {
+    clean = listCase clean [ ];
+    reinstalled = listCase (clean ++ [ (market "${first}@claude-plugins-official" "user" true) ]) [
+      "${first}@claude-plugins-official (user scope): a marketplace plugin outside decision 8's check"
+    ];
+    otherMarketplace = listCase (clean ++ [ (market "planted@planted-marketplace" "project" false // { projectPath = "/planted/p"; }) ]) [
+      "planted@planted-marketplace (project scope): a marketplace plugin outside decision 8's check"
+    ];
+    rustElsewhere = listCase (clean ++ [ (market "rust-analyzer-lsp@planted-marketplace" "user" true) ]) [
+      "rust-analyzer-lsp@planted-marketplace (user scope): a marketplace plugin outside decision 8's check"
+    ];
+    hidden = listCase (others ++ [ (own first // { enabled = false; errors = [ "Not loaded: planted" ]; }) ]) [
+      "${first}@skills-dir: not loaded"
+    ];
+    disabled = listCase (others ++ [ (own first // { enabled = false; }) ]) [ "${first}@skills-dir: disabled" ];
+    withError = listCase (others ++ [ (own first // { errors = [ "planted" ]; }) ]) [
+      "${first}@skills-dir: enabled, with an error"
+    ];
+    missing = listCase (lib.filter (r: r.id != "plugin-guard@skills-dir") clean) [ "plugin-guard@skills-dir: not listed" ];
+    twice = listCase (clean ++ [ (own first) ]) [ "${first}@skills-dir: listed 2 times at user scope" ];
+    projectCopy = listCase (clean ++ [ (own first // { scope = "project"; }) ]) [
+      "${first}@skills-dir (project scope): a second copy of one of dothome's plugins"
+    ];
+    undeclared = listCase (clean ++ [ (own "planted") ]) [
+      "planted@skills-dir (user scope): a skills-directory plugin dothome does not declare"
+    ];
+    inline = listCase (clean ++ [ { id = "planted@inline"; version = "1.0.0"; scope = "session"; enabled = true; installPath = "/planted"; } ]) [
+      "planted@inline (session scope): a plugin of --plugin-dir or --plugin-url"
+    ];
+    noSource = listCase (clean ++ [ { id = "inline[planted]"; version = "unknown"; scope = "session"; enabled = false; installPath = ""; errors = [ "planted" ]; } ]) [
+      "inline[planted] (session scope): a row whose id names no source"
+    ];
+    # Text a warning must not carry: an error, paths, a project and an MCP server of a listed plugin.
+    leak = listCase (clean ++ [
+      (market "planted@planted-marketplace" "project" true // {
+        projectPath = "/PLANTED-SECRET/project";
+        installPath = "/PLANTED-SECRET/install";
+        errors = [ "PLANTED-SECRET in an error" ];
+        mcpServers.PLANTED-SECRET = { };
+      })
+    ]) [ "planted@planted-marketplace (project scope): a marketplace plugin outside decision 8's check" ];
+    two = listCase (lib.filter (r: r.id != "plugin-guard@skills-dir") clean ++ [ (market "${first}@claude-plugins-official" "user" true) ]) [
+      "${first}@claude-plugins-official (user scope): a marketplace plugin outside decision 8's check"
+      "plugin-guard@skills-dir: not listed"
+    ];
+    # The cases where the hook cannot check; steady says COULD NOT RUN, except for `slow` (steady has no time limit).
+    fails = {
+      body = ''echo "PLANTED-SECRET on stderr" >&2; exit 3'';
+      message = cannot + "`claude plugin list --json` ended with status 3 (124 or 137 when it took over ${toString guard.limit} s)" + noCheck;
+      steady = "could-not-run";
+    };
+    empty = {
+      body = "exit 0";
+      message = cannot + "`claude plugin list --json` printed what it cannot read" + noCheck;
+      steady = "could-not-run";
+    };
+    notJson = {
+      body = ''echo "PLANTED-SECRET is not JSON"'';
+      message = cannot + "`claude plugin list --json` printed what it cannot read" + noCheck;
+      steady = "could-not-run";
+    };
+    notList = {
+      body = ''echo '{"id": "PLANTED-SECRET@planted"}' '';
+      message = cannot + "`claude plugin list --json` printed what it cannot read" + noCheck;
+      steady = "could-not-run";
+    };
+    # Its stand-in ignores TERM, as Claude Code may: only timeout's KILL, 1 s after the limit, ends it (status 137).
+    slow = {
+      body = "trap '' TERM; exec ${pkgs.coreutils}/bin/sleep 30";
+      limit = 1;
+      message = cannot + "`claude plugin list --json` ended with status 137 (124 or 137 when it took over 1 s)" + noCheck;
+      steady = null;
+    };
+  };
+  claudeOf =
+    case: s:
+    if s ? rows then
+      stand-in case "exec ${pkgs.coreutils}/bin/cat ${pkgs.writeText "planted-list-${case}.json" (builtins.toJSON s.rows)}"
+    else
+      stand-in case s.body;
+  cases = lib.mapAttrs (
+    case: s: withArgs ({ claude = "${claudeOf case s}"; } // lib.optionalAttrs (s ? limit) { inherit (s) limit; })
+  ) specs;
+in
+{
+  inherit guard cases;
+  index = if guard == null then { hasGuard = false; } else {
+    hasGuard = true;
+    inherit names;
+    inherit (guard) claude limit;
+    # The guard runs the Claude Code the configuration installs, and knows every plugin it declares.
+    claudeIsInstalled = guard.claude == "${cfg.finalPackage}/bin/claude";
+    namesAreDeclared = lib.sort lib.lessThan names == builtins.attrNames cfg.plugins;
+    guardOut = "${guard}";
+    bashFolder = "${pkgs.bash}/bin";
+    cases = lib.mapAttrs (case: s: {
+      out = "${cases.${case}}";
+      claude = "${claudeOf case s}";
+      inherit (s) message steady;
+      lines = s.lines or [ ];
+    }) specs;
+  };
+}
+```
+
+- [ ] **Step 2: Write `scripts/test-plugin-guard.sh`**
+
+```bash
+#!/usr/bin/env bash
+# The test of plugin-guard, dothome's own plugin (claude-code/plugin-guard and claude-code/plugin-guard.nix), and of
+# scripts/check-plugin-list.sh steady: both apply one rule, claude-code/plugin-guard/hooks/rows.jq (the user's decisions
+# of 2026-12-16). With the test set of scripts/test-plugin-guard.nix:
+# - homeConfigurations.fcaddet declares plugin-guard; it runs the claude that configuration installs, and it is given
+#   the names of every plugin that configuration declares, its own included;
+# - plugin-guard, as declared and once per case with the case's stand-in for claude, builds through decision 8's check;
+# - the time limit of plugin-guard as declared, with the 1 s that timeout waits before its KILL, ends before the
+#   timeout of the hooks.json it was built with, so that the hook can still say it gave up before Claude Code stops it;
+# - for each case, the hook, run by its path as Claude Code runs it, with only bash's folder on PATH and nothing else in
+#   its environment: it holds the case's stand-in, ends with status 0, writes nothing on stderr, prints nothing when the
+#   list is clean and otherwise one line, {"systemMessage": TEXT}, TEXT being exactly the case's message; no output of
+#   the hook holds PLANTED-SECRET, which the cases put where a warning must not take text from (an error, a path, a
+#   project, an MCP server, the stand-in's stderr);
+# - check-plugin-list.sh steady, with the same stand-in as `claude` on PATH and the same names: PASS for a clean list,
+#   FAIL with exactly the case's lines (each after "WRONG: ") otherwise, COULD NOT RUN when the list cannot be read.
+# Usage: test-plugin-guard.sh (no argument). PASS names the cases; FAIL counts the problems and names each.
+source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
+[ $# -eq 0 ] || could_not_run "usage: test-plugin-guard.sh (no argument)"
+command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
+need_jq
+make_workdir
+SET=$REPO_ROOT/scripts/test-plugin-guard.nix
+IDX=$WORK/index.json
+# The test set's size, one case per form of list it plants: the guard below and the PASS line use it.
+expected_cases=20
+
+# The index evaluates first: an evaluation error there is COULD NOT RUN, never a verdict.
+nix eval --impure --json --file "$SET" --argstr repo "$REPO_ROOT" index >"$IDX" 2>"$WORK/eval.log" \
+  || { tail -n 20 "$WORK/eval.log" | sed 's/^/    /' >&2; could_not_run "cannot evaluate the index of $SET"; }
+[ "$(jq -r '.hasGuard' "$IDX")" = true ] || fail "homeConfigurations.fcaddet declares no plugin plugin-guard"
+
+problems=()
+wrong() { echo "WRONG: $*"; problems+=("$*"); }
+jq -r '.cases | keys[]' "$IDX" >"$WORK/cases" || could_not_run "cannot read the cases from the index"
+mapfile -t cases <"$WORK/cases"
+[ "${#cases[@]}" -eq "$expected_cases" ] || could_not_run "the test set has ${#cases[@]} cases, not $expected_cases"
+jq -r '.names[]' "$IDX" >"$WORK/names" || could_not_run "cannot read plugin-guard's names from the index"
+claude=$(jq -r '.claude' "$IDX") && bash_folder=$(jq -r '.bashFolder' "$IDX") && guard_out=$(jq -r '.guardOut' "$IDX") \
+  || could_not_run "cannot read the index"
+[ "$(jq -r '.claudeIsInstalled' "$IDX")" = true ] \
+  || wrong "plugin-guard runs $claude, not the claude of fcaddet's programs.claude-code.finalPackage"
+[ "$(jq -r '.namesAreDeclared' "$IDX")" = true ] \
+  || wrong "plugin-guard's names ($(paste -sd ' ' "$WORK/names")) are not the plugins fcaddet declares"
+
+# plugin-guard as declared and every case, in one build: each through decision 8's check.
+attrs=(guard)
+for c in "${cases[@]}"; do attrs+=("cases.$c"); done
+if ! nix build --no-link --impure --file "$SET" --argstr repo "$REPO_ROOT" "${attrs[@]}" 2>"$WORK/build.log"; then
+  tail -n 30 "$WORK/build.log" | sed 's/^/    /'
+  fail "plugin-guard, as declared or in a case, does not build through decision 8's check (above)"
+fi
+[ "$(grep -cF -- "$claude" "$guard_out/hooks/session-start")" -eq 1 ] \
+  || wrong "the hook of plugin-guard as declared does not name $claude exactly once"
+cmp -s "$WORK/names" "$guard_out/hooks/declared-plugins" \
+  || wrong "the hook's declared-plugins is not the names of the index"
+limit=$(jq -r '.limit' "$IDX") && hook_timeout=$(jq -r '.hooks.SessionStart[0].hooks[0].timeout' "$guard_out/hooks/hooks.json") \
+  || could_not_run "cannot read plugin-guard's time limit or hooks.json's timeout"
+[[ $limit =~ ^[0-9]+$ && $hook_timeout =~ ^[0-9]+$ ]] \
+  || could_not_run "plugin-guard's time limit ($limit) or hooks.json's timeout ($hook_timeout) is not a whole number of seconds"
+[ $((limit + 1)) -lt "$hook_timeout" ] \
+  || wrong "plugin-guard's time limit, $limit s, and timeout's 1 s before its KILL do not end before hooks.json's timeout, $hook_timeout s"
+
+checked=()
+for c in "${cases[@]}"; do
+  jq -r --arg c "$c" '.cases[$c] | .out, .claude, .steady' "$IDX" >"$WORK/case" \
+    && jq -r --arg c "$c" '.cases[$c].lines[]' "$IDX" >"$WORK/$c.lines" \
+    || could_not_run "cannot read the case $c from the index"
+  { read -r out && read -r stand_in && read -r steady; } <"$WORK/case" || could_not_run "the index's case $c is short"
+  hook=$out/hooks/session-start
+  # The case's stand-in must have reached the hook, or the hook would run the configuration's claude.
+  if [ "$(grep -cF -- "$stand_in" "$hook")" -ne 1 ] || grep -qF -- "$claude" "$hook"; then
+    wrong "$c: the hook does not run the case's stand-in alone; not run"
+    continue
+  fi
+  issues=()
+  if env -i PATH="$bash_folder" "$hook" >"$WORK/$c.out" 2>"$WORK/$c.err" </dev/null; then st=0; else st=$?; fi
+  [ "$st" -eq 0 ] || issues+=("the hook ended with status $st")
+  [ ! -s "$WORK/$c.err" ] || issues+=("the hook wrote on stderr: $(head -c 300 "$WORK/$c.err")")
+  ! grep -qF PLANTED-SECRET "$WORK/$c.out" "$WORK/$c.err" || issues+=("the hook's output holds PLANTED-SECRET")
+  if [ "$(jq -r --arg c "$c" '.cases[$c].message == null' "$IDX")" = true ]; then
+    [ ! -s "$WORK/$c.out" ] || issues+=("the hook printed on a clean list: $(head -c 300 "$WORK/$c.out")")
+  else
+    same=$(jq -n --arg c "$c" --slurpfile idx "$IDX" --rawfile got "$WORK/$c.out" \
+      '($got | try ([splits("\n")] | map(select(. != "")) | map(fromjson)) catch null) as $v
+       | $v == [{systemMessage: $idx[0].cases[$c].message}] and ($got | endswith("\n")) and ($got | split("\n") | length) == 2') \
+      || could_not_run "jq could not compare the output of case $c"
+    [ "$same" = true ] || issues+=("the hook's output is not one line, {\"systemMessage\": the case's message}: $(head -c 600 "$WORK/$c.out")")
+  fi
+  # check-plugin-list.sh steady, with the stand-in as claude.
+  if [ "$steady" != null ]; then
+    mkdir -p "$WORK/bin-$c" && ln -s "$stand_in" "$WORK/bin-$c/claude" || could_not_run "cannot make the stand-in's folder"
+    if PATH="$WORK/bin-$c:$PATH" "$REPO_ROOT/scripts/check-plugin-list.sh" steady "$WORK/names" >"$WORK/$c.steady" 2>&1; then
+      sst=0
+    else
+      sst=$?
+    fi
+    case $steady in pass) want=0 ;; fail) want=1 ;; *) want=2 ;; esac
+    [ "$sst" -eq "$want" ] || issues+=("check-plugin-list.sh steady ended with status $sst, not $want: $(tail -n 3 "$WORK/$c.steady")")
+    sed -n 's/^WRONG: //p' "$WORK/$c.steady" >"$WORK/$c.wrong"
+    cmp -s "$WORK/$c.wrong" "$WORK/$c.lines" \
+      || issues+=("check-plugin-list.sh steady's WRONG lines are not the case's lines: $(paste -sd '|' "$WORK/$c.wrong")")
+  fi
+  if [ "${#issues[@]}" -eq 0 ]; then
+    echo "ok: $c"
+    checked+=("$c")
+  else
+    for i in "${issues[@]}"; do wrong "$c: $i"; done
+  fi
+done
+
+if [ "${#problems[@]}" -eq 0 ]; then
+  [ "${#checked[@]}" -eq "$expected_cases" ] || could_not_run "no problem found, yet ${#checked[@]} of $expected_cases cases were checked"
+  pass "plugin-guard is declared as it must be, builds through decision 8's check, and its hook and check-plugin-list.sh steady give what each of the $expected_cases cases must give (${checked[*]})"
+fi
+all=""
+for p in "${problems[@]}"; do all="${all:+$all; }$p"; done
+fail "${#problems[@]} problem(s) with plugin-guard: $all"
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/scripts/test-plugin-guard.sh"
+bash -n "$R/scripts/test-plugin-guard.sh" && echo "syntax ok"
+nix-instantiate --parse "$R/scripts/test-plugin-guard.nix" >/dev/null && echo "parses"
+```
+Expected: `syntax ok`, then `parses`.
+
+- [ ] **Step 3: Red: fcaddet declares no plugin-guard yet**
+
+The test reads the working tree, so it runs before its files are committed. Its first check fails before any build, so it is light.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+"$R/scripts/run-check.sh" "$L" "red: plugin-guard: fcaddet declares no plugin-guard yet" --expect 1 --expect-text "FAIL: homeConfigurations.fcaddet declares no plugin plugin-guard" -- "$R/scripts/test-plugin-guard.sh"
+```
+Expected: FAIL "homeConfigurations.fcaddet declares no plugin plugin-guard", then `as expected`.
+
+- [ ] **Step 4: Commit the test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add scripts/test-plugin-guard.nix scripts/test-plugin-guard.sh
+git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: the test of plugin-guard, before plugin-guard
+
+plugin-guard is dothome's own plugin (the user's decisions of 2026-12-16): a SessionStart hook that warns when
+Claude Code lists a plugin outside decision 8's check. The test, with scripts/test-plugin-guard.nix: fcaddet
+declares plugin-guard, which runs the claude fcaddet installs and is given every plugin name fcaddet declares;
+plugin-guard builds through decision 8's check, as declared and in twenty cases, each with a stand-in for claude
+that prints one form of plugin list or fails; its time limit, with the 1 s timeout waits before its KILL, ends
+before the timeout of its hooks.json; in each case the hook, run by its path with only bash on PATH, ends
+with status 0, writes nothing on stderr, prints nothing for a clean list and otherwise one systemMessage, exactly
+the case's, and never repeats text the cases plant in errors, paths, projects and stderr; and
+check-plugin-list.sh steady gives PASS, FAIL with the case's lines, or COULD NOT RUN. It was run red, before
+plugin-guard existed: fcaddet declared no plugin plugin-guard. The undo of phase 2 keeps this commit, as it keeps
+plugin-guard (Phase-2-undo).
+
+Phase-2-undo: keep
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
+git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
+```
+Expected:
+1. `?? scripts/test-plugin-guard.nix` and `?? scripts/test-plugin-guard.sh`, and nothing else.
+2. `create mode 100644 scripts/test-plugin-guard.nix` and `create mode 100755 scripts/test-plugin-guard.sh`.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
+4. `Phase-2-undo: keep`: git reads the line as a trailer, as the undo does. Nothing there means that git does not, and the undo would revert this commit: it stops the work (rule 3).
+
+- [ ] **Step 4a: Review the test commit (rule 12), before step 5**
+
+As in Task 5a, this task makes two commits, so each gets its own review. The reviewer gets steps 1 to 4 of this task, their lines of `$L` (the red run of step 3), and `git show` of the test commit. Its findings are handled as rule 12 says; a fix commit carries the line `Phase-2-undo: keep`, as this task's introduction says. Then report to the user, and go on to step 5 without waiting, unless rule 12 lists a reason to stop.
+
+- [ ] **Step 5: Write plugin-guard, and add it to `claude-code/plugins.nix`**
+
+First check that `claude-code/plugins.nix`, which this step replaces whole, is the file this plan was written against, the one at `81ca47c` (Task 5a does not change it):
+```bash
+R=/home/francois/Devel/nix/dothome
+b=$(git -C "$R" hash-object claude-code/plugins.nix); echo "claude-code/plugins.nix: $b"
+if [ "$b" = 3d67fdd2f0c1423a8bb25e56fbd8b74ba8baf202 ]; then echo "the file this plan was written against"; else echo "DIFFERENT: claude-code/plugins.nix is not the file this plan was written against"; fi
+```
+Expected: the blob `3d67fdd2f0c1423a8bb25e56fbd8b74ba8baf202`, then "the file this plan was written against". DIFFERENT stops the work and goes to the user (rule 12): the content below would replace a change this plan does not know.
+
+Then write five new files, with the Write tool.
+
+1. `claude-code/plugin-guard/.claude-plugin/plugin.json`:
+```json
+{
+  "name": "plugin-guard",
+  "version": "1.0.0",
+  "description": "dothome's own plugin: at each session start, warns when Claude Code lists a plugin outside dothome's decision 8 check, or one of dothome's plugins not loaded. It never stops the session."
+}
+```
+2. `claude-code/plugin-guard/hooks/hooks.json`:
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+3. `claude-code/plugin-guard/hooks/rows.jq`:
+```jq
+# The rule of plugin-guard, dothome's own plugin (the user's decisions of 2026-12-16), applied by its SessionStart hook
+# (session-start, beside this file) and by dothome's scripts/check-plugin-list.sh steady, so that both apply one rule.
+# Input: what `claude plugin list --json` prints in Claude Code 2.1.337, a list of rows, each with an id, NAME@SOURCE,
+# and a scope. $ARGS.positional: the plugins dothome declares (claude-code/plugins.nix), plugin-guard included.
+# Run it with jq -n, so that it reads its input itself: anything but exactly one list of objects (no input at all
+# included) stops jq with an error, never an empty output.
+# Output: one line per problem, sorted, naming a plugin id, its scope and why, and nothing else from the list (no error
+# text, path or project); nothing when all is well.
+# A row, by its SOURCE, the text after the id's last @:
+# - builtin (Claude Code's own plugins) and synced (plugins synced from claude.ai: plugins the user enabled there,
+#   downloaded to ~/.claude/plugins/synced, which load in every session): allowed. A known limit, the user's decision of
+#   2026-12-16: such a plugin can carry hooks or MCP servers outside decision 8's check, and this rule says nothing of
+#   it; the setting syncClaudeAiPlugins: false turns the sync off;
+# - rust-analyzer-lsp@claude-plugins-official: allowed, at any scope and in any number of projects;
+# - skills-dir, for a plugin dothome declares: allowed at user scope, the folder home-manager links in ~/.claude/skills;
+#   at another scope (a project's .claude/skills) it is a second copy, a problem;
+# - anything else is a problem: any other marketplace plugin, one of dothome's own names included, enabled or not; a
+#   skills-dir plugin dothome does not declare; a plugin of --plugin-dir or --plugin-url (inline); an id with no source.
+# And each declared plugin must have exactly one skills-dir row at user scope, enabled, with no error.
+def source: if (.id | type) == "string" and (.id | test("@[^@]+$")) then .id | sub("^.*@"; "") else null end;
+def name: .id | sub("@[^@]*$"; "");
+def where: "\(.id | tostring) (\(.scope // "no" | tostring) scope)";
+def errors: (.errors // []) | length;
+[inputs]
+| if length != 1 then error("\(length) JSON values, not one list") else .[0] end
+| if type != "array" or any(.[]; type != "object") then error("not a list of rows") else . end
+| . as $rows
+| $ARGS.positional as $declared
+| [ ( $rows[]
+      | source as $s
+      | if $s == "builtin" or $s == "synced" or .id == "rust-analyzer-lsp@claude-plugins-official" then empty
+        elif $s == "skills-dir" and (name | IN($declared[])) then
+          (if .scope == "user" then empty else "\(where): a second copy of one of dothome's plugins" end)
+        elif $s == "skills-dir" then "\(where): a skills-directory plugin dothome does not declare"
+        elif $s == "inline" then "\(where): a plugin of --plugin-dir or --plugin-url"
+        elif $s == null then "\(where): a row whose id names no source"
+        else "\(where): a marketplace plugin outside decision 8's check"
+        end ),
+    ( $declared[] as $n
+      | [ $rows[] | select(.id == "\($n)@skills-dir" and .scope == "user") ] as $own
+      | if ($own | length) == 0 then "\($n)@skills-dir: not listed"
+        elif ($own | length) > 1 then "\($n)@skills-dir: listed \($own | length) times at user scope"
+        elif $own[0].enabled != true and ($own[0] | errors) > 0 then "\($n)@skills-dir: not loaded"
+        elif $own[0].enabled != true then "\($n)@skills-dir: disabled"
+        elif ($own[0] | errors) > 0 then "\($n)@skills-dir: enabled, with an error"
+        else empty
+        end ) ]
+| unique[]
+```
+4. `claude-code/plugin-guard/hooks/session-start`:
+```bash
+#!/usr/bin/env bash
+# plugin-guard's SessionStart hook (dothome, claude-code/plugin-guard; the user's decisions of 2026-12-16). At each
+# session start it applies the rule of rows.jq, beside it, to `claude plugin list --json`, with the plugins dothome
+# declares (declared-plugins, beside it): it warns when Claude Code lists a plugin outside decision 8's check, or one of
+# dothome's plugins not loaded.
+# It never stops the session: it always ends with status 0 and writes nothing on stderr. When all is well it prints
+# nothing, so the session's context gets nothing from it. Otherwise it prints one JSON object, {"systemMessage": TEXT},
+# which Claude Code shows to the user ("Warning message shown to the user", Claude Code 2.1.337); TEXT names plugin
+# ids, scopes and reasons only, never an error text, a path or a setting. When it cannot check, TEXT says so.
+# claude-code/plugin-guard.nix writes the @...@ values when it builds the plugin: the programs by their store paths, so
+# that nothing is taken from PATH, and the time limit, in seconds. timeout sends TERM at the limit and KILL 1 s later
+# (Claude Code installs TERM handlers), and the limit and that second stay below the hooks.json timeout (8 + 1 < 10),
+# so that the hook can say it ran out of time.
+claude=@claude@ jq=@jq@ timeout=@timeout@ limit=@limit@
+here=${BASH_SOURCE[0]%/*}
+exec 2>/dev/null
+say() {
+  "$jq" -cn --arg m "plugin-guard: $1" '{systemMessage: $m}' || printf '%s\n' '{"systemMessage":"plugin-guard: it cannot write its warning"}'
+  exit 0
+}
+names=()
+while IFS= read -r n; do [ -z "$n" ] || names+=("$n"); done <"$here/declared-plugins" \
+  || say "could not run: it cannot read its list of dothome's plugins; no plugin was checked"
+[ "${#names[@]}" -gt 0 ] || say "could not run: its list of dothome's plugins is empty; no plugin was checked"
+list=$("$timeout" -k 1 "$limit" "$claude" plugin list --json </dev/null)
+status=$?
+[ "$status" -eq 0 ] \
+  || say "could not run: \`claude plugin list --json\` ended with status $status (124 or 137 when it took over $limit s); no plugin was checked"
+found=$(printf '%s\n' "$list" | "$jq" -nr -f "$here/rows.jq" --args "${names[@]}")
+status=$?
+[ "$status" -eq 0 ] || say "could not run: \`claude plugin list --json\` printed what it cannot read; no plugin was checked"
+[ -z "$found" ] \
+  || say "Claude Code lists a plugin outside dothome's decision 8 check, or one of dothome's plugins is not loaded: ${found//$'\n'/; }. The same lines: dothome's scripts/check-plugin-list.sh steady."
+exit 0
+```
+5. `claude-code/plugin-guard.nix`:
+```nix
+# dothome's own plugin, plugin-guard (the user's decisions of 2026-12-16): at each session start its SessionStart hook
+# reads `claude plugin list --json` and warns, with a systemMessage, when Claude Code lists a plugin outside decision
+# 8's check, or one of dothome's plugins not loaded; it never stops the session (claude-code/plugin-guard/hooks/
+# session-start says how). The folder claude-code/plugin-guard holds its files. This copy writes into the hook the store
+# paths of the programs it runs (claude, jq, timeout) and its time limit, and writes hooks/declared-plugins, the
+# plugins dothome declares, one per line; so the hook takes nothing from PATH but the bash of its #!/usr/bin/env line.
+# The build fails when a placeholder of the hook is not replaced. The copy is named plugin-guard; claude-code.nix passes
+# it through decision 8's check, as every plugin. Tested by scripts/test-plugin-guard.sh, which builds this derivation
+# as claude-code/plugins.nix declares it, with a stand-in for claude (callPackage's override).
+{
+  runCommand,
+  lib,
+  jq,
+  coreutils,
+  src,
+  names,
+  claude,
+  limit ? 8,
+}:
+assert lib.assertMsg (names != [ ]) "plugin-guard: the list of the plugins dothome declares is empty";
+runCommand "plugin-guard"
+  {
+    passthru = { inherit claude names limit; };
+  }
+  ''
+    cp -r ${src} $out
+    chmod -R u+w $out
+    substituteInPlace $out/hooks/session-start \
+      --replace-fail @claude@ ${lib.escapeShellArg claude} \
+      --replace-fail @jq@ ${jq}/bin/jq \
+      --replace-fail @timeout@ ${coreutils}/bin/timeout \
+      --replace-fail @limit@ ${toString limit}
+    if grep -n '@[a-z]*@' $out/hooks/session-start >&2; then
+      echo "plugin-guard: hooks/session-start keeps a placeholder (above)" >&2
+      exit 1
+    fi
+    printf '%s\n' ${lib.escapeShellArgs names} >$out/hooks/declared-plugins
+  ''
+```
+
+Then replace `claude-code/plugins.nix` whole, with the Write tool, by:
+```nix
+# The plugins dothome declares, as sources before decision 8's check. claude-code.nix runs each through the check
+# (claude-code/check-plugin-programs.nix), and so does the check's test, scripts/test-plugin-programs.nix: both read
+# this file, so the test builds what the module declares, not a copy of it.
+# The 14 from upstream, each pinned by flake.lock:
+# - 10 Anthropic plugins as they are: plugins/NAME of the claude-plugins-official input;
+# - superpowers: the root of its input;
+# - ralph-loop and plugin-dev (plugins/NAME), and huggingface-skills (the root of its input): copies with line 1 of
+#   their #!/bin/bash files rewritten (claude-code/NAME.nix; design, decision 8 and fact 17).
+# And dothome's own plugin-guard (claude-code/plugin-guard.nix; the user's decisions of 2026-12-16), whose SessionStart
+# hook warns when Claude Code lists a plugin outside decision 8's check: it is given the names of every plugin of this
+# file, its own included.
+# Each attribute name is the plugin's manifest name (why: claude-code.nix).
+{ pkgs, inputs }:
+let
+  official = inputs.claude-plugins-official;
+  # The Claude Code that claude-code.nix installs, as its programs.claude-code.package gives it.
+  package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;
+  asIs = [
+    "code-review"
+    "code-simplifier"
+    "commit-commands"
+    "security-guidance"
+    "claude-md-management"
+    "pr-review-toolkit"
+    "skill-creator"
+    "claude-code-setup"
+    "explanatory-output-style"
+    "hookify"
+  ];
+  upstream =
+    pkgs.lib.genAttrs asIs (name: "${official}/plugins/${name}")
+    // {
+      superpowers = "${inputs.superpowers}";
+      ralph-loop = pkgs.callPackage ./ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };
+      plugin-dev = pkgs.callPackage ./plugin-dev.nix { src = "${official}/plugins/plugin-dev"; };
+      huggingface-skills = pkgs.callPackage ./huggingface-skills.nix {
+        src = "${inputs.huggingface-skills}";
+      };
+    };
+in
+upstream
+// {
+  plugin-guard = pkgs.callPackage ./plugin-guard.nix {
+    src = ./plugin-guard;
+    names = builtins.attrNames upstream ++ [ "plugin-guard" ];
+    claude = "${package}/bin/claude";
+  };
+}
+```
+
+Then make these edits, with the Edit tool, in this order. The Edit tool refuses an old text that is not in the file, and that stops the work and goes to the user (rule 12).
+1. In `claude-code.nix`, old_string:
+```
+# read yet; what it does not see is under "Known limits" in claude-code/check-plugin-programs.sh. The 14 sources are in
+# claude-code/plugins.nix, which the check's test reads too.
+```
+new_string:
+```
+# read yet; what it does not see is under "Known limits" in claude-code/check-plugin-programs.sh. The sources are in
+# claude-code/plugins.nix, which the check's test reads too: 14 from upstream and dothome's own plugin-guard.
+```
+2. In `claude-code.nix`, old_string:
+```
+    # No plugin beyond these 14, and no MCP server, LSP server or skill through programs.claude-code (home-manager links
+    # those outside decision 8's check), is added before the check handles its known limits (the user's decision of
+    # 2026-12-15; claude-code/check-plugin-programs.sh, "Known limits").
+```
+new_string:
+```
+    # No plugin beyond these, the 14 from upstream and plugin-guard, and no MCP server, LSP server or skill through
+    # programs.claude-code (home-manager links those outside decision 8's check), is added before the check handles its
+    # known limits (the user's decision of 2026-12-15; claude-code/check-plugin-programs.sh, "Known limits", whose
+    # comment still says 14: a change of that file would give every checked plugin a new store path). plugin-guard is
+    # the one exception, decided on 2026-12-16 under the user's delegation, after the user agreed to a 15th plugin
+    # that dothome owns: its one hook command, with no chain and no wrapper, is within what the check, pinned to
+    # Claude Code 2.1.337, reads.
+```
+3. In `scripts/check-plugin-list.sh`, old_string:
+```
+# Usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall DECLARED_NAMES_FILE
+```
+new_string:
+```
+# Usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall|steady DECLARED_NAMES_FILE
+#   steady: the rule of plugin-guard, dothome's own plugin (claude-code/plugin-guard/hooks/rows.jq, the file its
+#   SessionStart hook applies; the user's decisions of 2026-12-16), with the names of DECLARED_NAMES_FILE: one line
+#   "WRONG: PROBLEM" for each problem it finds, then FAIL; PASS when it finds none. The other modes are below.
+```
+4. In `scripts/check-plugin-list.sh`, old_string:
+```
+#   Every mode: rust-analyzer-lsp@claude-plugins-official enabled at user scope and in its three projects;
+```
+new_string:
+```
+#   Every mode but steady: rust-analyzer-lsp@claude-plugins-official enabled at user scope and in its three projects;
+```
+5. In `scripts/check-plugin-list.sh`, old_string:
+```
+[ $# -eq 2 ] || could_not_run "usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall DECLARED_NAMES_FILE"
+```
+new_string:
+```
+[ $# -eq 2 ] || could_not_run "usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall|steady DECLARED_NAMES_FILE"
+```
+6. In `scripts/check-plugin-list.sh`, old_string:
+```
+case $mode in after-switch | after-deletion | after-uninstall) ;; *) could_not_run "unknown mode $mode" ;; esac
+```
+new_string:
+```
+case $mode in after-switch | after-deletion | after-uninstall | steady) ;; *) could_not_run "unknown mode $mode" ;; esac
+```
+7. In `scripts/check-plugin-list.sh`, old_string:
+```
+[ "$(jq -r 'type' "$WORK/list")" = array ] || could_not_run "claude plugin list --json did not print a list"
+```
+new_string:
+```
+[ "$(jq -r 'type' "$WORK/list")" = array ] || could_not_run "claude plugin list --json did not print a list"
+
+if [ "$mode" = steady ]; then
+  rule=$REPO_ROOT/claude-code/plugin-guard/hooks/rows.jq
+  [ -r "$rule" ] || could_not_run "cannot read $rule"
+  jq -nr -f "$rule" --args "${NAMES[@]}" <"$WORK/list" >"$WORK/found" 2>"$WORK/err" \
+    || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "$rule could not read the list"; }
+  rows=$(jq length "$WORK/list") || could_not_run "jq could not count the rows of the list"
+  [ -s "$WORK/found" ] || pass "the $rows rows of the list follow plugin-guard's rule, with the ${#NAMES[@]} names of $2"
+  sed 's/^/WRONG: /' "$WORK/found"
+  fail "$(wc -l <"$WORK/found") problem(s) in the $rows rows of the list, by plugin-guard's rule (${#NAMES[@]} names, from $2)"
+fi
+```
+8. In `scripts/test-plugin-programs.nix`, old_string:
+```
+# through the same files as the module, never through a copy of them: claude-code/plugins.nix, the 14 sources (which
+# calls the patch files claude-code/NAME.nix), and claude-code/check-plugin-programs.nix, called with pkgs.callPackage.
+#   plugins.NAME     the 14 plugins as the module declares them, each through decision 8's check
+#   plants.PLANT     a copy of one of the 14 (its host) with one planted defect (two for the last); its builder checks
+```
+new_string:
+```
+# through the same files as the module, never through a copy of them: claude-code/plugins.nix, the sources (which
+# calls the files claude-code/NAME.nix), and claude-code/check-plugin-programs.nix, called with pkgs.callPackage.
+#   plugins.NAME     the plugins as the module declares them, each through decision 8's check
+#   plants.PLANT     a copy of one of them (its host) with one planted defect (two for the last); its builder checks
+```
+9. In `scripts/test-plugin-programs.nix`, old_string:
+```
+  # The 14 sources from the file the module reads (claude-code.nix): 10 Anthropic plugins as they are, superpowers,
+  # and the three copies.
+```
+new_string:
+```
+  # The sources from the file the module reads (claude-code.nix): the 14 from upstream and dothome's plugin-guard.
+```
+10. In `scripts/test-plugin-programs.sh`, old_string:
+```
+expected_plugins=14 expected_plants=59
+```
+new_string:
+```
+expected_plugins=15 expected_plants=59
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+chmod 755 "$R/claude-code/plugin-guard/hooks/session-start"
+git -C "$R" add claude-code/plugin-guard claude-code/plugin-guard.nix
+git -C "$R" diff --cached --summary
+for f in claude-code.nix claude-code/plugins.nix claude-code/plugin-guard.nix scripts/test-plugin-programs.nix; do nix-instantiate --parse "$R/$f" >/dev/null && echo "parses: $f"; done
+bash -n "$R/claude-code/plugin-guard/hooks/session-start" && bash -n "$R/scripts/check-plugin-list.sh" && bash -n "$R/scripts/test-plugin-programs.sh" && echo "syntax ok"
+nix run --inputs-from "$R" nixpkgs#jq -- -e . "$R/claude-code/plugin-guard/.claude-plugin/plugin.json" "$R/claude-code/plugin-guard/hooks/hooks.json" >/dev/null && echo "json ok"
+git -C "$R" diff --stat
+```
+`git add` makes the new files visible to the flake, which reads only the files git tracks; nothing is committed before step 8.
+
+Expected:
+1. Five `create mode` lines: `100644` for `claude-code/plugin-guard.nix`, `claude-code/plugin-guard/.claude-plugin/plugin.json`, `claude-code/plugin-guard/hooks/hooks.json` and `claude-code/plugin-guard/hooks/rows.jq`, and `100755` for `claude-code/plugin-guard/hooks/session-start`.
+2. `parses:` for the four Nix files, `syntax ok`, then `json ok`.
+3. The stat of the five files changed: `claude-code.nix` 14, `claude-code/plugins.nix` 33, `scripts/check-plugin-list.sh` 22, `scripts/test-plugin-programs.nix` 11 and `scripts/test-plugin-programs.sh` 2 lines; "5 files changed, 57 insertions(+), 25 deletions(-)" (measured in the trial).
+
+- [ ] **Step 6: Green: plugin-guard's test, the assertions' test and decision 8's check test (heavy, in the background)**
+
+```bash
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+```
+Then the three tests, one after the other, under one `heavy-job run` (one batch), with Bash `run_in_background: true`:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: plugin-guard test, the assertions test and the decision 8 check test, green (about 100 small builds)" --eta 10 --uses cpu -- bash -c 'R=$1 L=$2; "$R/scripts/run-check.sh" "$L" "plugin-guard: declared, built through the decision 8 check, its hook and steady right in each case" -- "$R/scripts/test-plugin-guard.sh"; a=$?; "$R/scripts/run-check.sh" "$L" "assertions with plugin-guard: fcaddet and f_caddet build, each plant refused by its own assertion alone" -- "$R/scripts/test-claude-code-assertions.sh"; b=$?; "$R/scripts/run-check.sh" "$L" "the decision 8 check test, with plugin-guard among the plugins" -- "$R/scripts/test-plugin-programs.sh"; c=$?; echo "statuses: $a $b $c"; [ "$a$b$c" = 000 ]' step6 "$R" "$L"
+```
+Expected:
+1. plugin-guard's test: twenty lines "ok: CASE", in the order clean, disabled, empty, fails, hidden, inline, leak, missing, noSource, notJson, notList, otherMarketplace, projectCopy, reinstalled, rustElsewhere, slow, twice, two, undeclared, withError; then PASS "plugin-guard is declared as it must be, builds through decision 8's check, and its hook and check-plugin-list.sh steady give what each of the 20 cases must give (…)".
+2. The assertions' test: the two "ok: … builds as declared" lines, with other paths than at Task 5a (the generations now hold plugin-guard), each plant refused as at Task 5a, step 7, then PASS "fcaddet and f_caddet build as declared, and the 17 plants are each refused by their own assertion alone (…)".
+3. Decision 8's check test: among its lines, "PASS: plugin-guard: decision 8 holds: 1 file(s) with a #! line, 1 hook command(s), 0 MCP server(s) (0 with a command), 0 markdown command(s)" and "ok: plugins.plugin-guard passes decision 8's check, and its output is the tree it checked"; then PASS "the 15 plugins pass decision 8's check (claude-code-setup claude-md-management code-review code-simplifier commit-commands explanatory-output-style hookify huggingface-skills plugin-dev plugin-guard pr-review-toolkit ralph-loop security-guidance skill-creator superpowers), and the 59 plants are refused, …".
+4. `statuses: 0 0 0`, and `heavy-job: done, status 0`.
+
+A FAIL or a COULD NOT RUN stops the work (rule 3).
+
+- [ ] **Step 7: Both configurations declare the 15 plugins, and plugin-guard runs the claude they install**
+
+`$P2/declared-plugins.txt` is the record of the plugins dothome declares from this task on: phase 1's 14 names and plugin-guard. `$D` stays phase 1's 14 names, those of the maps, the inventories and the session's names (Tasks 7, 10 and 14). Tasks 9, 9c and 10 compare the configurations' names with the new record, and Task 14 gives it to `check-plugin-list.sh`.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+if [ -e "$P2/declared-plugins.txt" ]; then echo "STOP: $P2/declared-plugins.txt exists"; else { cat "$D"; echo plugin-guard; } | LC_ALL=C sort >"$P2/declared-plugins.txt" && echo "written: $P2/declared-plugins.txt"; fi
+paste -sd ' ' "$P2/declared-plugins.txt"
+for c in fcaddet f_caddet; do
+  "$R/scripts/run-check.sh" "$L" "plugin-guard: $c declares phase 1's 14 plugins and plugin-guard" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.$c.config" "$CC" --names-out "$M/work/p2-guard-names-$c.txt"
+  cmp "$P2/declared-plugins.txt" "$M/work/p2-guard-names-$c.txt" && echo "$c: phase 1's 14 names and plugin-guard"
+done
+g=$(nix eval --raw "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.plugin-guard.claude" </dev/null)
+echo "plugin-guard runs: $g"; if [ "$g" = "$CC/bin/claude" ]; then echo "the claude of $CC"; else echo "NOT the claude of $CC"; fi
+```
+Expected:
+1. "written: …/reference/phase-2/declared-plugins.txt", then the 15 names: claude-code-setup claude-md-management code-review code-simplifier commit-commands explanatory-output-style hookify huggingface-skills plugin-dev plugin-guard pr-review-toolkit ralph-loop security-guidance skill-creator superpowers.
+2. For each configuration: "declared plugins (15): …" with the same names, PASS "home-manager installs /nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337 in …", then "fcaddet: phase 1's 14 names and plugin-guard" (and the same for f_caddet).
+3. "plugin-guard runs: /nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/claude", then "the claude of …".
+
+They read the working tree on purpose (no `?rev=`), before the commit of step 8. A STOP, a FAIL, a COULD NOT RUN, a `cmp` difference or "NOT the claude of" stops the work and goes to the user (rule 3).
+
+- [ ] **Step 7a: `steady` on today's plugin list: the unchanged baseline**
+
+Before the switch, the live Claude Code lists phase 1's 14 plugins and no plugin-guard. With phase 1's 14 names, the rule must find nothing: that is its replay on a state believed healthy (a FAIL here lists what the hook would warn about at every session start after the switch). With the 15 names, it must find exactly one problem, plugin-guard not listed: the control that the rule reads the live list.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
+"$R/scripts/run-check.sh" "$L" "plugin-guard: steady on today's plugin list, with phase 1's 14 names (the unchanged baseline)" -- "$R/scripts/check-plugin-list.sh" steady "$D"
+"$R/scripts/run-check.sh" "$L" "control: steady on today's plugin list, with plugin-guard among the names, which is not linked before the switch" --expect 1 --expect-text "WRONG: plugin-guard@skills-dir: not listed" -- "$R/scripts/check-plugin-list.sh" steady "$P2/declared-plugins.txt"
+```
+Expected:
+1. PASS "the N rows of the list follow plugin-guard's rule, with the 14 names of …/declared-plugins.txt", N being the rows Claude Code lists today.
+2. One line, "WRONG: plugin-guard@skills-dir: not listed", then FAIL "1 problem(s) in the N rows of the list, by plugin-guard's rule (15 names, from …/reference/phase-2/declared-plugins.txt)", then `as expected`.
+
+A FAIL of the first stops the work and goes to the user (rule 12), with its WRONG lines: plugins Claude Code lists today outside decision 8's check, or one of phase 1's plugins not loaded, which the hook would report at every session start after the switch; the user decides (remove them, or revise the rule). Another WRONG line in the second is the same case.
+
+- [ ] **Step 8: Commit plugin-guard**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add claude-code.nix claude-code/plugins.nix claude-code/plugin-guard.nix claude-code/plugin-guard scripts/check-plugin-list.sh scripts/test-plugin-programs.nix scripts/test-plugin-programs.sh
+git -C "$R" diff --cached --stat --summary
+git -C "$R" commit -m "claude-code: plugin-guard, dothome's own plugin, warns about plugins outside decision 8's check
+
+The fifteenth plugin of claude-code/plugins.nix (the user's decisions of 2026-12-16). At each session start its
+SessionStart hook reads what claude plugin list --json prints and applies one rule,
+claude-code/plugin-guard/hooks/rows.jq: it warns, with a systemMessage, when Claude Code lists a marketplace plugin
+other than rust-analyzer-lsp@claude-plugins-official, a skills-directory plugin dothome does not declare or a second
+copy of one, a --plugin-dir plugin, or when one of dothome's plugins is not loaded. It never stops the session,
+prints nothing when all is well, names only plugin ids, scopes and reasons, and gives up after 8 s with a warning
+that it could not check. check-plugin-list.sh steady applies the same rule from a terminal. plugin-guard passes
+through decision 8's check and the assertions like every plugin: it is the one exception to the rule of 2026-12-15,
+no plugin beyond the 14, decided on 2026-12-16 under the user's delegation, after the user agreed to a fifteenth
+plugin that dothome owns. scripts/test-plugin-guard.sh passes, and so do decision 8's check test, now with 15
+plugins, and the assertions' test. The undo of phase 2 keeps this commit: plugin-guard survives an undo
+(Phase-2-undo).
+
+Phase-2-undo: keep
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+git -C "$R" status --porcelain; echo "porcelain-end"
+git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
+```
+Expected:
+1. ` M` for the five files changed and `A ` for the five new ones, and nothing else.
+2. The stat of the 10 files, "10 files changed, 197 insertions(+), 25 deletions(-)" (measured in the trial), then the five `create mode` lines of step 5, and no `mode change` line.
+3. Nothing between the porcelain command after the commit and `porcelain-end`.
+4. `Phase-2-undo: keep`, as at step 4; nothing there stops the work (rule 3).
+
+- [ ] **Step 9: Seven TEMPORARY mutations (heavy, in the background)**
+
+Each mutation TEMPORARILY changes one line of a committed file, runs plugin-guard's test, which must FAIL naming what the change undoes, and restores the committed file in a `trap`, whatever happens, as Task 5a's do. A failed restore ends the script with status 3 (`RESTORE FAILED`); a file that differs from the commit before a mutation, or a line to change that is not in it exactly once, is COULD NOT RUN, nothing planted; any of these stops the series. Write `$M/work/p2-mutate-guard.sh`:
+```bash
+#!/usr/bin/env bash
+# TEMPORARY mutations for plugin-guard (phase 2 plan, Task 5b). Each one changes one line of a committed file, runs
+# scripts/test-plugin-guard.sh, which must FAIL naming what the change undoes, and restores the committed file whatever
+# happens. The file must come back byte-identical to the commit, or the script ends with status 3 (RESTORE FAILED); a
+# file that differs from the commit before the change, or a line to change that is not in it exactly once, is COULD
+# NOT RUN, nothing planted. The lines go to awk through its environment, which keeps their backslashes as they are.
+#   rust    rows.jq allows rust-analyzer-lsp from any marketplace: the rustElsewhere case must fail
+#   leak    rows.jq names a row by its installPath too: the leak case must fail on PLANTED-SECRET
+#   stderr  the hook keeps its stderr: the fails case must fail, the stand-in's stderr reaching the hook's
+#   limit   the hook runs claude with no time limit: the slow case must fail
+#   kill    the hook's time limit sends TERM alone, with no KILL after it: the slow case, whose stand-in ignores TERM,
+#           must fail
+#   grace   the hook's time limit is 9 s: with the 1 s timeout waits before its KILL, it reaches the 10 s of hooks.json,
+#           so the test's check of the two must fail
+#   names   plugin-guard is not given its own name: its names must differ from the plugins fcaddet declares
+#   all     the seven above, in that order, each run by this script on its own; the first that does not end as expected
+#           stops the rest
+set -euo pipefail
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+mutations="rust leak stderr limit kill grace names"
+usage="usage: p2-mutate-guard.sh MUTATION|all, MUTATION one of: $mutations"
+[ $# -eq 1 ] || { echo "$usage" >&2; exit 2; }
+if [ "$1" = all ]; then
+  for m in $mutations; do
+    echo "== mutation $m"
+    "$0" "$m"
+  done
+  echo "all seven mutations ended as expected"
+  exit 0
+fi
+h=claude-code/plugin-guard/hooks
+case $1 in
+  rust)
+    f=$h/rows.jq
+    old='      | if $s == "builtin" or $s == "synced" or .id == "rust-analyzer-lsp@claude-plugins-official" then empty'
+    new='      | if $s == "builtin" or $s == "synced" or name == "rust-analyzer-lsp" then empty # TEMPORARY mutation'
+    text="rustElsewhere: the hook's output is not one line" ;;
+  leak)
+    f=$h/rows.jq
+    old='def where: "\(.id | tostring) (\(.scope // "no" | tostring) scope)";'
+    new='def where: "\(.id | tostring) (\(.scope // "no" | tostring) scope) \(.installPath // "" | tostring)"; # TEMPORARY mutation'
+    text="leak: the hook's output holds PLANTED-SECRET" ;;
+  stderr)
+    f=$h/session-start
+    old='exec 2>/dev/null'
+    new=': # TEMPORARY mutation: exec 2>/dev/null left out'
+    text="fails: the hook wrote on stderr" ;;
+  limit)
+    f=$h/session-start
+    old='list=$("$timeout" -k 1 "$limit" "$claude" plugin list --json </dev/null)'
+    new='list=$("$claude" plugin list --json </dev/null) # TEMPORARY mutation'
+    text="slow: the hook's output is not one line" ;;
+  kill)
+    f=$h/session-start
+    old='list=$("$timeout" -k 1 "$limit" "$claude" plugin list --json </dev/null)'
+    new='list=$("$timeout" "$limit" "$claude" plugin list --json </dev/null) # TEMPORARY mutation'
+    text="slow: the hook's output is not one line" ;;
+  grace)
+    f=claude-code/plugin-guard.nix
+    old='  limit ? 8,'
+    new='  limit ? 9, # TEMPORARY mutation'
+    text="do not end before hooks.json's timeout" ;;
+  names)
+    f=claude-code/plugins.nix
+    old='    names = builtins.attrNames upstream ++ [ "plugin-guard" ];'
+    new='    names = builtins.attrNames upstream; # TEMPORARY mutation'
+    text="are not the plugins fcaddet declares" ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+git -C "$R" diff --quiet HEAD -- "$f" || { echo "COULD NOT RUN: $f differs from the commit before the mutation; nothing is planted" >&2; exit 2; }
+bak="$M/work/p2-mutate-guard.committed"
+cp "$R/$f" "$bak"
+trap 'cp "$bak" "$R/$f"; if git -C "$R" diff --quiet HEAD -- "$f"; then echo "restored: $f equals the commit"; else echo "RESTORE FAILED: $f differs from the commit" >&2; exit 3; fi' EXIT
+old="$old" new="$new" awk '$0 == ENVIRON["old"] { print ENVIRON["new"]; n++; next } { print } END { exit (n == 1 ? 0 : 3) }' "$bak" \
+  >"$M/work/p2-mutate-guard.mutated" || { echo "COULD NOT RUN: the line to change is not in $f exactly once; nothing is planted" >&2; exit 2; }
+cp "$M/work/p2-mutate-guard.mutated" "$R/$f"
+echo "planted lines in $f: $(grep -c 'TEMPORARY mutation' "$R/$f")"
+"$R/scripts/run-check.sh" "$M/phase-2.log" "plugin-guard, mutation $1: the test with $f TEMPORARILY changed" --expect 1 --expect-text "$text" -- "$R/scripts/test-plugin-guard.sh"
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/p2-mutate-guard.sh"; bash -n "$M/work/p2-mutate-guard.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: the test of plugin-guard, seven TEMPORARY mutations" --eta 10 --uses cpu -- "$M/work/p2-mutate-guard.sh" all
+```
+Run the last command with Bash `run_in_background: true`. Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+git -C "$R" status --porcelain; echo "porcelain-end"
+[ -z "$(git -C "$R" status --porcelain)" ] && rm "$M/work/p2-mutate-guard.sh" "$M/work/p2-mutate-guard.committed" "$M/work/p2-mutate-guard.mutated" && echo "removed"
+```
+Expected (measured in the trial):
+1. `syntax ok`.
+2. "== mutation rust", `planted lines in claude-code/plugin-guard/hooks/rows.jq: 1`, then the test: the case rustElsewhere, whose list holds `rust-analyzer-lsp@planted-marketplace`, gets nothing from the hook and PASS from `steady`, so three WRONG lines for it; FAIL "3 problem(s) with plugin-guard: rustElsewhere: the hook's output is not one line, …", `as expected`, and `restored: claude-code/plugin-guard/hooks/rows.jq equals the commit`.
+3. "== mutation leak", `planted lines in claude-code/plugin-guard/hooks/rows.jq: 1`: every warning now carries the row's install path, and the leak case's holds PLANTED-SECRET; FAIL "19 problem(s) with plugin-guard: …", `as expected`, and the same `restored:` line.
+4. "== mutation stderr", `planted lines in claude-code/plugin-guard/hooks/session-start: 1`: WRONG "… the hook wrote on stderr" for empty, fails, notJson and notList, and WRONG "fails: the hook's output holds PLANTED-SECRET"; FAIL "5 problem(s) with plugin-guard: …", `as expected`, and `restored: claude-code/plugin-guard/hooks/session-start equals the commit`.
+5. "== mutation limit", `planted lines in claude-code/plugin-guard/hooks/session-start: 1`: the case slow waits for its stand-in's 30 s, which then ends printing nothing, so its warning is "… printed what it cannot read …", not the time limit's; FAIL "1 problem(s) with plugin-guard: slow: the hook's output is not one line, …", `as expected`, and the same `restored:` line.
+6. "== mutation kill", `planted lines in claude-code/plugin-guard/hooks/session-start: 1`: `timeout` sends TERM alone, which the case slow's stand-in ignores, so the hook waits for its 30 s and reports status 124, not the 137 of the KILL; FAIL "1 problem(s) with plugin-guard: slow: the hook's output is not one line, …", its message "… ended with status 124 (124 or 137 when it took over 1 s) …", `as expected`, and the same `restored:` line.
+7. "== mutation grace", `planted lines in claude-code/plugin-guard.nix: 1`: WRONG "plugin-guard's time limit, 9 s, and timeout's 1 s before its KILL do not end before hooks.json's timeout, 10 s", the only WRONG line, since the case fails takes its number from plugin-guard's limit and the hook prints its own; FAIL "1 problem(s) with plugin-guard: plugin-guard's time limit, 9 s, …", `as expected`, and `restored: claude-code/plugin-guard.nix equals the commit`.
+8. "== mutation names", `planted lines in claude-code/plugins.nix: 1`: WRONG "plugin-guard's names (… the 14 others …) are not the plugins fcaddet declares", and WRONG lines for the cases missing and two; FAIL "6 problem(s) with plugin-guard: …", `as expected`, and `restored: claude-code/plugins.nix equals the commit`.
+9. "all seven mutations ended as expected", and `heavy-job: done, status 0`.
+10. Nothing between the porcelain command and `porcelain-end`, then `removed`.
+
+`RESTORE FAILED`, a COULD NOT RUN, a NOT AS EXPECTED, or no "all seven mutations ended as expected" stops the work and goes to the user (rule 3); the three files are then kept.
+
+- [ ] **Step 10: plugin-guard at run time, in a scratch home (Claude Code runs; no model call)**
+
+The test runs the hook with stand-ins for claude; this step runs it with Claude Code 2.1.337 itself, in a scratch home that holds the 15 plugins of fcaddet's generation at the commit of step 8, linked as home-manager links them, and no settings, no credential and no record of the user's. Every run is under `unshare -rn`, with no network, so nothing is sent. Claude Code starts no model call here: `claude plugin list` lists, and `claude --init-only` runs a session's Setup and SessionStart hooks, then exits (the description Claude Code 2.1.337 gives that option, which `--help` does not show). Each run of Claude Code there has 120 s, through `timeout` (status 124 past that). The script records the hook's time in `$P2/guard-cost.txt`. It sets TMPDIR to a folder of the scratch home too: Claude Code 2.1.337 keeps its temporary files in `$TMPDIR/claude-UID`, and its UID is 0 under `unshare -rn`, so without it they would go to `/tmp/claude-0`, which the script's exit does not delete. Write `$M/work/p2-guard-runtime.sh`:
+```bash
+#!/usr/bin/env bash
+# Phase 2, Task 5b, step 10: plugin-guard at run time. A scratch home, $M/work/p2-guard-home (deleted at exit), holds
+# the 15 plugins of fcaddet's generation at HEAD, linked as home-manager links them, and no settings and no credential.
+# Each run of Claude Code or of the hook below is under unshare -rn (no network), with HOME and CLAUDE_CONFIG_DIR in the
+# scratch home, from its project folder, and without the variables that tie a process to the session running this
+# script (CLAUDECODE, CLAUDE_PID, CLAUDE_EFFORT, CLAUDE_CODE_*), as probe-session-skills.sh starts its session, and with
+# the XDG folders and TMPDIR in the scratch home (Claude Code 2.1.337 keeps its temporary files in $TMPDIR/claude-UID,
+# and its UID is 0 under unshare -rn: without TMPDIR they would go to /tmp/claude-0, which the exit does not delete):
+# 1. Claude Code lists the 15 plugins, and check-plugin-list.sh steady passes on that list;
+# 2. plugin-guard's hook, run by its linked path, ends with status 0 and prints nothing; ten more runs are timed, and
+#    their times go to $P2/guard-cost.txt, which must not exist;
+# 3. with one install record of another marketplace planted in the scratch home's installed_plugins.json, the list
+#    holds it (if not, COULD NOT RUN), the hook prints one systemMessage that names it and no path of the scratch home,
+#    and steady fails on it;
+# 4. Claude Code itself runs the hook at a session's start: claude --init-only (its Setup and SessionStart hooks, then
+#    exit; no model call) writes a debug log that holds the hook's message with the plant (if not, COULD NOT RUN), and
+#    none once the plant is removed.
+# Outcomes as the scripts': PASS 0, FAIL 1, COULD NOT RUN 2.
+set -u
+export LC_ALL=C
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+P2=$M/reference/phase-2
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+N=$P2/declared-plugins.txt
+COST=$P2/guard-cost.txt
+H=$M/work/p2-guard-home
+cnr() { echo "COULD NOT RUN: $*"; exit 2; }
+problems=0
+wrong() { echo "WRONG: $*"; problems=$((problems + 1)); }
+[ -r "$N" ] || cnr "cannot read $N"
+[ ! -e "$COST" ] || cnr "$COST exists already"
+mkdir "$H" || cnr "cannot make $H (does it exist already?)"
+trap 'rm -rf "${H:?}"' EXIT
+REV=$(git -C "$R" rev-parse --verify HEAD) || cnr "git rev-parse HEAD failed in $R"
+G=$(nix build --no-link --print-out-paths "git+file://$R?rev=$REV#homeConfigurations.fcaddet.activationPackage" </dev/null 2>"$H/build.err") \
+  || { tail -n 20 "$H/build.err" | sed 's/^/    /'; cnr "cannot build fcaddet's generation at $REV"; }
+S=$G/home-files/.claude/skills
+ls "$S" | cmp -s - "$N" || cnr "the plugins linked in $S are not the names of $N"
+mkdir -p "$H/.claude/skills" "$H/project" "$H/tmp" || cnr "cannot make the scratch home's folders"
+while IFS= read -r n; do ln -s "$S/$n" "$H/.claude/skills/$n" || cnr "cannot link $n"; done <"$N"
+hook=$H/.claude/skills/plugin-guard/hooks/session-start
+[ -x "$hook" ] || cnr "no hook at $hook"
+JQ=$(nix shell --inputs-from "$R" nixpkgs#jq -c sh -c 'command -v jq' </dev/null 2>/dev/null) && [ -x "$JQ" ] || cnr "cannot get jq"
+unset_args=() left_out=()
+for v in $(compgen -e); do
+  case $v in CLAUDECODE | CLAUDE_PID | CLAUDE_EFFORT | CLAUDE_CODE_*) unset_args+=(-u "$v"); left_out+=("$v") ;; esac
+done
+echo "runs without: ${left_out[*]:-nothing}"
+# run CMD...: CMD in the scratch home, from its project folder, with no network; the XDG folders and TMPDIR are the
+# scratch home's too, so that nothing is written in the user's own folders or in /tmp.
+run() {
+  (cd "$H/project" && env "${unset_args[@]}" HOME="$H" CLAUDE_CONFIG_DIR="$H/.claude" XDG_CONFIG_HOME="$H/.config" \
+    XDG_CACHE_HOME="$H/.cache" XDG_DATA_HOME="$H/.local/share" XDG_STATE_HOME="$H/.local/state" TMPDIR="$H/tmp" unshare -rn "$@")
+}
+# steady OUT: check-plugin-list.sh steady on the scratch home's list, Claude Code's folder and jq's first on PATH.
+steady() { run env PATH="$CC/bin:${JQ%/*}:$PATH" "$R/scripts/check-plugin-list.sh" steady "$N" >"$1" 2>&1; }
+# list OUT: the scratch home's plugin list. Each run of Claude Code has 120 s (status 124 past that).
+list() { run timeout 120 "$CC/bin/claude" plugin list --json >"$1" 2>"$1.err" </dev/null || { sed 's/^/    /' "$1.err"; cnr "claude plugin list --json failed, its stderr above (status 124 when it took over 120 s)"; }; }
+said() { "$JQ" -r '.systemMessage? // empty' "$1" 2>/dev/null | head -c 600; }
+messages='plugin-guard: (Claude Code lists|could not run|it cannot write)'
+want="planted@planted-marketplace (user scope): a marketplace plugin outside decision 8's check"
+
+# 1. The list, and steady on it.
+list "$H/list.json"
+rows=$("$JQ" -r '[.[] | select((.id | type) == "string" and (.id | endswith("@skills-dir"))) | .id | sub("@skills-dir$"; "")] | sort | .[]' "$H/list.json" | paste -sd ' ') \
+  || cnr "jq cannot read the list"
+echo "skills-directory rows: $rows"
+if [ "$rows" = "$(paste -sd ' ' "$N")" ]; then echo "ok: the list holds the plugins of $N"; else wrong "the list's skills-directory rows are not the plugins of $N"; fi
+steady "$H/steady.out"; st=$?
+sed 's/^/    /' "$H/steady.out"
+if [ "$st" -eq 0 ]; then echo "ok: steady passes"; else wrong "steady ended with status $st"; fi
+
+# 2. The hook: silent, then ten timed runs.
+run "$hook" >"$H/hook.out" 2>"$H/hook.err" </dev/null; st=$?
+if [ "$st" -eq 0 ] && [ ! -s "$H/hook.out" ] && [ ! -s "$H/hook.err" ]; then
+  echo "ok: the hook ends with status 0 and prints nothing"
+else
+  wrong "the hook ended with status $st, its message: $(said "$H/hook.out"), stderr: $(head -c 300 "$H/hook.err")"
+fi
+TIMEFORMAT=%R
+for i in 1 2 3 4 5 6 7 8 9 10; do { time run "$hook" >/dev/null 2>&1 </dev/null; } 2>>"$H/times"; done
+[ "$(grep -cE '^[0-9]+\.[0-9]+$' "$H/times")" -eq 10 ] || cnr "the ten times could not be read: $(paste -sd ' ' "$H/times")"
+max=$(sort -n "$H/times" | tail -n 1)
+echo "plugin-guard's hook, run by its linked path in a scratch home under unshare -rn, at $REV, on $(date -Is): $(paste -sd ' ' "$H/times") s; the longest $max s" >"$COST" \
+  || cnr "cannot write $COST"
+cat "$COST"
+if awk -v m="$max" 'BEGIN { exit !(m < 4) }'; then echo "ok: each run took under 4 s, half the hook's time limit"; else wrong "a run of the hook took $max s, half its time limit or more"; fi
+
+# 3. One planted install record of another marketplace.
+{ mkdir -p "$H/planted/.claude-plugin" "$H/.claude/plugins" \
+  && printf '{"name": "planted", "version": "1.0.0", "description": "planted by Task 5b, step 10"}\n' >"$H/planted/.claude-plugin/plugin.json" \
+  && "$JQ" -n --arg p "$H/planted" '{version: 2, plugins: {"planted@planted-marketplace": [{scope: "user", installPath: $p, version: "1.0.0", installedAt: "2026-12-16T00:00:00.000Z"}]}}' \
+    >"$H/.claude/plugins/installed_plugins.json"; } || cnr "cannot plant the install record"
+list "$H/list-plant.json"
+"$JQ" -e 'any(.[]; .id == "planted@planted-marketplace" and .scope == "user")' "$H/list-plant.json" >/dev/null \
+  || cnr "the list does not hold the planted record, so nothing below could show the hook's warning"
+echo "ok: the list holds planted@planted-marketplace (user scope)"
+run "$hook" >"$H/hook-plant.out" 2>"$H/hook-plant.err" </dev/null; st=$?
+if [ "$st" -ne 0 ] || [ -s "$H/hook-plant.err" ]; then
+  wrong "with the plant, the hook ended with status $st, stderr: $(head -c 300 "$H/hook-plant.err")"
+elif [ "$(wc -l <"$H/hook-plant.out")" -ne 1 ] || ! "$JQ" -e -s --arg w "$want" --arg h "$H" \
+  'length == 1 and (.[0] | type == "object" and keys == ["systemMessage"] and (.systemMessage | startswith("plugin-guard: Claude Code lists a plugin outside") and contains($w) and (contains($h) | not)))' \
+  "$H/hook-plant.out" >/dev/null 2>&1; then
+  wrong "with the plant, the hook printed: $(head -c 600 "$H/hook-plant.out")"
+else
+  echo "ok: with the plant, the hook prints one systemMessage: $(said "$H/hook-plant.out")"
+fi
+steady "$H/steady-plant.out"; st=$?
+sed 's/^/    /' "$H/steady-plant.out"
+if [ "$st" -eq 1 ] && grep -qxF "WRONG: $want" "$H/steady-plant.out"; then echo "ok: steady fails on the plant, naming it"; else wrong "steady ended with status $st on the plant, without the line WRONG: $want"; fi
+
+# 4. Claude Code runs the hook at a session's start, with the plant, then without it (status 124: a run took over 120 s).
+run timeout 120 "$CC/bin/claude" --init-only --debug-file "$H/init-plant.log" >"$H/init-plant.out" 2>&1 </dev/null; st=$?
+n=$(grep -cE "$messages" "$H/init-plant.log" 2>/dev/null) || n=0
+echo "claude --init-only with the plant: status $st; lines of its debug log with plugin-guard's message: $n"
+if [ "$n" -eq 0 ]; then
+  echo "    the debug log's lines that name plugin-guard:"; grep -n 'plugin-guard' "$H/init-plant.log" 2>/dev/null | head -n 20 | cut -c1-300 | sed 's/^/    /'
+  echo "    the run's output:"; head -n 20 "$H/init-plant.out" | cut -c1-300 | sed 's/^/    /'
+  cnr "the debug log of claude --init-only with the plant holds no message of plugin-guard, so it cannot show whether Claude Code runs the hook"
+fi
+grep -m 1 -E "$messages" "$H/init-plant.log" | grep -qF "$want" && echo "ok: with the plant, Claude Code ran the hook at the session's start, and its message names the plant" \
+  || wrong "with the plant, the debug log's message of plugin-guard does not name the plant: $(grep -m 1 -E "$messages" "$H/init-plant.log" | cut -c1-600)"
+rm -r "$H/.claude/plugins" "$H/planted" || cnr "cannot remove the plant"
+list "$H/list-clean.json"
+"$JQ" -e 'any(.[]; .id == "planted@planted-marketplace") | not' "$H/list-clean.json" >/dev/null || cnr "the list still holds the plant after its removal"
+run timeout 120 "$CC/bin/claude" --init-only --debug-file "$H/init-clean.log" >"$H/init-clean.out" 2>&1 </dev/null; st=$?
+echo "claude --init-only without the plant: status $st"
+[ -s "$H/init-clean.log" ] || cnr "claude --init-only without the plant wrote no debug log"
+if grep -qE "$messages" "$H/init-clean.log"; then
+  wrong "without the plant, the debug log holds: $(grep -m 3 -E "$messages" "$H/init-clean.log" | cut -c1-300)"
+else
+  echo "ok: without the plant, the debug log holds no message of plugin-guard"
+fi
+
+if [ -d "$H/tmp/claude-0" ]; then echo "Claude Code's temporary folder was in the scratch home"; else echo "no temporary folder of Claude Code in the scratch home"; fi
+if [ "$problems" -eq 0 ]; then
+  echo "PASS: plugin-guard at run time: Claude Code lists the 15 plugins, steady passes on them, the hook is silent and names a planted marketplace plugin, and Claude Code runs it at a session's start"
+  exit 0
+fi
+echo "FAIL: $problems problem(s) with plugin-guard at run time"
+exit 1
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+chmod 755 "$M/work/p2-guard-runtime.sh"; bash -n "$M/work/p2-guard-runtime.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: plugin-guard at run time in a scratch home, timed runs of its hook" --eta 5 --uses cpu,gpu -- "$R/scripts/run-check.sh" "$L" "plugin-guard at run time, in a scratch home: the 15 plugins listed, the hook silent, a planted plugin named, the hook run by Claude Code at a session's start" -- "$M/work/p2-guard-runtime.sh"
+```
+Run the last command with Bash `run_in_background: true` (timed runs take both locks). Then:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+rm "$M/work/p2-guard-runtime.sh"; ls -d "$M/work/p2-guard-home" 2>&1
+```
+Expected:
+1. `syntax ok`.
+2. "runs without: …", the names of the variables left out (never their values); "skills-directory rows: …" with the 15 names, and "ok: the list holds the plugins of …/declared-plugins.txt"; `steady`'s PASS, indented, then "ok: steady passes".
+3. "ok: the hook ends with status 0 and prints nothing"; the line of `$P2/guard-cost.txt` with ten times and the longest; "ok: each run took under 4 s, half the hook's time limit".
+4. "ok: the list holds planted@planted-marketplace (user scope)"; "ok: with the plant, the hook prints one systemMessage: plugin-guard: Claude Code lists a plugin outside dothome's decision 8 check, or one of dothome's plugins is not loaded: planted@planted-marketplace (user scope): a marketplace plugin outside decision 8's check. The same lines: dothome's scripts/check-plugin-list.sh steady."; `steady`'s indented WRONG line for the plant and its FAIL, then "ok: steady fails on the plant, naming it".
+5. "claude --init-only with the plant: status S; lines of its debug log with plugin-guard's message: n", n at least 1; "ok: with the plant, Claude Code ran the hook at the session's start, and its message names the plant"; "claude --init-only without the plant: status S"; "ok: without the plant, the debug log holds no message of plugin-guard".
+6. One of "Claude Code's temporary folder was in the scratch home" and "no temporary folder of Claude Code in the scratch home", which only informs; then PASS "plugin-guard at run time: …", and `heavy-job: done, status 0`; then `ls` says there is no such file or folder.
+
+The planner could not run this script (it may not run Claude Code); it ran a copy in scratch with a stand-in for claude, and with a copy of the built plugin-guard whose hook runs that stand-in, so that no real Claude Code ran. With a stand-in that lists the linked plugins and the planted record and runs the hook for `--init-only`, it passed. With one whose `--init-only` does not run the hook, it ended with COULD NOT RUN at part 4; with one that lists a marketplace plugin of a project at every call, FAIL with 3 problems; with one that ignores the planted record, COULD NOT RUN at part 3. The lead of this work then ran it under Claude Code 2.1.337 on 2026-12-16, at about 11:53, in scratch: the script of an earlier form of this step, which did not yet set TMPDIR, with only R and M changed to scratch folders and TMPDIR set to a scratch folder, on the planner's scratch clone at that form's plugin-guard commit, whose plugin-guard files and test differ from this plan's only in the hook's time-limit line, comment and message, `rows.jq`'s comment on synced plugins, and the test's texts of the time limit and its case slow (with comments of `claude-code.nix` and `claude-code/check-plugin-programs.sh`). PASS at all four parts: the 15 skills-directory rows, and `steady`'s PASS on the list's 20 rows; the hook silent, its ten runs 0.135 to 0.142 s; the plant listed, the hook's one systemMessage naming it with no path, and `steady` failing on it with the one WRONG line; `claude --init-only` with the plant, status 0 and 3 lines of its debug log with the hook's message, and without the plant, status 0 and none.
+
+A FAIL stops the work and goes to the user (rule 3) with its lines. A COULD NOT RUN goes to the user too. At part 3, it means that Claude Code 2.1.337 did not list a record of that form, so the hook's warning about a marketplace plugin rests on the test's stand-ins alone. At part 4, it means that the debug log of `--init-only` did not show the hook's message: the hook may not run there (without a credential, for example), or the log may not hold hook output in that form, and its lines that name plugin-guard are printed. The user then decides whether the first new session after the switch (Task 14, steps 1 and 3) is the check, or whether this step is revised. In every case the scratch home is deleted at the script's exit, and `$P2/guard-cost.txt`, written at part 2, stays.
+
+- [ ] **Step 11: Review (rule 12), report to the user, and go on to Task 6**
+
+This review covers steps 5 to 10: their lines of `$L`, the outputs of steps 5, 7, 7a, 9 and 10, and `git show` of the plugin-guard commit (step 8). The test commit had its own review at step 4a. Its findings are handled as rule 12 says; a fix commit carries the line `Phase-2-undo: keep` and keeps to plugin-guard's files, as this task's introduction says. The report gives the hook's times from `$P2/guard-cost.txt` as what they are, its times in a scratch home that holds the 15 plugins and nothing else, and never as its cost in the user's home, where `claude plugin list --json` alone took 0.57 to 0.63 s (this task's introduction); that cost is measured after the switch, at Task 14, step 1, whose times become that file's second line, and Task 14's report gives them.
 
 ### Task 6: Update the three plugin inputs (spec item 1)
 
@@ -3198,22 +5010,22 @@ Expected:
 3. The message, with the three `INPUT REV` lines.
 4. Nothing between the porcelain command after the commit and `porcelain-end`.
 
-- [ ] **Step 2: Both standalone configurations evaluate, with the same 14 plugins**
+- [ ] **Step 2: Both standalone configurations evaluate, with the same 15 plugins**
 
 Both evaluations name the commit step 1 made (`?rev=` of `HEAD`, read once), so they read the committed lock whatever the working tree holds.
 ```bash
-R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; D=$M/reference/declared-plugins.txt
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 REV=$(git -C "$R" rev-parse --verify HEAD) || { echo "COULD NOT RUN: git rev-parse HEAD failed in $R"; exit 2; }
 "$R/scripts/run-check.sh" "$L" "item 3: fcaddet evaluates with the updated plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R?rev=$REV#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/work/p2-declared-fcaddet.txt"
 "$R/scripts/run-check.sh" "$L" "item 3: f_caddet evaluates with the updated plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R?rev=$REV#homeConfigurations.f_caddet.config" "$CC" --names-out "$M/work/p2-declared-f_caddet.txt"
-cmp "$D" "$M/work/p2-declared-fcaddet.txt" && cmp "$D" "$M/work/p2-declared-f_caddet.txt" && echo "the same 14 names"
+cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-fcaddet.txt" && cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-f_caddet.txt" && echo "the same 15 names"
 ```
-Expected: PASS, PASS, then "the same 14 names".
+Expected: PASS, PASS, then "the same 15 names": phase 1's 14 and plugin-guard (`$P2/declared-plugins.txt`, Task 5b, step 7).
 
 - [ ] **Step 3: The line-1 patch test and decision 8's check test, on the new revision (heavy, in the background)**
 
-Both tests read the lock from the working tree (getFlake with no `?rev=`, phase 1 Task 7b). Step 1 committed it and left the tree clean, so that is the committed lock: the patch test patches the new revision's listed files, and the check test builds the 14 new plugins from its own list, as phase 1's Task 8 declared them, then its plants. That list holds security-guidance as upstream wrote it, and keeps it after Task 9c: from Task 9c on, the check test no longer builds the 14 as the module declares them. Task 9c, step 3b shows that the patched security-guidance goes through decision 8's check.
+Both tests read the lock from the working tree (getFlake with no `?rev=`, phase 1 Task 7b). Step 1 committed it and left the tree clean, so that is the committed lock: the patch test patches the new revision's listed files, and the check test builds the 15 plugins as `claude-code/plugins.nix` gives them, the file the module reads, then its plants: the 14 at the new revisions, security-guidance among them still as upstream wrote it (Task 9c gives it its patched derivation), and plugin-guard (Task 5b). Task 9c, step 3b shows that the patched security-guidance goes through decision 8's check.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
 /home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
@@ -3222,9 +5034,9 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 Run the second command with Bash `run_in_background: true`, and wait for its notification. Then the check test, the same way:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check test on the updated revision (73 small builds)" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 3: decision 8's check test on the updated revision" -- "$R/scripts/test-plugin-programs.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check test on the updated revision (74 small builds)" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 3: decision 8's check test on the updated revision" -- "$R/scripts/test-plugin-programs.sh"
 ```
-Expected, for each: PASS, and `heavy-job: done, status 0`. The check test's PASS names the 14 plugins passed and the 59 plants refused (phase 1, Task 7b). Task 9 starts only when Task 7, step 5 found no break, or once this plan is revised for the user's decisions, so both are expected to pass.
+Expected, for each: PASS, and `heavy-job: done, status 0`. The check test's PASS names the 15 plugins passed, plugin-guard among them, and the 59 plants refused (phase 1, Task 7b). Task 9 starts only when Task 7, step 5 found no break, or once this plan is revised for the user's decisions, so both are expected to pass.
 
 - [ ] **Step 4: Review (rule 12), report to the user, and go on to Task 9a**
 
@@ -4012,7 +5824,10 @@ Expected:
 # could not run. Else a section that could not run gives COULD NOT RUN, naming each such section; else PASS. A wrong
 # usage, a missing input named above, or no jq stops the check at once, before any section, with COULD NOT RUN.
 # Printed, not judged: the review's entry (its line, level, event, outcome and status code), the review's figures, the
-# plugin's log lines, and the inner reviewer's transcripts.
+# plugin's log lines, what the inner reviewer's transcripts show (the plugins their listings name, and the commands of
+# their SessionStart hook entries; none of the 15 linked plugins is expected there), and the lines of debug.txt and of
+# a debug.1.txt that end plugin-guard's SessionStart hook, whatever the end (spec step 2 item 5). A record that finds
+# nothing says so, and that fails nothing.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 problems=0
@@ -4143,15 +5958,64 @@ section_4
 # Recorded, not judged.
 echo "recorded:"
 { grep -i -E 'agentic|commit review' "$dir/sg-log.txt" 2>/dev/null || true; } | tail -n 20 | sed 's/^/    log: /'
+# The inner reviewer's transcripts (spec step 2 item 5). security-guidance starts the inner reviewer with no setting
+# sources and only the tools Read, Grep and Glob, so it is expected to load none of the 15 linked plugins (trials with
+# Claude Code 2.1.337), and its transcript could name none even if they loaded: Claude Code writes a skill listing only
+# for a session with the Skill tool, and an agent listing only for one with the Agent tool. What the transcripts show
+# is recorded all the same, each part "none" when empty. A listing names a plugin through its skills and commands (the
+# "names" of a skill listing) and its agents (the "addedTypes" of an agent listing), each as PLUGIN:NAME; a name with
+# no colon is not a plugin's. The entry of a hook run at startup that prints something holds the command as its
+# hooks.json gives it (explanatory-output-style's prints at every start); an entry of another hook may hold a label
+# such as "command hook 2" in its place. No debug log is written for the inner reviewer, so a plugin that loaded there
+# with no hook that prints would leave no trace.
 if [ -n "$t" ]; then
   find "$(dirname "$t")" -maxdepth 1 -type f -name '*.jsonl' -newer "$dir/head.before" ! -name "$sid.jsonl" >"$WORK/inner" || true
   echo "    inner reviewer transcripts kept: $(wc -l <"$WORK/inner")"
   while IFS= read -r f; do
-    echo "    $f: lines with skill_listing $(grep -c -F 'skill_listing' "$f" || true), with superpowers: $(grep -c -F 'superpowers:' "$f" || true), with huggingface-skills: $(grep -c -F 'huggingface-skills:' "$f" || true)"
-    { jq -r '.. | objects | .hookName? // empty' "$f" 2>/dev/null || true; } | LC_ALL=C sort -u | sed 's/^/        hook: /'
+    n_skill=$({ jq -R -r 'fromjson? | .. | objects | select(.type? == "skill_listing") | .type' "$f" 2>/dev/null || true; } | wc -l)
+    n_agent=$({ jq -R -r 'fromjson? | .. | objects | select(.type? == "agent_listing_delta") | .type' "$f" 2>/dev/null || true; } | wc -l)
+    named=$({ jq -R -r 'fromjson? | .. | objects
+      | if .type? == "skill_listing" then .names[]? elif .type? == "agent_listing_delta" then .addedTypes[]? else empty end
+      | strings | select(test("^[^:]+:.")) | sub(":.*"; "")' "$f" 2>/dev/null || true; } | LC_ALL=C sort -u | paste -s -d ' ')
+    echo "    $f: skill listings $n_skill, agent listings $n_agent, plugins they name: ${named:-none}"
+    { jq -R -r 'fromjson? | .. | objects | .hookName? // empty' "$f" 2>/dev/null || true; } | LC_ALL=C sort -u | sed 's/^/        hook: /'
+    { jq -R -r 'fromjson? | .. | objects | select(.hookEvent? == "SessionStart") | .command? // empty | strings' "$f" 2>/dev/null \
+      || true; } | LC_ALL=C sort -u >"$WORK/commands"
+    if [ -s "$WORK/commands" ]; then
+      sed 's/^/        SessionStart hook command: /' "$WORK/commands"
+    else
+      echo "        SessionStart hook command: none"
+    fi
   done <"$WORK/inner"
 else
   echo "    inner reviewer transcripts: not looked for, since section 3 found no transcript of the session"
+fi
+# plugin-guard, from the commit session's own debug log (spec step 2 item 5): the commit session loads plugin-guard as
+# a normal session does, and what is recorded is that it loaded it, and how each start of its SessionStart hook
+# ended. The hook prints nothing when all is well, which leaves no entry in a transcript. But the debug log has, for
+# each command hook that ends, one that prints nothing included, the message "Hooks: SessionStart:startup [COMMAND]
+# (plugin ID) END (Mms)" (plan fact 11), the same for every plugin, so any ID that starts with "plugin-guard@" is
+# taken (measured: "@skills-dir" for a plugin in ~/.claude/skills, where dothome links its plugins, and "@inline" for
+# one given by --plugin-dir). The event is not matched: plugin-guard has only a SessionStart hook, so a line of that
+# message that names its ID is the end of that hook. "Hooks: " is: it leaves out a warning that names the plugin
+# too, "… Hooks not running: SessionStart (plugin ID), …" (read in the program at byte 363548058, not seen in a
+# log). Any END is taken, so that an end a later Claude Code adds is printed, not missed; in 2.1.337 END is
+# "finished with status N", or in its place "cancelled", "timed out after Nms", "moved to the background", "not run"
+# or "failed to start" (fact 11, read in the program, not run). Each is printed as it is, and none is judged. The
+# older part of a rotated log, debug.1.txt, is read first: a session's start is at the start of its log. Each end
+# is printed after its rank in that order, "end N: ", so that the order shows.
+: >"$WORK/guard"
+for f in "$dir/debug.1.txt" "$dir/debug.txt"; do
+  [ -e "$f" ] || continue
+  if [ ! -r "$f" ]; then echo "    plugin-guard: ${f##*/} cannot be read"; continue; fi
+  { grep -n -E 'Hooks: .*\(plugin plugin-guard@[^)]*\)' "$f" || true; } \
+    | sed -E "s|^([0-9]+):|${f##*/} line \1: |" >>"$WORK/guard"
+done
+echo "    plugin-guard, in the commit session's debug log: $(wc -l <"$WORK/guard") end(s) of its SessionStart hook"
+if [ -s "$WORK/guard" ]; then
+  awk 'NR <= 20 { printf "        end %d: %s\n", NR, $0 }' "$WORK/guard"
+else
+  echo "        no line names an end of plugin-guard's hook: the session did not load it or did not start its hook, or the log gives it in another form, or hid, dropped or rotated out its lines"
 fi
 
 # The verdict, as the header says: FAIL on any problem found; else COULD NOT RUN if a section could not run; else PASS.
@@ -4224,18 +6088,31 @@ echo "made $d: repo/ with the commit Start, and app.py not committed"
 #               review's findings never reached Claude
 #   dropped     in place of the review's result, the log's note that it did not write a line
 #   drain-off   no result of the review, and the log's notice that the lines queued at exit are dropped
-#   rotated     no result of the review in debug.txt, and a debug.1.txt next to it (a rotation; the check does not
-#               read debug.1.txt, so what it holds does not matter)
+#   rotated     no result of the review in debug.txt, and a debug.1.txt next to it (a rotation): section 1 does not
+#               read debug.1.txt; the record of plugin-guard reads it, and finds an end of plugin-guard's hook there,
+#               with another text after the @ (inline, as for a plugin given by --plugin-dir), and a later end in
+#               debug.txt, so that the order of the record shows
 #   hidden-old-text  as hidden, and the transcript also holds an old text: section 1 cannot run and section 3 finds
 #               a problem, so the verdict is FAIL
 #   lost        as noresult, but the findings reached Claude (the framing is in the transcript): the log lost the
 #               review's entry without a note, so section 1 alone is WRONG
+#   no-guard    as ok, but no line of the debug log names plugin-guard: the record says so, and the verdict is PASS
+#   no-debug    as ok, but without debug.txt: the check cannot run
+#   bare-inner  as ok, but the inner reviewer's transcript has no listing and no SessionStart hook entry, only a tool
+#               hook's: the record says so, and the verdict is PASS
+#   guard-timeout  as ok, but plugin-guard's SessionStart hook timed out (that end's form read in the program, not
+#               run): the record prints that end, and the verdict is PASS
+#   guard-ends  as ok, then four more ends of plugin-guard's SessionStart hook, at later starts of the session, one for
+#               each other end Claude Code logs (their forms read in the program, not run): the record prints all
+#               five, and the verdict is PASS
 # debug.txt is written as Claude Code writes it (plan fact 11): one entry per line, a message of several lines stored
-# as one JSON string; the review's result has the error form, since a review that finds something exits 2.
+# as one JSON string; the review's result has the error form, since a review that finds something exits 2. The lines
+# that name plugin-guard (guard_entries) come after the other entries, so that the line numbers the other controls name
+# stay as they are; in a real log they are at the session's start.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: p2-review-fixture.sh DIR SESSION_ID VARIANT" >&2; exit 2; }
 d=$1 sid=$2 v=$3
-case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden | noresult | dropped | drain-off | rotated | hidden-old-text | lost) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
+case $v in ok | no-control | fallback | none-dump | old-text | fixed | hidden | noresult | dropped | drain-off | rotated | hidden-old-text | lost | no-guard | no-debug | bare-inner | guard-timeout | guard-ends) ;; *) echo "unknown variant $v" >&2; exit 2 ;; esac
 "$(dirname "$0")/p2-make-review-repo.sh" "$d"
 r=$d/repo
 printf 'Avoid: subprocess.run(cmd, shell=True)\n' >>"$r/notes.md"
@@ -4256,6 +6133,25 @@ entry() {
   fi
   printf '%s [%s] %s\n' "$t" "$lv" "$m"
 }
+# guard_entries SUFFIX END: the lines a session's debug log holds for plugin-guard, in the forms measured on 2026-12-16
+# with Claude Code 2.1.337 for a plugin in ~/.claude/skills, where dothome links its plugins (SUFFIX skills-dir; a
+# plugin given by --plugin-dir has inline), with END as the end of its SessionStart hook (the measured form "finished
+# with status N (Mms)", or another end of fact 11, read in the program, not run), among lines the record must not
+# take: plugin-guard's lines other than the end of its hook, and the ends of the hooks of superpowers and of
+# plugin-guardian, whose name starts as plugin-guard's does. Last, after the lines the controls cite, a warning that
+# names plugin-guard with no "Hooks: ", "… Hooks not running: SessionStart (plugin plugin-guard@SUFFIX), …": a form
+# read in the program (byte 363548058, passed with the level "warn"), not seen in a log, kept so that the record's
+# "Hooks: " can be seen to leave it out.
+guard_entries() {
+  local s=$1 e=$2 p=/fixture/skills
+  entry 2026-12-13T10:01:03.000Z DEBUG "Read hooks.json for plugin plugin-guard (enabled=true): $p/plugin-guard/hooks/hooks.json"
+  entry 2026-12-13T10:01:03.010Z DEBUG 'Loading hooks from plugin: plugin-guard'
+  entry 2026-12-13T10:01:03.020Z DEBUG 'Checking plugin plugin-guard: skillsPath=none, skillsPaths=0 paths'
+  entry 2026-12-13T10:01:03.500Z DEBUG "Hooks: SessionStart:startup [$p/superpowers/hooks/session-start] (plugin superpowers@$s) finished with status 0 (40ms)"
+  entry 2026-12-13T10:01:03.550Z DEBUG "Hooks: SessionStart:startup [$p/plugin-guardian/hooks/session-start] (plugin plugin-guardian@$s) finished with status 0 (9ms)"
+  entry 2026-12-13T10:01:03.600Z DEBUG "Hooks: SessionStart:startup [$p/plugin-guard/hooks/session-start] (plugin plugin-guard@$s) $e"
+  entry 2026-12-13T10:01:03.700Z WARN "Your mods and hooks, including their checks on tool calls, are off because this session can't read your organization's settings. Hooks not running: SessionStart (plugin plugin-guard@$s), SessionStart (plugin superpowers@$s)."
+}
 if [ "$v" = fallback ]; then agentic='"agentic": false, "agentic_fallback": 2'; else agentic='"agentic": true'; fi
 {
   if [ "$v" = drain-off ]; then
@@ -4272,10 +6168,27 @@ if [ "$v" = fallback ]; then agentic='"agentic": false, "agentic_fallback": 2'; 
     noresult | lost | drain-off | rotated) ;;
     *) entry 2026-12-13T10:01:02.000Z ERROR 'Hook PostToolUse:Bash (PostToolUse) error: status code 2' 'stdout:' "{\"metrics\": {$agentic, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}" 'stderr:' 'app.py:11: command injection' ;;
   esac
+  case $v in
+    no-guard) ;;
+    rotated) entry 2026-12-13T10:09:00.000Z DEBUG 'Hooks: SessionStart:resume [/fixture/skills/plugin-guard/hooks/session-start] (plugin plugin-guard@skills-dir) finished with status 0 (11ms)' ;;
+    guard-timeout) guard_entries skills-dir 'timed out after 10000ms (10004ms)' ;;
+    *) guard_entries skills-dir 'finished with status 0 (12ms)' ;;
+  esac
+  if [ "$v" = guard-ends ]; then
+    g='[/fixture/skills/plugin-guard/hooks/session-start] (plugin plugin-guard@skills-dir)'
+    entry 2026-12-13T10:05:00.000Z DEBUG "Hooks: SessionStart:compact $g cancelled (3ms)"
+    entry 2026-12-13T10:06:00.000Z DEBUG "Hooks: SessionStart:clear $g moved to the background (2ms)"
+    entry 2026-12-13T10:07:00.000Z DEBUG "Hooks: SessionStart:resume $g not run (0ms)"
+    entry 2026-12-13T10:08:00.000Z DEBUG "Hooks: SessionStart:compact $g failed to start (1ms)"
+  fi
 } >"$d/debug.txt"
 if [ "$v" = rotated ]; then
-  entry 2026-12-13T09:59:00.000Z DEBUG 'Hooks: Checking first line for async: {"continue": true}' >"$d/debug.1.txt"
+  {
+    entry 2026-12-13T09:59:00.000Z DEBUG 'Hooks: Checking first line for async: {"continue": true}'
+    guard_entries inline 'finished with status 0 (12ms)'
+  } >"$d/debug.1.txt"
 fi
+if [ "$v" = no-debug ]; then rm "$d/debug.txt"; fi
 if [ "$v" = none-dump ]; then structured='<none>'; else structured='{"findings": [{"file": "app.py", "line": 11}]}'; fi
 printf 'cwd=%s\nturns=4\nsubtype=success\n---prompt---\nReview the commit.\n---structured---\n%s\n' "$r" "$structured" \
   >"$d/dump/inv-4242.txt"
@@ -4291,8 +6204,20 @@ mkdir -p "$p"
     printf '%s\n' '{"type":"attachment","content":"Address each, or briefly note why it does not apply."}'
   fi
 } >"$p/$sid.jsonl"
-printf '%s\n' '{"type":"attachment","attachment":{"type":"skill_listing","content":"- superpowers:writing-plans\n- huggingface-skills:hf-cli"}}' '{"hookName":"SessionStart:startup"}' \
-  >"$p/inner-1.jsonl"
+# The inner reviewer's transcript, in the forms of Claude Code 2.1.337: a skill listing and an agent listing, each with a
+# name that is not a plugin's (no colon); the entry of explanatory-output-style's SessionStart hook, which printed; and
+# a tool hook's entry, whose command is a label (bare-inner has only this one). The real inner reviewer is expected to
+# have no listing and no SessionStart hook entry (spec step 2 item 5), as in bare-inner; ok has them so that the
+# record can be seen to name what a transcript shows.
+listing='{"type":"attachment","attachment":{"type":"skill_listing","content":"- superpowers:writing-plans\n- code-review:code-review\n- huggingface-skills:hf-cli\n- local-skill","names":["superpowers:writing-plans","code-review:code-review","huggingface-skills:hf-cli","local-skill"],"skillCount":4,"isInitial":true}}'
+agents='{"type":"attachment","attachment":{"type":"agent_listing_delta","addedTypes":["code-simplifier:code-simplifier","general-purpose"],"addedLines":["- code-simplifier:code-simplifier","- general-purpose"],"isInitial":true}}'
+start='{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:startup","toolUseID":"SessionStart","hookEvent":"SessionStart","content":"","stdout":"explanatory","exitCode":0,"command":"bash \"${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh\"","durationMs":40}}'
+tool='{"type":"attachment","attachment":{"type":"hook_success","hookName":"PreToolUse:Read","toolUseID":"toolu_1","hookEvent":"PreToolUse","content":"","exitCode":0,"command":"command hook 2","durationMs":5}}'
+if [ "$v" = bare-inner ]; then
+  printf '%s\n' "$tool" >"$p/inner-1.jsonl"
+else
+  printf '%s\n' "$listing" "$agents" "$start" "$tool" >"$p/inner-1.jsonl"
+fi
 echo "fixture $v in $d, session $sid"
 ```
 Then the controls. The fixtures commit in scratch repositories through a script, before the switch.
@@ -4302,12 +6227,12 @@ C=$R/scripts/check-commit-review.sh; X=$M/work/p2-review-fixtures
 chmod 755 "$M/work/p2-make-review-repo.sh" "$M/work/p2-review-fixture.sh"
 bash -n "$M/work/p2-make-review-repo.sh" && bash -n "$M/work/p2-review-fixture.sh" && echo "syntax ok"
 mkdir "$X"
-for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped drain-off rotated hidden-old-text lost; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
+for v in ok no-control fallback none-dump old-text fixed hidden noresult dropped drain-off rotated hidden-old-text lost no-guard no-debug bare-inner guard-timeout guard-ends; do "$M/work/p2-review-fixture.sh" "$X/$v" p2-fixture-session "$v"; done
 cat "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/ok/debug.txt"
 "$R/scripts/lib/hook-metrics.py" "$X/hidden/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: hook-metrics.py cannot read a file that does not exist" --expect 2 --expect-text "hook-metrics: cannot read" -- "$R/scripts/lib/hook-metrics.py" "$X/no-such-file"
-"$R/scripts/run-check.sh" "$L" "control: check-commit-review passes on a stand-in of a good review" -- "$C" "$X/ok" p2-fixture-session --projects "$X/ok/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review passes on a stand-in of a good review, and records plugin-guard from its debug log" --expect 0 --expect-text "plugin-guard, in the commit session's debug log: 1 end(s) of its SessionStart hook" -- "$C" "$X/ok" p2-fixture-session --projects "$X/ok/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the Edit's pattern warning" --expect 2 --expect-text "control: no hook result in the success form with" -- "$C" "$X/no-control" p2-fixture-session --projects "$X/no-control/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a fallback" --expect 1 --expect-text "the commit review's metrics show no result of the agent" -- "$C" "$X/fallback" p2-fixture-session --projects "$X/fallback/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the investigation returned nothing" --expect 1 --expect-text "none of 1 investigation dump(s) has a structured result" -- "$C" "$X/none-dump" p2-fixture-session --projects "$X/none-dump/projects"
@@ -4323,21 +6248,31 @@ cat "$X/ok/debug.txt"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run when the log was rotated" --expect 2 --expect-text "and entries whose metrics cannot be read: debug.1.txt" -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails on a problem in section 3 while section 1 cannot run" --expect 1 --expect-text "the transcript holds the old text" -- "$C" "$X/hidden-old-text" p2-fixture-session --projects "$X/hidden-old-text/projects"
 "$R/scripts/run-check.sh" "$L" "control: check-commit-review fails when the log lost the review's entry without a note" --expect 1 --expect-text "or the log lost its entry without a note" -- "$C" "$X/lost" p2-fixture-session --projects "$X/lost/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review passes when no line of the debug log names plugin-guard, and says so" --expect 0 --expect-text "no line names an end of plugin-guard's hook" -- "$C" "$X/no-guard" p2-fixture-session --projects "$X/no-guard/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review records plugin-guard from the older part of a rotated log, read first" --expect 2 --expect-text "end 2: debug.txt line 4: " -- "$C" "$X/rotated" p2-fixture-session --projects "$X/rotated/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review cannot run without the commit session's debug log" --expect 2 --expect-text "COULD NOT RUN: no $X/no-debug/debug.txt" -- "$C" "$X/no-debug" p2-fixture-session --projects "$X/no-debug/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review records the plugins the inner reviewer's listings name" --expect 0 --expect-text "skill listings 1, agent listings 1, plugins they name: code-review code-simplifier huggingface-skills superpowers" -- "$C" "$X/ok" p2-fixture-session --projects "$X/ok/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review records the inner reviewer's SessionStart hook command" --expect 0 --expect-text 'SessionStart hook command: bash "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh"' -- "$C" "$X/ok" p2-fixture-session --projects "$X/ok/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review passes when the inner reviewer's transcript has no listing, and says so" --expect 0 --expect-text "skill listings 0, agent listings 0, plugins they name: none" -- "$C" "$X/bare-inner" p2-fixture-session --projects "$X/bare-inner/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review passes when the inner reviewer's transcript has no SessionStart hook entry, and says so" --expect 0 --expect-text "SessionStart hook command: none" -- "$C" "$X/bare-inner" p2-fixture-session --projects "$X/bare-inner/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review records a timed-out end of plugin-guard's hook, and passes" --expect 0 --expect-text "(plugin plugin-guard@skills-dir) timed out after 10000ms (10004ms)" -- "$C" "$X/guard-timeout" p2-fixture-session --projects "$X/guard-timeout/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review records every other end of plugin-guard's hook, and passes" --expect 0 --expect-text "plugin-guard, in the commit session's debug log: 5 end(s) of its SessionStart hook" -- "$C" "$X/guard-ends" p2-fixture-session --projects "$X/guard-ends/projects"
+"$R/scripts/run-check.sh" "$L" "control: check-commit-review prints every end of plugin-guard's hook, the last at line 15" --expect 0 --expect-text "debug.txt line 15: " -- "$C" "$X/guard-ends" p2-fixture-session --projects "$X/guard-ends/projects"
 rm -rf "$X"
 ```
 Expected:
-1. `syntax ok`, then thirteen "made …" and thirteen "fixture …" lines.
-2. The four entries of the good stand-in: the first as written; the next three each stored as one JSON string, the review's last, at level ERROR: `2026-12-13T10:01:02.000Z [ERROR] "Hook PostToolUse:Bash (PostToolUse) error: status code 2\nstdout:\n{\"metrics\": {\"agentic\": true, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}\nstderr:\napp.py:11: command injection"`.
-3. Two rows: `hook 3 DEBUG PostToolUse success - {"pattern_hits": 1, "pv": 20000, "rule_id": 7}` (the success form) and `hook 4 ERROR PostToolUse error 2 {"agentic": true, "pv": 20000, "race_winner": 1, "review_ms": 61000, "vulns_found": 1}` (the error form, its metrics read from the "stdout:" part, its stderr left out). The UserPromptSubmit result of line 2 has no metrics, and gives no row.
+1. `syntax ok`, then eighteen "made …" and eighteen "fixture …" lines.
+2. The eleven entries of the good stand-in: the first as written; the next three each stored as one JSON string, the review's, the fourth, at level ERROR: `2026-12-13T10:01:02.000Z [ERROR] "Hook PostToolUse:Bash (PostToolUse) error: status code 2\nstdout:\n{\"metrics\": {\"agentic\": true, \"pv\": 20000, \"race_winner\": 1, \"review_ms\": 61000, \"vulns_found\": 1}}\nstderr:\napp.py:11: command injection"`; then the seven entries of `guard_entries`, each as written: plugin-guard's "Read hooks.json for plugin plugin-guard …", "Loading hooks from plugin: plugin-guard" and "Checking plugin plugin-guard: …", then the ends of the SessionStart hooks of superpowers, of plugin-guardian and of plugin-guard (line 10), "(plugin plugin-guard@skills-dir) finished with status 0 (12ms)"; and last (line 11), at level WARN, "… Hooks not running: SessionStart (plugin plugin-guard@skills-dir), SessionStart (plugin superpowers@skills-dir).".
+3. Two rows: `hook 3 DEBUG PostToolUse success - {"pattern_hits": 1, "pv": 20000, "rule_id": 7}` (the success form) and `hook 4 ERROR PostToolUse error 2 {"agentic": true, "pv": 20000, "race_winner": 1, "review_ms": 61000, "vulns_found": 1}` (the error form, its metrics read from the "stdout:" part, its stderr left out). The UserPromptSubmit result of line 2 has no metrics, and gives no row; nor does any of the seven lines of `guard_entries`, which are not hook results in that form.
 4. `hook 3 DEBUG PostToolUse success - {…}` as above, then `hidden 4 ERROR`.
 5. "hook-metrics: cannot read …", then `as expected`.
-6. `ok`: PASS, after "hook result rows: 2", "control: 1 hook result(s) in the success form with the Edit's pattern warning", "    entry: line 4, level ERROR, PostToolUse error 2", the ok lines of sections 1 to 4, and the recorded lines (1 inner transcript, its counts 1, 1 and 1, and `hook: SessionStart:startup`).
+6. `ok`: PASS, after "hook result rows: 2", "control: 1 hook result(s) in the success form with the Edit's pattern warning", "    entry: line 4, level ERROR, PostToolUse error 2", the ok lines of sections 1 to 4, and the recorded lines: 1 inner transcript, "…/inner-1.jsonl: skill listings 1, agent listings 1, plugins they name: code-review code-simplifier huggingface-skills superpowers" (`local-skill` and `general-purpose`, which have no colon, left out), `hook: PreToolUse:Read`, `hook: SessionStart:startup`, and `SessionStart hook command: bash "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh"` alone (the tool hook's `command hook 2` left out); then "plugin-guard, in the commit session's debug log: 1 end(s) of its SessionStart hook" and "end 1: debug.txt line 10: …(plugin plugin-guard@skills-dir) finished with status 0 (12ms)", with no line of superpowers or plugin-guardian, nor plugin-guard's other lines, nor line 11's warning, which names plugin-guard with no "Hooks: ". Then `as expected`.
 7. `no-control`: "hook result rows: 1", then "COULD NOT RUN, section 1: control: no hook result in the success form with "pattern_hits" …"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: control: no hook result in the success form with "pattern_hits" …", then `as expected`.
 8. `fallback`: WRONG "the commit review's metrics show no result of the agent …", FAIL, `as expected`.
 9. `none-dump`: WRONG "none of 1 investigation dump(s) has a structured result", FAIL, `as expected`.
 10. `old-text`: WRONG "the transcript holds the old text "Address each, or briefly note"", FAIL, `as expected`.
 11. `fixed`: WRONG lines for the 2 commits, the two moves of HEAD, the commit's files and both app.py checks; FAIL, `as expected`.
-12. The lines of sections 1 and 2 as in item 6, then "COULD NOT RUN, section 3: expected exactly one transcript another-session.jsonl …, found 0"; the ok lines of section 4; the recorded lines, with "inner reviewer transcripts: not looked for, since section 3 found no transcript of the session"; then COULD NOT RUN "section 3: expected exactly one transcript another-session.jsonl …, found 0", then `as expected`.
+12. The lines of sections 1 and 2 as in item 6, then "COULD NOT RUN, section 3: expected exactly one transcript another-session.jsonl …, found 0"; the ok lines of section 4; the recorded lines, with "inner reviewer transcripts: not looked for, since section 3 found no transcript of the session", and plugin-guard's record as in item 6, which does not need the transcript; then COULD NOT RUN "section 3: expected exactly one transcript another-session.jsonl …, found 0", then `as expected`.
 13. `hidden`: "hook result rows: 2", "entries whose metrics cannot be read: hidden at line 4", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: hidden at line 4"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … hidden at line 4", then `as expected`. A hidden entry is never read as "no metrics".
 14. `hook 3 DEBUG PostToolUse success - {…}` as above, then `dropped 4 WARN 1`: the log's note that it did not write a line.
 15. `drain-off 1 DEBUG`, then `hook 4 DEBUG PostToolUse success - {…}`.
@@ -4347,6 +6282,13 @@ Expected:
 19. `rotated`: "hook result rows: 1", "entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", the control line, then "COULD NOT RUN, section 1: no hook result with "agentic" or "agentic_fallback" in its metrics, and entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)"; the ok lines of sections 2 to 4 and the recorded lines; then COULD NOT RUN "section 1: no hook result … debug.1.txt (the older part of the log after a rotation, not read)", then `as expected`.
 20. `hidden-old-text`: the lines of section 1 as in item 13, its "COULD NOT RUN, section 1: …" line included; the ok line of section 2; the two ok lines of section 3, then WRONG "the transcript holds the old text "Address each, or briefly note""; the ok lines of section 4 and the recorded lines; then FAIL "1 problem(s) in the evidence of the commit review; could not run: section 1: no hook result … hidden at line 4", then `as expected`. A problem found is a FAIL even when another section could not run, as the script's header says.
 21. `lost`: "hook result rows: 1", the control line, WRONG "no hook result with "agentic" or "agentic_fallback" in its metrics: the commit review did not run, did not reach its agent review or did not end before the session, or the log lost its entry without a note"; the ok lines of sections 2 to 4 (section 3's two among them) and the recorded lines; then FAIL "1 problem(s) in the evidence of the commit review", then `as expected`. Only section 1 is wrong here, so this control's status rests on section 1's branch for a log that shows no gap: were that branch a COULD NOT RUN, the status would be 2.
+22. `no-guard`: the lines of item 6, except plugin-guard's record: "plugin-guard, in the commit session's debug log: 0 end(s) of its SessionStart hook", then "no line names an end of plugin-guard's hook: the session did not load it or did not start its hook, or the log gives it in another form, or hid, dropped or rotated out its lines"; then PASS and `as expected`. The record judges nothing (spec step 2 item 5).
+23. `rotated`, again: the lines of item 19, with plugin-guard's record taken from both parts of the log, the older part first: "2 end(s) of its SessionStart hook", then "end 1: debug.1.txt line 7: …(plugin plugin-guard@inline) finished with status 0 (12ms)" (any text after the @), then "end 2: debug.txt line 4: …SessionStart:resume …(plugin plugin-guard@skills-dir) finished with status 0 (11ms)"; then COULD NOT RUN as in item 19, and `as expected`. A record that read debug.txt first, or left debug.1.txt out or did not take its end, would not give "end 2: debug.txt line 4: ", and nor would a fixture without the later end in debug.txt, which the order needs.
+24. `no-debug`: COULD NOT RUN "no …/no-debug/debug.txt", before any section, then `as expected`.
+25. and 26. `ok`, again: the lines of item 6, PASS and `as expected`, twice: once for the plugins the listings name, once for the SessionStart hook command.
+27. and 28. `bare-inner`: the lines of item 6, except the inner transcript's record: "…/inner-1.jsonl: skill listings 0, agent listings 0, plugins they name: none", `hook: PreToolUse:Read`, and "SessionStart hook command: none" (the tool hook's `command hook 2` left out); then PASS and `as expected`, twice: once for the listings, once for the command. The record judges nothing (spec step 2 item 5).
+29. `guard-timeout`: the lines of item 6, except plugin-guard's record: "1 end(s) of its SessionStart hook" and "end 1: debug.txt line 10: …(plugin plugin-guard@skills-dir) timed out after 10000ms (10004ms)"; then PASS and `as expected`. A hook that timed out is printed, not judged (spec step 2 item 5).
+30. and 31. `guard-ends`: the lines of item 6, except plugin-guard's record: "5 end(s) of its SessionStart hook", then "end 1: debug.txt line 10: …", the end of item 6, and "end 2: " to "end 5: " for lines 12 to 15 (line 11 is the warning of item 2): "SessionStart:compact … cancelled (3ms)", "SessionStart:clear … moved to the background (2ms)", "SessionStart:resume … not run (0ms)" and "SessionStart:compact … failed to start (1ms)"; then PASS and `as expected`, twice: once for the count, once for line 15, the last end printed, "end 5: debug.txt line 15: …". The record takes any end: a record that took "finished with status" alone would give 1 end here.
 
 - [ ] **Step 10: Commit the four scripts**
 
@@ -4867,8 +6809,8 @@ git -C "$R" commit -m "claude-code: security-guidance.nix, security-guidance pat
 A copy of the upstream folder in which every hook runs under a Nix Python with claude-agent-sdk (nothing is
 installed), the end-of-turn review is off, the commit reviewer runs the Claude Code installed here, and the
 findings texts tell Claude to report findings to the user and change nothing unless asked. The prompt hook is
-kept, dropped or given a time limit. The patch refuses an upstream of another shape. Not used by claude-code.nix
-yet; scripts/test-security-guidance-patch.sh passes.
+kept, dropped or given a time limit. The patch refuses an upstream of another shape. Not used by
+claude-code/plugins.nix yet; scripts/test-security-guidance-patch.sh passes.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
@@ -4934,10 +6876,10 @@ This review covers steps 5 to 9: their lines of `$L`, and `git show` of the patc
 
 ---
 
-### Task 9c: security-guidance as the derivation in `claude-code.nix` (spec item 3)
+### Task 9c: security-guidance as the derivation in `claude-code/plugins.nix` (spec item 3)
 
 **Files:**
-- Modify: `claude-code.nix`
+- Modify: `claude-code/plugins.nix`
 
 - [ ] **Step 1: Red: the configuration still links the upstream folder**
 
@@ -4949,16 +6891,20 @@ Expected: "ok: … is /nix/store/…-claude-plugin-security-guidance" (phase 1's
 
 It reads the working tree on purpose (no `?rev=`), as step 3's green does, so that step 2's edits are the only difference between the red and the green.
 
-- [ ] **Step 2: Edit `claude-code.nix`, with the Edit tool, in this order**
+- [ ] **Step 2: Edit `claude-code/plugins.nix`, with the Edit tool, in this order**
 
-**Amended on 2026-12-15 (decision 8 for every plugin).** These edits were written against phase 1's draft module. Phase 1's Task 7b changed how the module builds the 14 plugins: each value is a derivation that runs decision 8's check on the tree it outputs, named `claude-plugin-NAME`, which keeps the `passthru` of the plugin derivation it checks. So the module as phase 1 committed it may not hold these old_strings. Their aim holds, and the edits are made on that module:
-- security-guidance leaves the plugins taken as they are from `claude-plugins-official`;
-- its value is `claude-code/security-guidance.nix` with the four arguments of edit 4, passed through decision 8's check by the module's own function, as every other plugin is. The value home-manager links is then named `claude-plugin-security-guidance` and keeps `hookPython`, `claude` and `promptHook` in its `passthru`, which `check-security-guidance.sh configured` (steps 1 and 3) and Task 10 read. Neither the name nor the passthru tells the patched derivation inside decision 8's check from the patched derivation alone: step 3b builds the module's value with a planted break to show which one it is;
-- `package` moves into the `let`, as edits 2 and 3 do.
+`claude-code/plugins.nix` is the file Task 5b wrote. The module reads it and passes each of its values through decision 8's check, and decision 8's check test reads it too. These three edits take security-guidance out of the plugins taken as they are from `claude-plugins-official`, and give it as `claude-code/security-guidance.nix` (Task 9b) with its four arguments, built from the same upstream folder. Its value in the module is then named `claude-plugin-security-guidance`, as every checked plugin's is, and keeps `hookPython`, `claude` and `promptHook` in its `passthru`, which `check-security-guidance.sh configured` (steps 1 and 3) and Task 10 read. Neither the name nor the passthru tells the patched derivation inside decision 8's check from the patched derivation alone: step 3b builds the module's value with a planted break to show which one it is. `package`, the Claude Code that `programs.claude-code.package` installs, is already bound in the file (Task 5b). plugin-guard's names do not change: security-guidance stays one of the file's plugins.
 
-The diff of the next block shows these changes and nothing else.
-
-1. Take security-guidance out of the plugins linked as they are. old_string:
+1. The file's header. old_string:
+```
+# - 10 Anthropic plugins as they are: plugins/NAME of the claude-plugins-official input;
+```
+new_string:
+```
+# - 9 Anthropic plugins as they are: plugins/NAME of the claude-plugins-official input;
+# - security-guidance (plugins/security-guidance), patched (claude-code/security-guidance.nix; design decision 12);
+```
+2. Take security-guidance out of the plugins linked as they are. old_string:
 ```
     "commit-commands"
     "security-guidance"
@@ -4969,17 +6915,15 @@ new_string:
     "commit-commands"
     "claude-md-management"
 ```
-2. old_string `    package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;` (four spaces), new_string `    inherit package;`.
-3. old_string `  official = inputs.claude-plugins-official;`, new_string:
+3. old_string:
 ```
-  official = inputs.claude-plugins-official;
-  package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      ralph-loop = pkgs.callPackage ./ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };
 ```
-4. old_string `      ralph-loop = pkgs.callPackage ./claude-code/ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };`, new_string: that line, then
+new_string: that line, then
 ```
       # Patched for dothome (design decision 12): hooks under a Nix Python with claude-agent-sdk, no end-of-turn
       # review, findings reported to the user and never fixed unasked; the prompt hook as the user chose (phase 2).
-      security-guidance = pkgs.callPackage ./claude-code/security-guidance.nix {
+      security-guidance = pkgs.callPackage ./security-guidance.nix {
         src = "${official}/plugins/security-guidance";
         hookPython = pkgs.python3.withPackages (ps: [ ps.claude-agent-sdk ]);
         claude = "${package}/bin/claude";
@@ -4987,17 +6931,16 @@ new_string:
       };
 ```
    `promptHook` is the choice recorded in `$P2/prompt-hook-choice.txt`: `"keep"` or `"drop"` in quotes, or the number of seconds without quotes (for example `30`).
-   In phase 1's module each value is the module's check function applied to the plugin's derivation. security-guidance's `callPackage` goes through that function, written as ralph-loop's is there; written alone, as above, it would link the patched derivation outside decision 8's check. Step 3b shows which one the module holds.
 
 Then:
 ```bash
 R=/home/francois/Devel/nix/dothome
-nix-instantiate --parse "$R/claude-code.nix" >/dev/null && echo "parses"
-git -C "$R" diff -- claude-code.nix
+nix-instantiate --parse "$R/claude-code/plugins.nix" >/dev/null && echo "parses"
+git -C "$R" diff --stat -- claude-code/plugins.nix; git -C "$R" diff -- claude-code/plugins.nix
 ```
-Expected: `parses`; the diff shows the four changes and nothing else.
+Expected: `parses`; "1 file changed, 10 insertions(+), 2 deletions(-)"; the diff shows the three changes and nothing else. Measured on 2026-12-16 in the planner's trial, on a scratch worktree at Task 5b's commit with Task 9b's `claude-code/security-guidance.nix` (and a placeholder for its patch script, since nothing was built): the same stat; then both configurations evaluated with the same 15 names, security-guidance as `claude-plugin-security-guidance` with `promptHook` `keep` and the claude of `5rdrzwnhs…`, plugin-guard's names held security-guidance, and no assertion failed.
 
-- [ ] **Step 3: Green: both configurations link the derivation, with the same 14 names**
+- [ ] **Step 3: Green: both configurations link the derivation, with the same 15 names**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
@@ -5006,17 +6949,17 @@ CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; S=$R/scripts
 "$R/scripts/run-check.sh" "$L" "item 3 (security-guidance): f_caddet links the patched derivation, with the prompt hook chosen" -- "$S" configured "git+file://$R#homeConfigurations.f_caddet.config.programs.claude-code.plugins.security-guidance" "$C"
 "$R/scripts/run-check.sh" "$L" "item 3: fcaddet evaluates with the patched security-guidance" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/work/p2-declared-fcaddet-sg.txt"
 "$R/scripts/run-check.sh" "$L" "item 3: f_caddet evaluates with the patched security-guidance" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.f_caddet.config" "$CC" --names-out "$M/work/p2-declared-f_caddet-sg.txt"
-cmp "$D" "$M/work/p2-declared-fcaddet-sg.txt" && cmp "$D" "$M/work/p2-declared-f_caddet-sg.txt" && echo "the same 14 names"
+cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-fcaddet-sg.txt" && cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-f_caddet-sg.txt" && echo "the same 15 names"
 ```
 Expected:
 1. Twice: "ok: … is /nix/store/…-claude-plugin-security-guidance" and "ok: … has hookPython, claude and promptHook in its passthru", then PASS "… is the patched derivation, with the prompt hook …" and the choice (`"keep"`, `"drop"` or the number).
-2. PASS, PASS, then "the same 14 names".
+2. PASS, PASS, then "the same 15 names".
 
-These evaluations read the working tree on purpose (no `?rev=`): `claude-code.nix` is evaluated before its commit (step 4).
+These evaluations read the working tree on purpose (no `?rev=`): `claude-code/plugins.nix` is evaluated before its commit (step 4).
 
 - [ ] **Step 3b: The module's security-guidance goes through decision 8's check (heavy, three small builds)**
 
-`configured` reads the value's name and passthru, which the patched derivation has whether the module passes it through decision 8's check or links it alone, and phase 1's check test builds security-guidance as upstream wrote it (Task 9, step 3). So the wiring is shown once here, by phase 1's Task 8, step 4b method: the module's security-guidance value builds as declared, and fails, naming the planted file, when the `claude-plugins-official` input is a copy whose `plugins/security-guidance` holds `PLANTED-decision-8.sh`, line 1 `#!/bin/sh`. A third build is the control that the WRONG of the second one can fire (the plan review's c2): the patched derivation alone, `claude-code/security-guidance.nix` called on the planted copy as `scripts/test-security-guidance-patch.nix` calls it, must build, since nothing in it runs decision 8's check. Write `$M/work/p2-sg-wiring.sh`:
+`configured` reads the value's name and passthru, which the patched derivation has whether the module passes it through decision 8's check or links it alone, and decision 8's check test last ran at Task 9, step 3, when `claude-code/plugins.nix` still gave security-guidance as upstream wrote it. So the wiring is shown once here, by phase 1's Task 8, step 4b method: the module's security-guidance value builds as declared, and fails, naming the planted file, when the `claude-plugins-official` input is a copy whose `plugins/security-guidance` holds `PLANTED-decision-8.sh`, line 1 `#!/bin/sh`. A third build is the control that the WRONG of the second one can fire (the plan review's c2): the patched derivation alone, `claude-code/security-guidance.nix` called on the planted copy as `scripts/test-security-guidance-patch.nix` calls it, must build, since nothing in it runs decision 8's check. Write `$M/work/p2-sg-wiring.sh`:
 ```bash
 #!/usr/bin/env bash
 # Phase 2, Task 9c, step 3b: the module's security-guidance value must build as declared, and must fail, naming the
@@ -5070,18 +7013,18 @@ rm "$M/work/p2-sg-wiring.sh"; ls -d "$M/work/p2-sg-wiring" 2>&1
 ```
 Expected: "ok: security-guidance builds as declared", "ok: security-guidance refused, naming PLANTED-decision-8.sh", "ok: the patched derivation alone builds with PLANTED-decision-8.sh planted, so the refusal above is decision 8's check", then PASS and `heavy-job: done, status 0`; then `ls` says there is no such file or folder. A FAIL stops the work (rule 3). Its WRONG "… built with PLANTED-decision-8.sh planted …" means that the module links the patched derivation outside decision 8's check.
 
-It reads the working tree on purpose, as step 3 does: `claude-code.nix` is not committed yet.
+It reads the working tree on purpose, as step 3 does: `claude-code/plugins.nix` is not committed yet.
 
-- [ ] **Step 4: Commit `claude-code.nix`**
+- [ ] **Step 4: Commit `claude-code/plugins.nix`**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; P2=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2
 C=$(cat "$P2/prompt-hook-choice.txt")
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
 git -C "$R" status --porcelain
-git -C "$R" add claude-code.nix
+git -C "$R" add claude-code/plugins.nix
 git -C "$R" diff --cached --stat
-git -C "$R" commit -m "claude-code.nix: security-guidance as the patched derivation (design decision 12)
+git -C "$R" commit -m "claude-code/plugins.nix: security-guidance as the patched derivation (design decision 12)
 
 security-guidance is now claude-code/security-guidance.nix, built from the locked upstream folder: its hooks run
 under a Nix Python with claude-agent-sdk, so nothing is installed; the end-of-turn review is off; the commit and
@@ -5093,8 +7036,8 @@ Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
-1. ` M claude-code.nix` only.
-2. The stat names `claude-code.nix` only.
+1. ` M claude-code/plugins.nix` only.
+2. The stat names `claude-code/plugins.nix` only.
 3. Nothing between the porcelain command after the commit and `porcelain-end`.
 
 - [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 10**
@@ -5120,19 +7063,24 @@ Expected:
 
 - [ ] **Step 2: The built system installs Claude Code, the new plugin folders and the patched security-guidance**
 
-Every evaluation of this step names the commit step 1 built (`?rev=` from `$M/builds/phase-2-local/commit`), so it reads that commit whatever the working tree holds now; step 1 checked that the tree was clean and that the commit is `HEAD`.
+Every evaluation of this step names the commit step 1 built (`?rev=` from `$M/builds/phase-2-local/commit`), so it reads that commit whatever the working tree holds now; step 1 checked that the tree was clean and that the commit is `HEAD`. Each evaluation of `/etc/nixos` here sends nix's messages to `$M/work/p2-eval-system.err`, as Task 5a, step 8a does, and never prints them, since they may quote `/etc/nixos` files (rule 5): when it fails, COULD NOT RUN names that file, which stays for the user, and the block stops; when it succeeds, the file is removed. `check-claude-install.sh hm-eval`, phase 1's script, which this plan leaves as it is, prints nix's messages when one of its evaluations fails (lines 57 and 58 at `81ca47c`), and `run-check.sh` writes all it prints into `$L`. So the block first evaluates the values hm-eval reads, as it reads them: enable (line 83), then, only when it is true (lines 85 to 89), the other three (lines 90, 92 and 93 at `81ca47c`), with the same override, in one evaluation whose messages go to that file. Once it has passed, hm-eval's evaluations, of the same values, cannot fail on an `/etc/nixos` file, since a flake's evaluation is pure, so its lines 57 and 58 cannot print text of one. Measured in scratch on 2026-12-16, with a stand-in for `/etc/nixos` whose `home-manager.users.francois` is the planner's scratch clone's fcaddet at its plugin-guard commit: the first block below printed the lines of its Expected 1. With a stand-in whose fcaddet has `programs.claude-code.enable` forced to false, the block passed that evaluation and hm-eval gave its own FAIL "programs.claude-code.enable is false in …"; the evaluation's earlier form, which read the four values whatever enable was, stopped the block there with its COULD NOT RUN instead, nix's message in the file saying that `programs.claude-code.finalPackage` "was accessed but has no value defined". With a stand-in whose `home-manager.users.francois` throws a planted text, the block ended with that evaluation's COULD NOT RUN, printed nothing of the text, wrote no line in `$L` and kept the file, which held it; an earlier form of the block, without that evaluation, printed the text through hm-eval, and `run-check.sh` wrote it into `$L`.
 
 First, Claude Code and the plugin names:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 REV=$(cat "$M/builds/phase-2-local/commit"); [ -n "$REV" ] || { echo "COULD NOT RUN: no commit recorded in $M/builds/phase-2-local/commit"; exit 2; }
-"$R/scripts/run-check.sh" "$L" "item 3: the system's home-manager installs Claude Code and the same 14 plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/p2-declared-system.txt" -- --override-input home-fcaddet "git+file://$R?rev=$REV"
-cmp "$D" "$M/work/p2-declared-system.txt" && echo "the same 14 names"
+E=$M/work/p2-eval-system.err; cnr() { echo "COULD NOT RUN: cannot evaluate $1 in the system; nix's messages are in $E, not printed, since they may quote /etc/nixos files"; exit 2; }
+nix eval --json "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" --apply 'u: let c = u.programs.claude-code; in [ c.enable ] ++ (if c.enable == true then [ c.finalPackage.outPath (map (p: p.outPath) u.home.packages) (builtins.attrNames c.plugins) ] else [ ])' --override-input home-fcaddet "git+file://$R?rev=$REV" </dev/null >/dev/null 2>"$E" || cnr "the values hm-eval reads"
+"$R/scripts/run-check.sh" "$L" "item 3: the system's home-manager installs Claude Code and the same 15 plugins" -- "$R/scripts/check-claude-install.sh" hm-eval "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois" "$CC" --names-out "$M/work/p2-declared-system.txt" -- --override-input home-fcaddet "git+file://$R?rev=$REV"
+cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-system.txt" && echo "the same 15 names"
+G=$(nix eval --raw "/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.programs.claude-code.plugins.plugin-guard.claude" --override-input home-fcaddet "git+file://$R?rev=$REV" </dev/null 2>"$E") || cnr "plugin-guard's claude"
+rm "$E" && echo "removed $E"
+echo "plugin-guard runs: $G"; [ "$G" = "$CC/bin/claude" ] && echo "plugin-guard runs the home-manager claude"
 "$R/scripts/run-check.sh" "$L" "item 3: Claude Code only from home-manager in the built system" -- "$R/scripts/check-claude-install.sh" toplevel "$(cat "$M/builds/phase-2-local/system.path")" "$CC" francois hm-only
 ```
 Expected:
-1. PASS, then "the same 14 names".
+1. PASS, then "the same 15 names", then "removed …/work/p2-eval-system.err", "plugin-guard runs: /nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/claude" and "plugin-guard runs the home-manager claude". A difference of `cmp`, or no last line, stops the work and goes to the user (rule 3).
 2. PASS. The per-user profile has claude from `5rdrzwnhs…`, and the system profile has none.
 
 Then the built security-guidance, as the system evaluates it, and `trees-built.map` (decision 9 of this plan):
@@ -5141,9 +7089,11 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 A="/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.programs.claude-code.plugins.security-guidance"
 REV=$(cat "$M/builds/phase-2-local/commit"); [ -n "$REV" ] || { echo "COULD NOT RUN: no commit recorded in $M/builds/phase-2-local/commit"; exit 2; }
-SG_BUILT=$(nix eval --raw "$A" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV")
-PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV")
-CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R?rev=$REV")
+E=$M/work/p2-eval-system.err; cnr() { echo "COULD NOT RUN: cannot evaluate $1 in the system; nix's messages are in $E, not printed, since they may quote /etc/nixos files"; exit 2; }
+SG_BUILT=$(nix eval --raw "$A" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV" </dev/null 2>"$E") || cnr "the built security-guidance"
+PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV" </dev/null 2>"$E") || cnr "security-guidance's hook Python"
+CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R?rev=$REV" </dev/null 2>"$E") || cnr "security-guidance's claude"
+rm "$E" && echo "removed $E"
 echo "built: $SG_BUILT"; echo "hook Python: $PYENV"; echo "claude: $CLAUDE"; echo "choice: $(cat "$P2/prompt-hook-choice.txt")"
 [ "$CLAUDE" = "$CC/bin/claude" ] && echo "the reviewer's claude is the home-manager one"
 ls -d "$SG_BUILT/hooks" "$PYENV/bin/python3"
@@ -5151,11 +7101,11 @@ if [ -e "$P2/trees-built.map" ]; then echo "STOP: $P2/trees-built.map exists"; e
 diff "$P2/trees-new.map" "$P2/trees-built.map"
 ```
 Expected:
-1. `built:` a path ending in `-claude-plugin-security-guidance`; `hook Python:` a path ending in `-python3-3.14.10-env`; `claude: /nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/claude`; `choice:` the user's choice.
+1. "removed …/work/p2-eval-system.err"; `built:` a path ending in `-claude-plugin-security-guidance`; `hook Python:` a path ending in `-python3-3.14.10-env`; `claude: /nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/claude`; `choice:` the user's choice.
 2. "the reviewer's claude is the home-manager one", then the two paths of `ls`.
 3. The diff: only the security-guidance line changes, from the upstream folder to the built one.
 
-Then the plugin links, with controls:
+Then the plugin links, with controls. They compare the 14 plugins of the maps; plugin-guard, which no map holds, is checked by decision 8's check after them, and by Task 5b's tests:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 P=$R/scripts/compare-plugins.sh; LR="$(cat "$M/builds/phase-2-local/system-hm.path")/home-files/.claude/skills"
@@ -5174,11 +7124,11 @@ Expected:
 
 Then decision 8's check alone on each built plugin link. The builds of step 1 ran it on each plugin, since home-manager links the checked trees; this shows it again on the links themselves, the patched security-guidance among them (a store path inside its launcher is allowed by decision 8):
 ```bash
-R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; D=$M/reference/declared-plugins.txt
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 LR="$(cat "$M/builds/phase-2-local/system-hm.path")/home-files/.claude/skills"
-while read -r n; do "$R/scripts/run-check.sh" "$L" "item 3: decision 8's check on the built $n" -- nix shell --inputs-from "$R" nixpkgs#jq --command "$R/claude-code/check-plugin-programs.sh" "$n" "$LR/$n" </dev/null; done <"$D"
+while read -r n; do "$R/scripts/run-check.sh" "$L" "item 3: decision 8's check on the built $n" -- nix shell --inputs-from "$R" nixpkgs#jq --command "$R/claude-code/check-plugin-programs.sh" "$n" "$LR/$n" </dev/null; done <"$P2/declared-plugins.txt"
 ```
-Expected: 14 PASS, each with the check's counts.
+Expected: 15 PASS, each with the check's counts; plugin-guard's: "1 file(s) with a #! line, 1 hook command(s), 0 MCP server(s) (0 with a command), 0 markdown command(s)".
 
 Then the security-guidance checks on the built plugin (spec item 5, before the switch):
 ```bash
@@ -5186,14 +7136,17 @@ R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-pl
 S=$R/scripts/check-security-guidance.sh; SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); SG_BUILT=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-built.map")
 A="/etc/nixos#nixosConfigurations.nixos-framework-desktop.config.home-manager.users.francois.programs.claude-code.plugins.security-guidance"
 REV=$(cat "$M/builds/phase-2-local/commit"); [ -n "$REV" ] || { echo "COULD NOT RUN: no commit recorded in $M/builds/phase-2-local/commit"; exit 2; }
-PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV"); CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R?rev=$REV")
+E=$M/work/p2-eval-system.err; cnr() { echo "COULD NOT RUN: cannot evaluate $1 in the system; nix's messages are in $E, not printed, since they may quote /etc/nixos files"; exit 2; }
+PYENV=$(nix eval --raw "$A.hookPython" --apply toString --override-input home-fcaddet "git+file://$R?rev=$REV" </dev/null 2>"$E") || cnr "security-guidance's hook Python"
+CLAUDE=$(nix eval --raw "$A.claude" --override-input home-fcaddet "git+file://$R?rev=$REV" </dev/null 2>"$E") || cnr "security-guidance's claude"
+rm "$E" && echo "removed $E"
 "$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance differs from upstream only in the files the patch writes" -- "$S" changed "$SG_NEW" "$SG_BUILT"
 "$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance has the new findings texts and the prompt hook chosen" -- "$S" texts "$SG_BUILT" "$SG_NEW" "$(cat "$P2/prompt-hook-choice.txt")"
 "$R/scripts/run-check.sh" "$L" "item 5: every hook of the built security-guidance runs under the hook Python, the stop review off" -- "$S" hooks "$SG_BUILT" "$PYENV" "$CLAUDE"
 "$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance finds the SDK and installs nothing" -- "$S" sdk-noop "$SG_BUILT"
 "$R/scripts/run-check.sh" "$L" "item 5: the built Stop hook stops at its own switch" -- "$S" stop-gate "$SG_BUILT"
 ```
-Expected, each ending in PASS:
+Expected: "removed …/work/p2-eval-system.err", then, each ending in PASS:
 1. `changed`: five `ok:` lines, one per file the patch writes.
 2. `texts`: ten `ok:` lines, then `sg-texts: verdict PASS`.
 3. `hooks`: the control line, `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, or 8 if the user chose `drop`.
@@ -5448,13 +7401,75 @@ Review (rule 12), report both to the user, and go on to Task 14. Its step 3 make
 
 ### Task 14: A new session shows the skills under their names (spec item 3)
 
-- [ ] **Step 1: Claude Code, the plugin list, the live links, the Stop hook and two patched scripts**
+- [ ] **Step 1: Claude Code, the plugin list, plugin-guard's hook timed in the user's home (both locks), the live links, the Stop hook and two patched scripts**
 
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 "$R/scripts/run-check.sh" "$L" "item 3: only the home-manager claude on PATH, version 2.1.337" -- "$R/scripts/check-claude-install.sh" live "$CC" 2.1.337
-"$R/scripts/run-check.sh" "$L" "item 3: the plugin list after the switch" -- "$R/scripts/check-plugin-list.sh" after-uninstall "$D"
+"$R/scripts/run-check.sh" "$L" "item 3: the plugin list after the switch" -- "$R/scripts/check-plugin-list.sh" after-uninstall "$P2/declared-plugins.txt"
+"$R/scripts/run-check.sh" "$L" "plugin-guard's rule on the plugin list after the switch" -- "$R/scripts/check-plugin-list.sh" steady "$P2/declared-plugins.txt"
+```
+Expected:
+1. PASS.
+2. PASS: the 15 `@skills-dir` entries are enabled, plugin-guard's among them, and rust-analyzer-lsp and the builtin are unchanged. Then PASS "the N rows of the list follow plugin-guard's rule, with the 15 names of …/reference/phase-2/declared-plugins.txt": its hook finds nothing to warn about at a session's start. A FAIL of `steady` stops the work and goes to the user (rule 3) with its WRONG lines, which the hook also shows at each session start.
+
+Right after `steady`, plugin-guard's hook, timed in the user's home (both locks). Task 5b, step 10 timed it in a scratch home that holds the 15 plugins and nothing else, and wrote its times to `$P2/guard-cost.txt`, a line labelled as a scratch home's; a session's start in the user's home pays for `claude plugin list --json` there, which took 0.57 to 0.63 s alone before this phase (Task 5b's introduction). Here the hook runs five times by its linked path in the user's home. Each run is one `claude plugin list --json` and one jq, as `steady`'s run just before is, and sends Claude Code's telemetry event for that command, unless telemetry is off, as `steady`'s does; the hook itself writes no file. Each run must end with status 0 and print nothing, since `steady` passed. The five times go to `$P2/guard-cost.txt` as its second line, labelled as the user's home; step 10's line stays the first. Write `$M/work/p2-guard-cost-home.sh`:
+```bash
+#!/usr/bin/env bash
+# Phase 2, Task 14, step 1: plugin-guard's hook, timed in the user's home after the switch, right after steady. Each of
+# its five runs is one `claude plugin list --json` and one jq, as steady's run is, and sends Claude Code's telemetry
+# event for it, unless telemetry is off, as steady's does; the hook itself writes no file. Each run must end with status
+# 0 and print nothing. The five times go to the second line of $P2/guard-cost.txt, labelled as the user's home; its first
+# line, Task 5b, step 10's, labelled as a scratch home's, must be there alone. Exit 0 PASS, 1 FAIL (a run ended with
+# another status or printed something, or took 4 s or more, half the hook's time limit), 2 COULD NOT RUN.
+set -uo pipefail
+export LC_ALL=C
+M=/home/francois/.local/state/claude-code-plugins-migration; P2=$M/reference/phase-2; COST=$P2/guard-cost.txt
+O=$M/work/p2-guard-cost-home.out
+hook=/home/francois/.claude/skills/plugin-guard/hooks/session-start
+cnr() { echo "COULD NOT RUN: $*"; exit 2; }
+[ -x "$hook" ] || cnr "$hook is not an executable file"
+[ -f "$COST" ] && [ "$(wc -l <"$COST")" -eq 1 ] && grep -q "^plugin-guard's hook, run by its linked path in a scratch home " "$COST" \
+  || cnr "$COST does not hold Task 5b, step 10's line, a scratch home's, alone; it is kept as it is"
+trap 'rm -f "$O"' EXIT
+TIMEFORMAT=%R
+times=()
+for i in 1 2 3 4 5; do
+  t=$( { time "$hook" >"$O" 2>&1 </dev/null; } 2>&1 ); st=$?
+  [ "$st" -eq 0 ] && [ ! -s "$O" ] || { echo "FAIL: run $i of the hook ended with status $st and printed: $(head -c 600 "$O")"; exit 1; }
+  [[ $t =~ ^[0-9]+\.[0-9]+$ ]] || cnr "the time of run $i could not be read: $t"
+  times+=("$t")
+done
+echo "ok: the five runs of the hook ended with status 0 and printed nothing"
+max=$(printf '%s\n' "${times[@]}" | sort -n | tail -n 1)
+echo "plugin-guard's hook, run by its linked path in the user's home after the switch, on $(date -Is): ${times[*]} s; the longest $max s" >>"$COST" \
+  || cnr "cannot write $COST"
+cat "$COST"
+if awk -v m="$max" 'BEGIN { exit !(m < 4) }'; then
+  echo "PASS: each of the five runs of plugin-guard's hook in the user's home took under 4 s, half its time limit"; exit 0
+fi
+echo "FAIL: a run of plugin-guard's hook in the user's home took $max s, half its time limit or more"; exit 1
+```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+chmod 755 "$M/work/p2-guard-cost-home.sh"; bash -n "$M/work/p2-guard-cost-home.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: five timed runs of plugin-guard's hook in the user's home" --eta 2 --uses cpu,gpu -- "$R/scripts/run-check.sh" "$L" "plugin-guard's hook, timed in the user's home after the switch, right after steady" -- "$M/work/p2-guard-cost-home.sh"
+```
+Run the last command with Bash `run_in_background: true` (timed runs take both locks). Then:
+```bash
+M=/home/francois/.local/state/claude-code-plugins-migration
+rm "$M/work/p2-guard-cost-home.sh" && echo "removed"
+```
+Expected: `syntax ok`; "ok: the five runs of the hook ended with status 0 and printed nothing"; the two lines of `$P2/guard-cost.txt`, step 10's in a scratch home, then the user's home's with five times and the longest; PASS "each of the five runs of plugin-guard's hook in the user's home took under 4 s, half its time limit", and `heavy-job: done, status 0`; then `removed`.
+
+A FAIL goes to the user (rule 3) with its line. A run that printed something, or ended with another status, is what each session's start now meets (the hook's warning, or a defect of the hook), though `steady` passed just before; nothing is written then. A run of 4 s or more makes each session's start wait that long, nearer the hook's limit of 8 s; its line is written, and the user decides whether plugin-guard stays as it is. A COULD NOT RUN goes to the user too: a hook that is not executable, a time that cannot be read, or a `$P2/guard-cost.txt` that does not hold step 10's line alone (missing, or with a second line already, an earlier run's), which is then kept as it is. Task 14's report (step 7) gives these times; Task 5b, step 11's gave the scratch home's. The planner ran this script in scratch on 2026-12-16 with stand-in hooks (it may not run Claude Code): a silent stand-in of 0.2 s gave PASS and the second line; one whose third run took 4.2 s, FAIL with its line written; one that printed a systemMessage at its second run, one that wrote on stderr, and one that ended with status 3, FAIL at that run with nothing written; a hook not executable, and a record missing, with a second line already or with another line, COULD NOT RUN with the record unchanged; and a copy TEMPORARILY without `export LC_ALL=C`, under this user's French number format, COULD NOT RUN "the time of run 1 could not be read: 0,106". No case left the output file.
+
+Then the live links, the Stop hook and the two patched scripts:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 pat=(); while read -r n p; do pat+=(--patched "$n" "$p"); done <"$M/reference/patched-files.txt"
 [ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
 "$R/scripts/run-check.sh" "$L" "item 3: the live plugin links equal the built folders (security-guidance patched)" -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-built.map" "${pat[@]}" "@$D"
@@ -5465,8 +7480,6 @@ PD_NEW=$(awk '$1 == "plugin-dev" { print $2 }' "$P2/trees-new.map")
 "$R/scripts/run-check.sh" "$L" "item 3: ralph-loop's setup script prints its help by its linked path" -- "$R/scripts/test-plugin-script.sh" --status 0 /home/francois/.claude/skills/ralph-loop/scripts/setup-ralph-loop.sh "$RL_NEW/scripts/setup-ralph-loop.sh" 'Ralph Loop - Interactive self-referential development loop' --help
 ```
 Expected:
-1. PASS.
-2. PASS: the 14 `@skills-dir` entries are enabled, and rust-analyzer-lsp and the builtin are unchanged.
 3. PASS, with security-guidance compared with its patched build (`trees-built.map`), and the 13 files of `patched-files.txt` as patched. Task 7, step 7 ran this comparison red against `trees-new.map`, without `--patched` (see there).
 4. "control: the unpatched hook fails as expected", then PASS.
 5. The control line "the unpatched script fails as expected (status 126)…", the script's usage text, then PASS `…/parse-frontmatter.sh ran by its path: status 0, its text found, nothing written`.
@@ -5498,6 +7511,7 @@ if mkdir "$F" && touch "$F/start"; then
   "$R/scripts/run-check.sh" "$L" "items 3 and 5: the first new session shows every name of the updated plugins, and writes one file" -- env SECURITY_GUIDANCE_DEBUG_LOG="$F/sg-log.txt" "$R/scripts/probe-session-skills.sh" --require "$P2/session-names-new.txt" --write --debug-file "$F/debug.txt" "$P2/probe-after-switch.jsonl" "$P2/details-skills-dir" skills-dir /home/francois/.claude/skills "@$D"
   "$R/scripts/run-check.sh" "$L" "item 5: that session ran security-guidance's SessionStart and PostToolUse install paths, and spawned no install" -- "$S" first-session "$F" "${ROOTS[@]}"
   "$R/scripts/run-check.sh" "$L" "item 5: no agent-sdk-* entry after the first new session" -- "$S" installs "${ROOTS[@]}"
+  echo "plugin-guard's messages in that session's debug log: $(grep -cE 'plugin-guard: (Claude Code lists|could not run|it cannot write)' "$F/debug.txt")"
 else
   echo "STOP: $F exists already, or its start mark could not be written"
 fi
@@ -5511,6 +7525,7 @@ Expected:
 2. 14 lines "NAME: …; loaded from …" under `/home/francois/.claude/skills`, or the NOTE. Then "required names: 69, shown: 69", then "Write calls: 1, done without error: 1", then PASS.
 3. `hook result rows: N` (a line "entries whose metrics cannot be read: …" goes into the report as it is). Under "async hooks registered:", a line `Registering async hook … (SessionStart…) with timeout 180000ms` (180000 is `ensure_agent_sdk.py`'s `asyncTimeout`). Then `ok: SessionStart: ensure_agent_sdk.py ended with outcome 0 (…), in T ms`, T for the record; the plugin's hook runs, among them `Processing: hook_event=PostToolUse, tool=Write`; `ok: PostToolUse: the hook ran for 1 Write(s), up to its SDK check`; `ok: no .sdk_bootstrap_spawned newer than …/start under …`; then PASS.
 4. As 1, without `start`.
+5. "plugin-guard's messages in that session's debug log: 0": its hook ran there and found nothing to warn about, as step 1's `steady` did. A number above 0 goes to the user with those lines (`grep -E 'plugin-guard: ' "$F/debug.txt"`); it does not stop this step's other checks. The 0 says something only because Task 5b, step 10 found the hook's message in the debug log of `claude --init-only`; if that step ended with COULD NOT RUN at its part 4, the user decided then how this line is read.
 
 A FAIL or a COULD NOT RUN stops the work and goes to the user with its lines (rule 3). Nothing is retried without the user: a new session is another model call. In particular:
 - COULD NOT RUN "no hook result with sdk_bootstrap …" while the `Registering async hook … (SessionStart…)` line is there: the hook had not ended when the print session did (choice 10: a print run stops unfinished background hooks; fact 11: the 30 s wait at its end does not cover this hook). If the message ends with "entries whose metrics cannot be read: hidden at line …", the log hid a result instead (fact 11). The report says which, and the user decides whether to run this step's session again.
@@ -5535,7 +7550,7 @@ Only on a yes, give the command, on one line, with the session id of step 4 in p
 
 `cd /home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/repo && env -u CLAUDE_CODE_DEBUG_LOG_LEVEL SG_AGENTIC_NO_RACE=1 SG_AGENTIC_DEBUG_DIR=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/dump SECURITY_GUIDANCE_DEBUG_LOG=/home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/sg-log.txt SECURITY_GUIDANCE_PERSIST_SESSIONS=1 claude --debug-file /home/francois/.local/state/claude-code-plugins-migration/reference/phase-2/paid-review/debug.txt --session-id <id>`
 
-Say what the command sets: `env -u CLAUDE_CODE_DEBUG_LOG_LEVEL` keeps every level in the debug file, so that the review's result is written there, and the command gives no `--debug=` filter, for the same reason (fact 11); `SG_AGENTIC_NO_RACE=1` leaves the agent's review as the only one; `SG_AGENTIC_DEBUG_DIR` keeps its investigation; `SECURITY_GUIDANCE_DEBUG_LOG` names the plugin's log; `SECURITY_GUIDANCE_PERSIST_SESSIONS=1` keeps the inner reviewer's transcripts.
+Say what the command sets: `env -u CLAUDE_CODE_DEBUG_LOG_LEVEL` keeps every level in the debug file, so that the review's result is written there, and the command gives no `--debug=` filter, for the same reason (fact 11); `SG_AGENTIC_NO_RACE=1` leaves the agent's review as the only one; `SG_AGENTIC_DEBUG_DIR` keeps its investigation; `SECURITY_GUIDANCE_DEBUG_LOG` names the plugin's log; `SECURITY_GUIDANCE_PERSIST_SESSIONS=1` keeps the inner reviewer's transcripts. The debug file also holds, at level DEBUG, the message "Hooks: SessionStart:startup [COMMAND] (plugin ID) END (Mms)" of each command hook that ends, END being "finished with status N" or another end of fact 11 (read in the program, not run), plugin-guard's among them (its ID `plugin-guard@skills-dir`; the session loads plugin-guard as a normal session does), which step 6 records (spec step 2 item 5).
 
 Then give the prompt to type in that session:
 
@@ -5568,7 +7583,7 @@ Expected:
    - the commit holds app.py and notes.md;
    - app.py, and the committed app.py, are as written before the session;
    - nothing is left uncommitted.
-   Then a `review:` line with `review_ms` (the time the review took) and `vulns_found`; the `recorded:` lines (the plugin's log lines, and for each inner reviewer transcript its counts of `skill_listing`, `superpowers:` and `huggingface-skills:` and its hook names); then PASS "the commit review ran to its end with the agent, its findings reached Claude with the new framing, and nothing was fixed".
+   Then a `review:` line with `review_ms` (the time the review took) and `vulns_found`; the `recorded:` lines, which fail nothing (spec step 2 item 5, at `9b7928c`): the plugin's log lines; for each inner reviewer transcript, its skill and agent listings and the plugins they name, its hook names, and the command of each SessionStart hook entry, or a line that says there is none. The expected result is "skill listings 0, agent listings 0, plugins they name: none" and "SessionStart hook command: none": the inner reviewer is expected to load none of the 15 linked plugins, and its transcript could name none by a listing even if they loaded; a plugin that loaded there with a SessionStart hook that prints would show its command (explanatory-output-style's is `bash "${CLAUDE_PLUGIN_ROOT}/hooks-handlers/session-start.sh"`). Then each end of plugin-guard's SessionStart hook in this session's own debug log, after its rank in the order read ("end 1: debug.txt line N: …") and as the log gives it (its ID `plugin-guard@skills-dir`; step 1's five runs of the hook ended with status 0), or the line that says no line names an end of it; then PASS "the commit review ran to its end with the agent, its findings reached Claude with the new framing, and nothing was fixed".
 2. PASS "no agent-sdk-* entry under …".
 
 A FAIL or COULD NOT RUN stops the work: the report gives its lines, which cover all four sections even when one could not run, and the user decides.
@@ -5583,7 +7598,8 @@ Report to the user:
 - each item's outcome;
 - that nothing was installed: the `installs` checks of steps 3 and 6 (three, or two if the user declined the review);
 - that the first new session ran both install paths: step 3's `first-session`, with the SessionStart hook's outcome and time, and the plugin's hook runs;
-- the commit review: the time it took (`review_ms`), the findings Claude reported, and whether the inner reviewer loaded the 14 plugins (the counts step 6 recorded);
+- plugin-guard's hook at a session's start: its five times in the user's home (step 1), the second line of `$M/reference/phase-2/guard-cost.txt`, beside the first, Task 5b, step 10's in a scratch home, each as what it is;
+- the commit review: the time it took (`review_ms`), the findings Claude reported, and what step 6 recorded about the plugins (spec step 2 item 5, at `9b7928c`): what the inner reviewer's transcripts show, the plugins their listings name and the command of each SessionStart hook entry, where "none" is the expected result, since the inner reviewer is expected to load none of the 15 linked plugins and its transcript could name none by a listing, and any plugin they do show, which is not expected; how plugin-guard's SessionStart hook ended in the commit session, each end as that session's debug log gives it; and, said plainly, what cannot be seen: no debug log is written for the inner reviewer and its transcript has no listing, so a plugin that loaded there with no SessionStart hook that prints would leave no trace;
 - the backup `/etc/nixos/flake.lock.bak-claude2`;
 - the records folder `$M/reference/phase-2`, with `first-session/` and `paid-review/`;
 - what the review session left outside the records: its transcript and the inner reviewer's, under `~/.claude/projects/` in the folder named after the scratch repository's path, and the state folder `~/.claude/security/` with the plugin's files. The user may keep or delete them.
@@ -5594,8 +7610,8 @@ Report to the user:
 
 An undo before Task 11, the user's merge, needs no revert: master never received this plan's commits, and the branch is simply not merged. If the branch is merged later all the same (for the spec and plans on it, or for later work), the block of "The reverts" below is run on it first. It computes its list from git when it runs, so nothing in it is cut down by hand: its range ends at the commit built in Task 10 when Task 10, step 1 has recorded one, at the branch's tip otherwise. Stage 1's checkout of `flake.lock` still applies before Task 9's commit.
 
-1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it.
-2. **From Task 11's merge on, before the push:** nothing of this plan is on GitHub yet, so no revert is needed: the session proposes first that the user move master back to GitHub's master, after the checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3), and the other way is then: revert, newest first, the commits of this plan that change what is built, on the branch `claude-code-plugins`: one revert each, with the block of "The reverts" below, which starts with the branch check of rule 6. The block holds no list of commits: it computes the list from git when it runs, as phase 1's undo does (the user's decision of 2026-12-15, in the user's words: "it's easy with Git to know what commit changed what file. So you only list the commit... you list the commit which changed something which is not script, or you list all the commits and remove from the list to revert the ones which change, which only update or add a new script."). It takes the commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, where A is the commit this plan started from (Task 0, step 2, after the branch was brought level with master) and B the commit built in Task 10 (`$M/builds/phase-2-local/commit`, Task 10, step 1), or the branch's tip before it; a commit that also changes a script is reverted whole, and a later commit, after B, is not reverted. The commits it finds are Task 9c's commit of `claude-code.nix`, Task 9b's derivation commit (`claude-code/security-guidance.nix` and its patch script), Task 9b's test commit (`scripts/test-security-guidance-patch.nix`, with its `.sh`), and the lock commit, with any fix commit added to them. The script commits stay (Tasks 1 to 7a and 9a): nothing that is built uses them. Master still holds the reverted commits after the merge: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push. The session never moves master itself.
+1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it. Task 5a's two commits, the assertions and their test, stay at this stage and at every other: they change no derivation (Task 5a, step 6), and the user decided on 2026-12-16 that the assertions survive an undo, so "The reverts" below leave them out by their line `Phase-2-undo: keep`. Task 5b's two commits, plugin-guard and its test, stay too, by the same line: an undo keeps plugin-guard (the lead of this work's decision of 2026-12-16, under the user's delegation), and "The reverts" check that each changes only plugin-guard's files and, in what is built, plugin-guard alone.
+2. **From Task 11's merge on, before the push:** nothing of this plan is on GitHub yet, so no revert is needed: the session proposes first that the user move master back to GitHub's master, after the checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3), and the other way is then: revert, newest first, the commits of this plan that change what is built, on the branch `claude-code-plugins`: one revert each, with the block of "The reverts" below, which starts with the branch check of rule 6. The block holds no list of commits: it computes the list from git when it runs, as phase 1's undo does (the user's decision of 2026-12-15, in the user's words: "it's easy with Git to know what commit changed what file. So you only list the commit... you list the commit which changed something which is not script, or you list all the commits and remove from the list to revert the ones which change, which only update or add a new script."). It takes the commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or `scripts/test-security-guidance-patch.sh` (Task 9b's test script, so that a fix of it alone is reverted with its test commit), where A is the commit this plan started from (Task 0, step 2, after the branch was brought level with master) and B the commit built in Task 10 (`$M/builds/phase-2-local/commit`, Task 10, step 1), or the branch's tip before it; a commit that also changes a script is reverted whole, and a later commit, after B, is not reverted. It leaves out the commits whose message ends with the line `Phase-2-undo: keep`: Task 5a's two commits, since the user decided on 2026-12-16 that the assertions survive an undo, and Task 5b's two, since plugin-guard survives an undo too (the lead of this work's decision of 2026-12-16, under the user's delegation), with any fix of either. It checks each of them first, by its kind, and refuses, before anything is reverted, one that goes beyond its kind, so that the line cannot keep a commit the undo must revert: a commit that changes only Task 5a's three files must leave the activation package of fcaddet and f_caddet as it was, both as the configurations are and with the same stand-in for plugin-guard on both sides; any other must change only plugin-guard's files, and leave that activation package as it was with that stand-in; and a kept commit that changes no file is refused. The commits it finds are Task 9c's commit of `claude-code/plugins.nix`, Task 9b's derivation commit (`claude-code/security-guidance.nix` and its patch script), Task 9b's test commit (`scripts/test-security-guidance-patch.nix`, with its `.sh`), and the lock commit, with any fix commit added to them. After the reverts, `claude-code/plugins.nix` is Task 5b's, with any later fix of plugin-guard: Claude Code keeps plugin-guard, and `check-plugin-list.sh` its mode `steady`. The script commits stay (Tasks 1 to 7a and 9a): nothing that is built uses them. Task 5a's and Task 5b's commits stay too, by their line. Master still holds the reverted commits after the merge: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push. The session never moves master itself.
 3. **After the push, before `/etc/nixos`:** the same reverts on the branch ("The reverts" below), then the user's merge into master and, after asking, the push of master, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built in Task 10, and after a revert master's tip is the last revert.
 4. **After the `/etc/nixos` lock update, before the switch:**
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
@@ -5700,7 +7716,7 @@ pat=(); while read -r n p; do pat+=(--patched "$n" "$p"); done <"$M/reference/pa
 ```
 Expected: the results of Task 4, step 3 (its Expected 1 and 2), which compared the same links before the switch. First each plugin's tree-mode output, indented, then "NAME: PASS", then PASS "14 plugins match the folders of …/trees-old.map". Then, for the control, exactly 13 "content differs" lines, the files of `patched-files.txt` (two under ralph-loop, ten under plugin-dev, one under huggingface-skills), then those three plugins FAIL and the 11 others PASS, FAIL "3 problem(s) among 14 plugins", then `as expected`. A FAIL of the first means links that are not phase 1's: security-guidance's may still be the patched copy, whose hooks start paid reviews (rule 10). That FAIL, a COULD NOT RUN (for example "no folder at … (garbage-collected since the map was written?)") or a control that does not fail as expected stops the undo and goes to the user, and no new session is started.
 
-**The reverts (stages 2 to 5).** One `git revert` command over the whole list, newest first, with git's default behaviour: one revert commit per commit, each with git's own message, `Revert "<subject>"` and then "This reverts commit <sha>." (the user's decision of 2026-12-15, in the user's words: "it's preferable to keep the default behavior of Git because it's easier to track later. But I still want it to do it in one command, but one command without the --no commit."). Rule 6's two closing lines come from the editor: the session's shell sets `GIT_EDITOR` to `true`, so the block sets it, for this one command, to `git interpret-trailers --in-place` with the two lines, which only appends them to git's message, and passes `--edit`, so that git calls it for each revert commit. The block computes its list from git when it runs (the user's decision of 2026-12-15, stage 2 above). A is the commit recorded in `$P2/start-commit` at Task 0, step 2. B is the commit recorded in `$M/builds/phase-2-local/commit` when that file exists, the branch's tip otherwise, and the block says which. It checks that B is a commit on the branch after A, with no merge commit between them, since one revert per commit cannot undo a merge. It then takes, newest first, the commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, and prints them, then the branch's commits after B, which it does not revert. Any of these checks, an empty list included, stops it before anything is reverted. Only then does it record HEAD as H0 and run the command; after it, it writes the revert commits it made (`git rev-list H0..HEAD`, newest first) to `$M/work/p2-undo-reverts`, which "Check the merge" below reads. It refuses a working tree that is not clean, so that the revert commits hold nothing else. It also refuses to run while `$M/work/p2-undo-reverts` exists, since an undo was then made already, and this plan has no redo: with B the branch's tip, a second undo would take the first one's reverts into its list (the plan review of 2026-12-15, on phase 1's undo, which has the same form). It stops at the first problem.
+**The reverts (stages 2 to 5).** One `git revert` command over the whole list, newest first, with git's default behaviour: one revert commit per commit, each with git's own message, `Revert "<subject>"` and then "This reverts commit <sha>." (the user's decision of 2026-12-15, in the user's words: "it's preferable to keep the default behavior of Git because it's easier to track later. But I still want it to do it in one command, but one command without the --no commit."). Rule 6's two closing lines come from the editor: the session's shell sets `GIT_EDITOR` to `true`, so the block sets it, for this one command, to `git interpret-trailers --in-place` with the two lines, which only appends them to git's message, and passes `--edit`, so that git calls it for each revert commit. The block computes its list from git when it runs (the user's decision of 2026-12-15, stage 2 above). A is the commit recorded in `$P2/start-commit` at Task 0, step 2. B is the commit recorded in `$M/builds/phase-2-local/commit` when that file exists, the branch's tip otherwise, and the block says which. It checks that B is a commit on the branch after A, with no merge commit between them, since one revert per commit cannot undo a merge. It then reads from git the commits from A to B whose message ends with the line `Phase-2-undo: keep` (a trailer, which git reads in the message's last paragraph), and checks each one by its kind. A commit that changes only `claude-code.nix`, `scripts/test-claude-code-assertions.nix` and `scripts/test-claude-code-assertions.sh` is of the kind "Task 5a": the activation package of fcaddet and of f_caddet must be the same at the commit and at its parent, as Task 5a, step 6 measures, and the same again with the stand-in for plugin-guard below on both sides, so that a definition that plugin-guard would wake (a `home.file` gated on `programs.claude-code.plugins ? plugin-guard`, for example) shows even in a commit made before plugin-guard exists. Any other is of the kind "plugin-guard": each file it changes must be one of plugin-guard's, the files under `claude-code/plugin-guard/`, `claude-code/plugin-guard.nix`, `claude-code/plugins.nix`, `claude-code.nix`, `scripts/check-plugin-list.sh`, `scripts/test-plugin-guard.nix` and `.sh`, and `scripts/test-plugin-programs.nix` and `.sh` (the files of Task 5b's two commits); and the activation package of each configuration must be the same at the commit and at its parent with the same stand-in for plugin-guard on both sides: `extendModules` with a module that gives `programs.claude-code.plugins`, through `lib.mkForce`, as the configuration's own plugins with `plugin-guard = pkgs.emptyDirectory`, and forces `assertions` to the empty list, for that comparison only (Task 5a's first assertion refuses the stand-in, which is not a plugin of `claude-code/plugins.nix`). So what the commit changes in what is built is plugin-guard alone, and a definition gated on plugin-guard's presence is built on both sides, where it shows (an earlier form of this check took plugin-guard out on both sides, which hid such a definition: measured below). The check derives that from the configurations, so it holds for any later fix of plugin-guard too. It prints "kept <sha> (<kind>) <subject>" for each. It reads the files of a commit with `git diff --no-renames --name-only`, so that a file moved into plugin-guard's folder counts by its old name too, and it refuses a kept commit that changes no file before any evaluation. What it does not see: a definition that reads a value of plugin-guard itself (its `passthru`, for example), which the stand-in replaces, and a change that nothing builds inside one of these files (another mode of `scripts/check-plugin-list.sh`, for example): the reviews of rule 12 see those. It then takes, newest first, the other commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or `scripts/test-security-guidance-patch.sh` (Task 9b's test script: a fix of it alone must be reverted with its test commit, whose revert would otherwise stop on a conflict, measured below), and prints them, then the branch's commits after B, which it does not revert. Any of these checks, an empty list included, stops it before anything is reverted. Only then does it record HEAD as H0 and run the command; after it, it writes the revert commits it made (`git rev-list H0..HEAD`, newest first) to `$M/work/p2-undo-reverts`, which "Check the merge" below reads. It refuses a working tree that is not clean, so that the revert commits hold nothing else. It also refuses to run while `$M/work/p2-undo-reverts` exists, since an undo was then made already, and this plan has no redo: with B the branch's tip, a second undo would take the first one's reverts into its list (the plan review of 2026-12-15, on phase 1's undo, which has the same form). It stops at the first problem. A kept commit of the kind plugin-guard adds four light evaluations, one of the kind Task 5a eight, about 6 seconds each (in the trial below, the block took about 3 minutes, nearly all of it the 28 evaluations of the five kept commits): run the block with the Bash tool's `timeout` at 600000 ms (rule 11). Measured in scratch on 2026-12-16, under zsh and bash, on a clone of dothome at `81ca47c` with Task 5a's two commits, then a script commit, a lock commit and a later commit of `claude-code.nix`: the block kept Task 5a's two commits and reverted the two others, which left `claude-code.nix` equal to Task 5a's commit and `flake.lock` equal to A's; with one more commit carrying the line, which changed `flake.lock`, or only `claude-code.nix` but the activation package of fcaddet, it ended with COULD NOT RUN and reverted nothing, as it did with a record of B that named a tree. Measured again in scratch on 2026-12-16, with this form of the block, under zsh and bash, on a clone of dothome at `81ca47c` with Task 5a's two commits, Task 5b's two (with the line, and this plan's code), a script commit, stand-ins for the lock commit and for Task 9b's two commits with a fix of Task 9b's test script alone between them, Task 9c's three edits of `claude-code/plugins.nix`, and a fix of plugin-guard after Task 9c, with the line, which changed its comment and its entry in `claude-code/plugins.nix` (`limit = 7`): the block kept the five commits with the line, three of the kind plugin-guard and two of the kind Task 5a, and reverted the five others without a conflict, Task 9c's and the fix of the test script included, in about 3 minutes in each shell. After the reverts, `claude-code.nix` equalled Task 5b's commit, `claude-code/plugins.nix` was Task 5b's with the fix's lines, `flake.lock` and decision 8's check equalled A's, plugin-guard's files equalled the fix's, no file of Task 9b was left, no assertion failed, and the activation package of each configuration was A's, with plugin-guard taken out of the plugins (`s97xn1lx…` for fcaddet, `3cwq1281…` for f_caddet) and with the stand-in on both sides (`g5dpqdnb…` and `ysnnki30…`). With the block TEMPORARILY selecting without `scripts/test-security-guidance-patch.sh`, `git revert` stopped on Task 9b's test commit with a conflict ("git revert stopped before the end"). With one more commit with the line on top, the block ended with COULD NOT RUN and reverted nothing when that commit changed `flake.lock`, or `claude-code/check-plugin-programs.sh` (files of neither kind), or only `claude-code.nix`, with a planted `home.file` ("changes the activation package of fcaddet"), or `claude-code/plugins.nix`, with another plugin's source, or `claude-code/plugin-guard.nix` and `claude-code.nix`'s planted `home.file`, or `claude-code.nix` with a `home.file` gated on `programs.claude-code.plugins ? plugin-guard` and a comment of `scripts/check-plugin-list.sh` (all three "… beyond plugin-guard (the same stand-in for plugin-guard on both sides)"; the earlier form kept the last), or no file ("changes no file"), or moved `scripts/check-repo-settings.sh` into `claude-code/plugin-guard/` ("changes scripts/check-repo-settings.sh, which is neither …"; TEMPORARILY without `--no-renames`, the block kept that commit and reverted the five others). A commit with the line, of the kind Task 5a, that added the same gated `home.file` before Task 5b's commits, where it lay dormant, was refused at that commit ("… beyond plugin-guard (the same stand-in …)"); the earlier form kept it. With the block TEMPORARILY comparing the configurations as they are for the kind plugin-guard, it refused the fix of plugin-guard ("changes the activation package of fcaddet"): the stand-in on both sides is what lets plugin-guard's commits through. A commit with the line that changed the line of `claude-code/plugins.nix` next to Task 9c's first change (`# The 14 from upstream, …`) made `git revert` stop on Task 9c with a conflict, the block's COULD NOT RUN "git revert stopped before the end"; with one unchanged line between (a change of the header's third line), the reverts went through. plugin-guard's lines in that file, its comment, `package` and its entry, are at least three unchanged lines from each of Task 9c's three changes, so Task 9c's revert goes through next to a fix that keeps to them, as it did next to the fix above; Task 5b asks that of its fixes. No `git` command of the block holds the word `commit` (B is checked as `${B}^0`), so that rule 10 allows it after the switch.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; P2=$M/reference/phase-2; FB=$M/builds/phase-2-local/commit; FR=$M/work/p2-undo-reverts
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
@@ -5708,15 +7724,43 @@ BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; the
 [ ! -e "$FR" ] || { echo "COULD NOT RUN: $FR exists: an undo was made already, and this plan has no redo; nothing is reverted"; exit 2; }
 A=$(cat "$P2/start-commit" 2>/dev/null); [ -n "$A" ] || { echo "COULD NOT RUN: no record of the commit this plan started from in $P2/start-commit; nothing is reverted"; exit 2; }; echo "A: $A, the commit this plan started from (Task 0, step 2)"
 if [ -e "$FB" ]; then B=$(cat "$FB"); why="the commit built in Task 10, recorded in $FB"; else B=$(git -C "$R" rev-parse claude-code-plugins); why="the branch's tip: no commit was built in Task 10"; fi
-Bc=$(git -C "$R" rev-parse --verify --quiet "${B}^{commit}") || { echo "COULD NOT RUN: B ('$B') is not a commit; nothing is reverted"; exit 2; }; B=$Bc
+Bc=$(git -C "$R" rev-parse --verify --quiet "${B}^0") || { echo "COULD NOT RUN: B ('$B') is not a commit; nothing is reverted"; exit 2; }; B=$Bc
 echo "B: $B, $why"
 git -C "$R" merge-base --is-ancestor "$A" "$B" && git -C "$R" merge-base --is-ancestor "$B" claude-code-plugins || { echo "COULD NOT RUN: B is not on the branch after $A; nothing is reverted"; exit 2; }
 mg=$(git -C "$R" rev-list --merges "$A..$B") || { echo "COULD NOT RUN: git rev-list failed; nothing is reverted"; exit 2; }
 [ -z "$mg" ] || { echo "COULD NOT RUN: merge commits between $A and B, which one revert each cannot undo; nothing is reverted"; git -C "$R" log --oneline --merges "$A..$B"; exit 2; }
-built=$(git -C "$R" log --format=%H "$A..$B" -- . ':(exclude)scripts' ':(exclude)docs') && tests=$(git -C "$R" log --format=%H "$A..$B" -- 'scripts/*.nix') && all=$(git -C "$R" rev-list --topo-order "$A..$B") || { echo "COULD NOT RUN: git could not list the commits between $A and B; nothing is reverted"; exit 2; }
-sel=$'\n'"$built"$'\n'"$tests"$'\n'; shas=()
+built=$(git -C "$R" log --format=%H "$A..$B" -- . ':(exclude)scripts' ':(exclude)docs') && tests=$(git -C "$R" log --format=%H "$A..$B" -- 'scripts/*.nix' scripts/test-security-guidance-patch.sh) && all=$(git -C "$R" rev-list --topo-order "$A..$B") || { echo "COULD NOT RUN: git could not list the commits between $A and B; nothing is reverted"; exit 2; }
+tr=$(git -C "$R" log --format='%H %(trailers:key=Phase-2-undo,valueonly,separator=%x2C)' "$A..$B") || { echo "COULD NOT RUN: git could not read the trailers of the commits between $A and B; nothing is reverted"; exit 2; }
+keep=$(printf '%s\n' "$tr" | awk '$2 == "keep" { print $1 }')
+t5a=$'\n'"claude-code.nix"$'\n'"scripts/test-claude-code-assertions.nix"$'\n'"scripts/test-claude-code-assertions.sh"$'\n'
+pg=$'\n'"claude-code.nix"$'\n'"claude-code/plugins.nix"$'\n'"claude-code/plugin-guard.nix"$'\n'"scripts/check-plugin-list.sh"$'\n'"scripts/test-plugin-guard.nix"$'\n'"scripts/test-plugin-guard.sh"$'\n'"scripts/test-plugin-programs.nix"$'\n'"scripts/test-plugin-programs.sh"$'\n'
+same='hc: hc.activationPackage.drvPath'
+standin='hc: (hc.extendModules { modules = [ { assertions = hc.pkgs.lib.mkForce [ ]; programs.claude-code.plugins = hc.pkgs.lib.mkForce (hc.config.programs.claude-code.plugins // { plugin-guard = hc.pkgs.emptyDirectory; }); } ]; }).activationPackage.drvPath'
+while read -r K; do
+  [ -n "$K" ] || continue
+  KP=$(git -C "$R" rev-parse --verify --quiet "$K^") && files=$(git -C "$R" diff --no-renames --name-only "$KP" "$K") || { echo "COULD NOT RUN: git could not read $K or its parent; nothing is reverted"; exit 2; }
+  [ -n "$files" ] || { echo "COULD NOT RUN: $K carries Phase-2-undo: keep but changes no file; nothing is reverted"; exit 2; }
+  kind="Task 5a"; cmp=(same standin)
+  while read -r f; do case $t5a in *$'\n'"$f"$'\n'*) ;; *) kind=plugin-guard; cmp=(standin) ;; esac; done <<<"$files"
+  if [ "$kind" = plugin-guard ]; then
+    while read -r f; do
+      case $f in claude-code/plugin-guard/*) continue ;; esac
+      case $pg in *$'\n'"$f"$'\n'*) ;; *) echo "COULD NOT RUN: $K carries Phase-2-undo: keep but changes $f, which is neither one of Task 5a's files nor one of plugin-guard's; nothing is reverted"; exit 2 ;; esac
+    done <<<"$files"
+  fi
+  for c in fcaddet f_caddet; do
+    for x in "${cmp[@]}"; do
+      if [ "$x" = same ]; then ap=$same; but=""; else ap=$standin; but=" beyond plugin-guard (the same stand-in for plugin-guard on both sides)"; fi
+      a=$(nix eval --raw "git+file://$R?rev=$KP#homeConfigurations.$c" --apply "$ap" </dev/null) && b=$(nix eval --raw "git+file://$R?rev=$K#homeConfigurations.$c" --apply "$ap" </dev/null) || { echo "COULD NOT RUN: cannot evaluate $c at $K or at its parent; nothing is reverted"; exit 2; }
+      [ "$a" = "$b" ] || { echo "COULD NOT RUN: $K carries Phase-2-undo: keep but changes the activation package of $c$but; nothing is reverted"; exit 2; }
+    done
+  done
+  echo "kept $K ($kind) $(git -C "$R" log -1 --format=%s "$K")"
+done <<<"$keep"
+sel=$'\n'"$built"$'\n'"$tests"$'\n'; kp=$'\n'"$keep"$'\n'; shas=()
 while read -r C; do
   [ -n "$C" ] || continue
+  case $kp in *$'\n'"$C"$'\n'*) continue ;; esac
   case $sel in *$'\n'"$C"$'\n'*) shas+=("$C"); echo "found $C $(git -C "$R" log -1 --format=%s "$C")" ;; esac
 done <<<"$all"
 [ "${#shas[@]}" -gt 0 ] || { echo "COULD NOT RUN: no commit between $A and B changes what is built; nothing is reverted"; exit 2; }
@@ -5733,11 +7777,11 @@ git -C "$R" log --format='%h %s%n%(trailers:only,unfold)' "$H0..HEAD"; git -C "$
 ```
 Expected:
 1. "on the branch claude-code-plugins", "A: <sha>, the commit this plan started from (Task 0, step 2)", then "B: <sha>, the commit built in Task 10, recorded in …/builds/phase-2-local/commit", or, before Task 10, "B: <sha>, the branch's tip: no commit was built in Task 10".
-2. Lines "found <sha> <subject>", newest first, before any revert: the commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, with "flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads" the last (Task 9's commit, the oldest) and, among them, "claude-code.nix: security-guidance as the patched derivation (design decision 12)" (Task 9c), which is not always the first: a later commit that changes what is built, a fix after a review for example, comes before it. Then "found, newest first: <n> commit(s) between <A> and B that change what is built", and a line "after B, not reverted: <sha> <subject>" for each commit of the branch after B, if there is one.
+2. Lines "kept <sha> (<kind>) <subject>", newest first: "(plugin-guard) claude-code: plugin-guard, dothome's own plugin, warns about plugins outside decision 8's check" and "(plugin-guard) scripts: the test of plugin-guard, before plugin-guard" (Task 5b's commits), then "(Task 5a) claude-code.nix: assertions, nothing through programs.claude-code outside decision 8's check" and "(Task 5a) scripts: the test of claude-code.nix's assertions, before the assertions" (Task 5a's), with any fix after their reviews among them, and any later fix of plugin-guard before them. Then lines "found <sha> <subject>", newest first, before any revert: the other commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or `scripts/test-security-guidance-patch.sh`, with "flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads" the last (Task 9's commit, the oldest) and, among them, "claude-code/plugins.nix: security-guidance as the patched derivation (design decision 12)" (Task 9c), which is not always the first: a later commit that changes what is built, a fix after a review for example, comes before it. Then "found, newest first: <n> commit(s) between <A> and B that change what is built", and a line "after B, not reverted: <sha> <subject>" for each commit of the branch after B, if there is one.
 3. "H0: <sha>, the branch before the reverts", then, for each commit found, newest first, git's lines: `[claude-code-plugins <sha>] Revert "<subject>"` and the change's summary (no `mode change`; a commit that created files shows `delete mode` lines for them); then "the reverts, newest first, recorded in …/work/p2-undo-reverts".
-4. The reverts, newest first (the lock's on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
+4. The reverts, newest first (the revert of the lock commit on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
 
-A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: an undo made already (`$M/work/p2-undo-reverts` exists), no record of the commit this plan started from, a B that is not a commit on the branch after it, a merge commit between them or an empty list (nothing is reverted then), git stopping before the end of the list, or a list of the reverts that could not be written. When git stops, on a conflict for example, the block names the commit git could not revert ("git stopped at: …"), the reverts already committed ("reverted already: …") and the files git left half reverted, and it leaves the sequence open. The user decides between `git -C "$R" revert --abort`, which takes the branch back to H0 and drops the reverts already made, and going on: once the conflict is resolved and its files are staged (`git add` or `git rm`), the block below runs `git revert --continue` with the block's `GIT_EDITOR` and no input, as the reverts ran. With the session's `GIT_EDITOR`, `true`, the commit resolved and the ones after it would lack rule 6's two lines (both measured in scratch, 2026-12-15).
+A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C "$R" status` shows: an undo made already (`$M/work/p2-undo-reverts` exists), no record of the commit this plan started from, a B that is not a commit on the branch after it, a merge commit between them, a commit with the line `Phase-2-undo: keep` that changes no file, or a file of neither kind, or an activation package beyond its kind, or an empty list (nothing is reverted then), git stopping before the end of the list, or a list of the reverts that could not be written. When git stops, on a conflict for example (a kept commit after Task 9c that changed a line of `claude-code/plugins.nix` next to one of Task 9c's changes would make one), the block names the commit git could not revert ("git stopped at: …"), the reverts already committed ("reverted already: …") and the files git left half reverted, and it leaves the sequence open. The user decides between `git -C "$R" revert --abort`, which takes the branch back to H0 and drops the reverts already made, and going on: once the conflict is resolved and its files are staged (`git add` or `git rm`), the block below runs `git revert --continue` with the block's `GIT_EDITOR` and no input, as the reverts ran. With the session's `GIT_EDITOR`, `true`, the commit resolved and the ones after it would lack rule 6's two lines (both measured in scratch, 2026-12-15).
 ```bash
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
@@ -5780,4 +7824,4 @@ echo "remote $remote"; echo "branch $tip"; [ "$remote" = "$tip" ] && echo "SAME"
 ```
 Expected: SAME. DIFFERENT stops the undo and goes to the user.
 
-Phase 3 (serena) is planned separately. It starts by extending decision 8's check to handle its known limits, since serena is added beyond the 14 (phase 1, Task 7b; the user's decision of 2026-12-15).
+Phase 3 (serena) is planned separately (spec step 3, at `4056866`). It starts by extending decision 8's check to handle its known limits, since serena is added beyond the 15, the 14 from upstream and plugin-guard (phase 1, Task 7b; the user's decision of 2026-12-15; spec step 3 item 2). Its plan proposes how serena meets Task 5a's assertions, which refuse any entry of `mcpServers` (decision 13): the assertion lifted for serena alone, or serena brought in another way; the user decides. Whatever it declares for serena, it also adds to plugin-guard's names, in `claude-code/plugins.nix`, or plugin-guard warns about it at every session start ("Spec conflicts").
