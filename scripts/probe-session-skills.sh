@@ -61,15 +61,20 @@ if [ -n "$require" ]; then
   while IFS=' ' read -r kind alts rest || [ -n "$kind" ]; do
     lineno=$((lineno + 1))
     if [ -z "$kind" ]; then continue; fi
-    # Two words, the second made of names joined by "|", none of them empty, and no control character (a CRLF line end
-    # would stay in the last name, which the session would then never show).
-    if [ -n "$rest" ] || [[ -z $alts || $alts == '|'* || $alts == *'|' || $alts == *'||'* || $kind$alts == *[[:cntrl:]]* ]]; then
+    # No control character: a CRLF line end would stay in the last name, which the session would then never show. The
+    # message says so and shows the line's words as printf %q does ($'...\r'), since printed raw a carriage return would
+    # make the line look well formed, in a terminal and through a screen reader.
+    if [[ $kind$alts$rest == *[[:cntrl:]]* ]]; then
+      could_not_run "$require: a line is not \"KIND NAME[|ALIAS]...\" (a control character): $(printf %q "$kind${alts:+ $alts}${rest:+ $rest}")"
+    fi
+    # Two words, the second made of names joined by "|", none of them empty.
+    if [ -n "$rest" ] || [[ -z $alts || $alts == '|'* || $alts == *'|' || $alts == *'||'* ]]; then
       could_not_run "$require: a line is not \"KIND NAME[|ALIAS]...\": $kind $alts $rest"
     fi
     case $kind in
       skill | command) list=skill ;;
       agent) list=agent ;;
-      *) could_not_run "$require: unknown kind $kind" ;;
+      *) could_not_run "$require: unknown kind $(printf %q "$kind")" ;; # %q as above: never a raw control character
     esac
     IFS='|' read -r -a alt <<<"$alts"
     for a in "${alt[@]}"; do
@@ -190,7 +195,11 @@ if [ "$write" = yes ]; then
   for p in "${paths[@]}"; do
     echo "written with the Write tool: $p"
   done
-  if [ "$written" -eq 0 ]; then echo "WRONG: the session wrote no file with the Write tool"; problems=$((problems + 1)); fi
+  # The lines above may show a file written elsewhere: this one says it is probe-write.txt that was not written.
+  if [ "$written" -eq 0 ]; then
+    echo "WRONG: the session wrote no file with the Write tool (none named probe-write.txt)"
+    problems=$((problems + 1))
+  fi
 fi
 note=""
 if [ "$has_paths" != true ]; then note=" (NOTE: the init message lists no plugin folders, so where each plugin came from was NOT checked)"; fi
