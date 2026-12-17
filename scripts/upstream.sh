@@ -15,8 +15,10 @@
 #     its map line, and the map names a plugin once (Task 2's read_map refuses a name given twice); any other is
 #     COULD NOT RUN.
 # OUT_FILE and OUT_MAP are records. Each is checked before any network read (it must not exist, and its folder must
-# be writable: need_new_output), and written at the end, never over a file and never half-written (write_new, both in
-# lib/common.sh): a write that fails, or a stop, leaves no record, so that a rerun is not refused with "exists already".
+# be writable: need_new_output), and written as the last step before PASS, never over a file and never half-written
+# (write_new, both in lib/common.sh): a write that fails, or a stop before the record is written, leaves no record, so
+# that a rerun is not refused with "exists already". A stop in the instant after it is written leaves the complete
+# record and a COULD NOT RUN: remove the record before a rerun.
 # It reads from GitHub, and trees adds the fetched trees to the Nix store (a fetch, not a build). No credential
 # prompt is ever shown: with GIT_TERMINAL_PROMPT=0 alone, git still opened an ssh-askpass dialog for a repository
 # that asked for credentials (measured 2026-12-13), so the askpass variables and the credential helper are emptied

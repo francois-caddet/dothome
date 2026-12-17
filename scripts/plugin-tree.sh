@@ -22,32 +22,38 @@
 #   plugin-tree.sh cited MAP FILE...
 #     Every "PLUGIN:NAME" written in the FILEs, for a PLUGIN of MAP, must be a skill (or its alias), a command, or an
 #     agent (or its alias) of that plugin's folder. FAIL lists the others; the output counts what was checked.
+#     COULD NOT RUN when the FILEs cite no PLUGIN:NAME at all: there is then nothing to check.
 #   plugin-tree.sh texts [--search-docs PLUGIN]... [--whole PLUGIN RELPATH]... OLD_MAP NEW_MAP OUT_FILE
 #     The texts a plugin gives Claude or its subagents that are new or changed from OLD_MAP to NEW_MAP (both maps must
 #     name the same plugins): every file under skills/ (a skill's SKILL.md, its other Markdown files, its scripts and
 #     data files) and every .md file under agents/ and commands/ of each NEW_MAP folder that is absent from the OLD_MAP
 #     folder or differs from it. One line each, "new|changed PLUGIN RELPATH LINES HOW", by plugin, then path; LINES is
-#     the file's line count at NEW_MAP, HOW how the contradiction report reads it, "whole" or "search" (where the word
-#     search points). Read whole: each skills/DIR/SKILL.md, agent prompt and command; a skill's other .md files, except
-#     those of a --search-docs PLUGIN; and each file a --whole names. Every other file under skills/ is "search". A
-#     --whole must name a listed file under skills/ that is not Markdown, and a --search-docs a plugin of the maps.
-#     A removed text is not listed. OUT_FILE must not exist. The list is what the contradiction report reads (Task 7).
+#     wc -l of the file at NEW_MAP, a count of its newlines (a last line without a final newline is not counted), HOW
+#     how the contradiction report reads it, "whole" or "search" (where the word search points). Read whole: each
+#     skills/DIR/SKILL.md, agent prompt and command; a skill's other .md files, except those of a --search-docs PLUGIN;
+#     and each file a --whole names. Every other file under skills/ is "search". A --whole must name a listed file
+#     under skills/ that is not Markdown, and a --search-docs a plugin of the maps. A removed text is not listed.
+#     OUT_FILE must not exist. The list is what the contradiction report reads (Task 7).
 #   plugin-tree.sh search MAP LIST...
 #     The word search of the contradiction report (search_groups below) over the files the LISTs name, whose lines
 #     start "KIND PLUGIN RELPATH" (as texts writes them), each file read in PLUGIN's folder of MAP: one line per line
 #     found, "PLUGIN RELPATH N:TEXT", then PASS with the counts. COULD NOT RUN when a listed file is not there.
 #   plugin-tree.sh read-report [--quote PLUGIN RELPATH TEXT]... MAP REPORT LIST...
-#     Whether the contradiction report covers the LISTs (lines as for search). REPORT must hold exactly one heading
-#     line "### PLUGIN RELPATH" for each listed file and none for another, and in each section (up to the next "### "
-#     or "## " line) a line starting "Verdict: ". In a listed file's section, each line the word search finds in that
+#     Whether the contradiction report covers the LISTs (lines as for search: COULD NOT RUN, as there, when a listed
+#     file is not in MAP, whether or not the report has a section for it). REPORT must hold exactly one heading line
+#     "### PLUGIN RELPATH" for each listed file and none for another, and in each section (up to the next "### " or
+#     "## " line) a line starting "Verdict: ". In a listed file's section, each line the word search finds in that
 #     file (read in MAP) must be within an entry "N. Plugin text, lines A-B:" (or "line A:") or on a line
 #     "Pointer lines A, B-C: REASON" (or "Pointer line A: REASON"), where each line, and each range's first and last
-#     line, is a line the search finds; the line "Search: no hit." stands exactly where the search finds nothing.
+#     line, is a line the search finds; the line "Search: no hit." stands exactly where the search finds nothing. An
+#     entry's lines must be lines of the file: A from 1, and B from A up to the file's last line.
 #     Each --quote TEXT must be on an entry's "N. Plugin text, line" line in that file's section: a passage quoted
 #     only on a pointer line is not found. FAIL lists each problem: TWICE, MISSING, EXTRA, NO VERDICT, QUOTE NOT
-#     FOUND, BAD POINTER LINE, BAD POINTER RANGE, NO SEARCH LINE, WRONG NO HIT, UNCOVERED.
-# The OUT_FILEs are records: each is checked before the work (need_new_output) and written at its end (write_new, both
-# in lib/common.sh), never over a file and never half-written, so that a stop leaves none and a rerun is not refused.
+#     FOUND, BAD ENTRY RANGE, BAD POINTER LINE, BAD POINTER RANGE, NO SEARCH LINE, WRONG NO HIT, UNCOVERED.
+# The OUT_FILEs are records: each is checked before the work (need_new_output) and written as the last step before
+# PASS (write_new, both in lib/common.sh), never over a file and never half-written. A stop before it is written leaves
+# none, so a rerun is not refused; a stop in the instant after it is written leaves the complete record and a COULD
+# NOT RUN: remove the record before a rerun.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
@@ -142,7 +148,7 @@ cmd_changes() {
 cmd_session_names() {
   [ $# -eq 2 ] || could_not_run "usage: plugin-tree.sh session-names MAP OUT_FILE"
   local -A map=()
-  local n out=$2
+  local n nn out=$2
   need_new_output "$out"
   make_workdir
   read_map "$1" map
@@ -162,16 +168,17 @@ cmd_session_names() {
   done
   LC_ALL=C sort -u "$WORK/all" >"$WORK/sorted"
   [ -s "$WORK/sorted" ] || could_not_run "no skill, command or agent in the plugins of $1"
+  nn=$(wc -l <"$WORK/sorted")
   write_new "$WORK/sorted" "$out"
-  pass "$(wc -l <"$out") names for ${#map[@]} plugins written to $out"
+  pass "$nn names for ${#map[@]} plugins written to $out"
 }
 
 cmd_cited() {
   [ $# -ge 2 ] || could_not_run "usage: plugin-tree.sh cited MAP FILE..."
   local -A map=()
-  local n f c s re cites distinct missing=0
+  local map_file=$1 n f c s re cites distinct missing=0
   make_workdir
-  read_map "$1" map
+  read_map "$map_file" map
   shift
   : >"$WORK/known"
   for n in "${!map[@]}"; do
@@ -192,15 +199,20 @@ cmd_cited() {
     awk -v f="$f" '{ print $0 "\t" f }' "$WORK/one" >>"$WORK/cited"
   done
   cites=$(wc -l <"$WORK/cited")
+  [ "$cites" -gt 0 ] || could_not_run "the files cite no PLUGIN:NAME of the plugins of $map_file: there is nothing to check"
   cut -f1 "$WORK/cited" | LC_ALL=C sort -u >"$WORK/distinct"
   distinct=$(wc -l <"$WORK/distinct")
   while IFS= read -r c; do
-    if grep -qxF -- "$c" "$WORK/known"; then
-      echo "ok: $c"
-    else
-      echo "NOT FOUND: $c, cited in $(awk -F '\t' -v c="$c" '$1 == c { print $2 }' "$WORK/cited" | LC_ALL=C sort -u | paste -sd ' ')"
-      missing=$((missing + 1))
-    fi
+    s=0
+    grep -qxF -- "$c" "$WORK/known" || s=$?
+    case $s in
+      0) echo "ok: $c" ;;
+      1)
+        echo "NOT FOUND: $c, cited in $(awk -F '\t' -v c="$c" '$1 == c { print $2 }' "$WORK/cited" | LC_ALL=C sort -u | paste -sd ' ')"
+        missing=$((missing + 1))
+        ;;
+      *) could_not_run "grep failed looking up $c among the plugins' names (status $s)" ;;
+    esac
   done <"$WORK/distinct"
   if [ "$missing" -eq 0 ]; then pass "$cites citation(s) of $distinct name(s), all present"; fi
   fail "$missing of $distinct cited name(s) missing"
@@ -266,7 +278,7 @@ search_hits() {
 
 cmd_texts() {
   local -A old_map=() new_map=() search_docs=() whole=() used=()
-  local n f s st one out total changed=0 how key nw ns
+  local n f s st one out total changed=0 how key lines nt nw ns
   while [ $# -gt 0 ]; do
     case $1 in
       --search-docs)
@@ -323,7 +335,9 @@ cmd_texts() {
       else
         how=search
       fi
-      echo "$st $n $f $(wc -l <"${new_map[$n]}/$f") $how" >>"$WORK/texts"
+      # The count in its own assignment: inside echo's arguments, a failed wc would leave the field empty.
+      lines=$(wc -l <"${new_map[$n]}/$f") || could_not_run "cannot count the lines of $n's $f"
+      echo "$st $n $f $lines $how" >>"$WORK/texts"
       one=1
     done <"$WORK/new"
     changed=$((changed + one))
@@ -331,10 +345,14 @@ cmd_texts() {
   for key in "${!whole[@]}"; do
     [ -n "${used[$key]+set}" ] || could_not_run "--whole $key names no listed file under skills/ that is not Markdown"
   done
+  # The counts come from the copy in $WORK, so that write_new is the last step before pass.
+  nt=$(wc -l <"$WORK/texts")
+  nw=$(awk '$5 == "whole" { k++ } END { print k + 0 }' "$WORK/texts")
+  ns=$(awk '$5 == "search" { k++ } END { print k + 0 }' "$WORK/texts")
+  # Every line ends in its HOW as the fifth field, which Task 7 reads; a line with a field missing would not.
+  [ $((nw + ns)) -eq "$nt" ] || could_not_run "$nt text line(s), but $nw read whole and $ns where the search points: a line is not \"KIND PLUGIN RELPATH LINES HOW\""
   write_new "$WORK/texts" "$out"
-  nw=$(awk '$5 == "whole" { k++ } END { print k + 0 }' "$out")
-  ns=$(awk '$5 == "search" { k++ } END { print k + 0 }' "$out")
-  pass "$(wc -l <"$out") text(s) new or changed in $changed of $total plugins ($nw read whole, $ns where the search points), written to $out"
+  pass "$nt text(s) new or changed in $changed of $total plugins ($nw read whole, $ns where the search points), written to $out"
 }
 
 cmd_search() {
@@ -366,7 +384,7 @@ cmd_search() {
 cmd_read_report() {
   local -a quotes=()
   local -A map=()
-  local map_file rep l i total pl f hl=0
+  local map_file rep l i total pl f s nl hl=0
   while [ $# -gt 0 ] && [ "$1" = --quote ]; do
     [ $# -ge 4 ] || could_not_run "usage: --quote PLUGIN RELPATH TEXT"
     quotes+=("$2" "$3" "$4")
@@ -387,6 +405,12 @@ cmd_read_report() {
   [ -s "$WORK/want-sorted" ] || could_not_run "the lists name no file"
   LC_ALL=C uniq -d "$WORK/want-sorted" >"$WORK/want-twice"
   [ ! -s "$WORK/want-twice" ] || could_not_run "the lists name a file twice: $(head -n 1 "$WORK/want-twice")"
+  # Every listed file must be in MAP, as search requires, whether or not the report has a section for it: a list
+  # line naming the wrong plugin or file is the list's fault, not a MISSING section.
+  while read -r pl f; do
+    [ -n "${map[$pl]+set}" ] || could_not_run "the lists name $pl, a plugin $map_file does not name"
+    [ -f "${map[$pl]}/$f" ] || could_not_run "no file $f in $pl's folder ${map[$pl]}"
+  done <"$WORK/listed"
   total=$(wc -l <"$WORK/want-sorted")
   awk '/^### /' "$rep" | LC_ALL=C sort >"$WORK/have"
   LC_ALL=C uniq -d "$WORK/have" | sed 's/^### /TWICE: /' >"$WORK/problems"
@@ -408,27 +432,46 @@ cmd_read_report() {
   done
   # The word search: in each listed file's section, every line it finds must be within an entry's lines or on a
   # "Pointer lines" line, and "Search: no hit." must stand exactly where it finds nothing. A file without a section
-  # is already MISSING.
+  # is already MISSING. An entry's lines must be lines of the file (counted as awk reads them, so a last line without
+  # a final newline is one).
   while read -r pl f; do
-    grep -q -x -F -- "### $pl $f" "$WORK/have-once" || continue
-    [ -n "${map[$pl]+set}" ] || could_not_run "the lists name $pl, a plugin $map_file does not name"
-    [ -f "${map[$pl]}/$f" ] || could_not_run "no file $f in $pl's folder ${map[$pl]}"
+    s=0
+    grep -q -x -F -- "### $pl $f" "$WORK/have-once" || s=$?
+    case $s in
+      0) ;;
+      1) continue ;;
+      *) could_not_run "grep failed looking for the section of $pl $f (status $s)" ;;
+    esac
     search_hits "${map[$pl]}/$f" "$WORK/hits"
     cut -d: -f1 "$WORK/hits" >"$WORK/hit-lines"
     hl=$((hl + $(wc -l <"$WORK/hit-lines")))
-    H="### $pl $f" N="$pl $f" awk -v hits="$WORK/hit-lines" '
+    nl=$(awk 'END { print NR }' "${map[$pl]}/$f") || could_not_run "cannot count the lines of $pl's $f"
+    s=0
+    H="### $pl $f" N="$pl $f" awk -v hits="$WORK/hit-lines" -v nl="$nl" '
       function cover(r,   a, b, j) {
         a = r; b = r
         if (index(r, "-")) { a = substr(r, 1, index(r, "-") - 1); b = substr(r, index(r, "-") + 1) }
         for (j = 1; j <= nw; j++) if (ord[j] + 0 >= a + 0 && ord[j] + 0 <= b + 0) got[j] = 1
       }
-      BEGIN { while ((getline n < hits) > 0) { ord[++nw] = n; ishit[n + 0] = 1 } }
+      # A read error of the line numbers (getline -1) must not read as a file the search finds nothing in: BEGIN stops
+      # there, and END, which awk still runs after an exit, exits 2 before it prints any problem.
+      BEGIN {
+        while ((rc = (getline n < hits)) > 0) { ord[++nw] = n; ishit[n + 0] = 1 }
+        if (rc < 0) { print "cannot read " hits > "/dev/stderr"; bad = 1; exit }
+      }
       $0 == ENVIRON["H"] { s = 1; next }
       s && (/^### / || /^## /) { s = 0 }
       !s { next }
       /^Search: no hit\.$/ { nohit = 1; next }
       /^[0-9]+\. Plugin text, lines? [0-9]+(-[0-9]+)?:/ {
-        r = $0; sub(/^[0-9]+\. Plugin text, lines? /, "", r); sub(/:.*$/, "", r); cover(r); next
+        r = $0; sub(/^[0-9]+\. Plugin text, lines? /, "", r); sub(/:.*$/, "", r)
+        a = r; b = r
+        if (index(r, "-")) { a = substr(r, 1, index(r, "-") - 1); b = substr(r, index(r, "-") + 1) }
+        if (a + 0 < 1 || b + 0 < a + 0 || b + 0 > nl + 0) {
+          print "BAD ENTRY RANGE: " ENVIRON["N"] ": " r " is not a range of the file'\''s " nl " line(s)"
+          next
+        }
+        cover(r); next
       }
       /^Pointer lines? / {
         r = $0; sub(/^Pointer lines? /, "", r)
@@ -450,12 +493,14 @@ cmd_read_report() {
         }
       }
       END {
+        if (bad) exit 2
         if (nw == 0 && !nohit) print "NO SEARCH LINE: " ENVIRON["N"] ": the search finds no line, and the section does not say \"Search: no hit.\""
         if (nw > 0 && nohit) print "WRONG NO HIT: " ENVIRON["N"] ": \"Search: no hit.\", but the search finds " nw " line(s)"
         u = ""
         for (j = 1; j <= nw; j++) if (!got[j]) u = u (u == "" ? "" : ", ") ord[j]
         if (u != "") print "UNCOVERED: " ENVIRON["N"] ": line(s) " u " of the search are in no entry and on no pointer line"
-      }' "$rep" >>"$WORK/problems"
+      }' "$rep" >>"$WORK/problems" || s=$?
+    [ "$s" -eq 0 ] || could_not_run "cannot read the lines the search finds in $pl's $f, or the report $rep (awk status $s)"
   done <"$WORK/listed"
   if [ ! -s "$WORK/problems" ]; then
     pass "$total listed file(s), each with one section and a verdict in $rep; $hl line(s) of the word search accounted for; $((${#quotes[@]} / 3)) quote(s) found"

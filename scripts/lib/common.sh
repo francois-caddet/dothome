@@ -116,6 +116,7 @@ need_jq() {
 
 # read_map FILE ARRAY fills the associative array ARRAY, which the caller declares (local -A NAME=()), from a map file:
 # one "NAME FOLDER" line per plugin, as upstream.sh trees writes it. Every FOLDER must exist.
+# ARRAY cannot be named into, file, n, p or rest: the nameref would then name a local of read_map, not the caller's.
 read_map() {
   local file=$1 n p rest
   local -n into=$2
@@ -130,22 +131,28 @@ read_map() {
   [ "${#into[@]}" -gt 0 ] || could_not_run "$file names no plugin"
 }
 
-# need_new_output OUT: OUT, a record, must not exist, and its folder must exist and be writable. Checked before any
-# long or network work; write_new then writes OUT.
+# need_new_output OUT: OUT, a record, must not exist, not even as a symbolic link (-e follows a link, so it misses one
+# that points nowhere: -L sees it), and its folder must exist and be writable. Checked before any long or network
+# work; write_new then writes OUT.
 need_new_output() {
   local dir
   dir=$(dirname -- "$1")
-  [ ! -e "$1" ] || could_not_run "$1 exists already"
+  { [ ! -e "$1" ] && [ ! -L "$1" ]; } || could_not_run "$1 exists already"
   { [ -d "$dir" ] && [ -w "$dir" ]; } || could_not_run "cannot write $1: no writable folder $dir"
 }
 
 # write_new FILE OUT copies FILE to the record OUT, never over a file, and never leaves OUT half-written. The copy goes
 # to the part file OUT.part.PID (PID: this script's), created only if no such file exists (set -C). A hard link then
-# names it OUT: the link fails if OUT exists, so a file that appeared during the run is never written over, and it
-# names a complete file at once. The part file's own name is then removed. A failed copy or link removes the part
-# file, and so does the exit trap after any stop it sees (an error, HUP, INT, TERM), so that a rerun finds no OUT. Only
-# a kill no trap sees (SIGKILL) can leave a part file behind: it is never OUT, its name ends in ".part.PID", and a
-# rerun, which has another PID, is not blocked by it.
+# names it OUT, and names a complete file at once. The link is made with ln -T, so OUT is always the link's own name:
+# it fails if anything exists at OUT, even a folder or a link to one that appeared during the run (without -T, ln
+# would put the link inside that folder and succeed), so nothing is ever written over or into what is there. The part
+# file's own name is then removed. A failed copy or link removes the part file, and so does the exit trap after any
+# stop it sees (an error, HUP, INT, TERM): a stop before the link leaves no OUT, and a rerun is not refused. A window
+# remains: a stop after the link (while the part file's name is removed, or before the caller's verdict) leaves the
+# complete OUT and ends in COULD NOT RUN; a rerun then says "exists already", so remove OUT before a rerun. Callers
+# keep it short: write_new is their last step before pass, and nothing reads OUT after it. Only a kill no trap sees
+# (SIGKILL) can leave a part file behind: it is never OUT, its name ends in ".part.PID", and a rerun, which has another
+# PID, is not blocked by it.
 write_new() {
   local part="$2.part.$$"
   make_workdir
@@ -163,7 +170,7 @@ write_new() {
     _partial=""
     could_not_run "cannot write $2; the partial file is removed"
   fi
-  if ! ln -- "$part" "$2" 2>"$WORK/err"; then
+  if ! ln -T -- "$part" "$2" 2>"$WORK/err"; then
     sed 's/^/    /' "$WORK/err" >&2
     rm -f -- "$part" || true
     could_not_run "cannot create $2"
