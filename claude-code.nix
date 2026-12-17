@@ -8,10 +8,76 @@
 # read yet; what it does not see is under "Known limits" in claude-code/check-plugin-programs.sh. The 14 sources are in
 # claude-code/plugins.nix, which the check's test reads too.
 { inputs }:
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   # The plugin's tree through decision 8's check, named claude-plugin-NAME.
   checked = name: src: pkgs.callPackage ./claude-code/check-plugin-programs.nix { inherit name src; };
+  # The plugins, each through decision 8's check: the only values the assertions below accept in
+  # programs.claude-code.plugins. A plugin is added here (or in claude-code/plugins.nix), never elsewhere.
+  plugins = lib.mapAttrs checked (import ./claude-code/plugins.nix { inherit pkgs inputs; });
+  cfg = config.programs.claude-code;
+  # The assertions (the user's decisions of 2026-12-16): programs.claude-code adds nothing that Claude Code would load or
+  # run beyond the plugins above, from this module or any other (home.nix, the NixOS system): home-manager would link or
+  # start it outside decision 8's check. One assertion for each option, so that each refusal names its option. Tested
+  # by scripts/test-claude-code-assertions.sh. One is lifted only by the user's decision, recorded in the commit that
+  # lifts it: one edit here takes the assertion (or a key of settingsKeys) out, and the same commit updates the test,
+  # whose plant for it would then build.
+  checkedPaths = map toString (lib.attrValues plugins);
+  # Each plugin value with its name; the list form, which home-manager still accepts, by its place.
+  pluginEntries =
+    if builtins.isList cfg.plugins then
+      lib.imap1 (i: value: { name = "list entry ${toString i}"; inherit value; }) cfg.plugins
+    else
+      lib.mapAttrsToList lib.nameValuePair cfg.plugins;
+  # The values that are not one of the trees above, compared by store path.
+  unchecked = map (e: e.name) (lib.filter (e: !(builtins.elem (toString e.value) checkedPaths)) pluginEntries);
+  names = set: lib.concatStringsSep ", " (lib.attrNames set);
+  # The keys of programs.claude-code.settings that make Claude Code 2.1.337 run a command, or load a plugin, a
+  # marketplace or an MCP server, read in its settings schema and its documentation (phase 2 plan, fact 15), one per
+  # line; `env` among them, since it can set CLAUDE_CODE_SHELL_PREFIX, the program that wraps every command Claude Code
+  # starts. Known limit, as for decision 8's check: the list holds for 2.1.337, and is read again in the schema and the
+  # documentation of any newer Claude Code before this module installs it, since a key added since then would pass
+  # unrefused.
+  settingsKeys = [
+    [ "additionalMarketplaces" ]
+    [ "apiKeyHelper" ]
+    [ "awsAuthRefresh" ]
+    [ "awsCredentialExport" ]
+    [ "enableAllProjectMcpServers" ]
+    [ "enabledMcpjsonServers" ]
+    [ "enabledPlugins" ]
+    [ "env" ]
+    [ "extraKnownMarketplaces" ]
+    [ "fileSuggestion" ]
+    [ "gcpAuthRefresh" ]
+    [ "hooks" ]
+    [ "managedMcpServers" ]
+    [ "otelHeadersHelper" ]
+    [ "policyHelper" ]
+    [ "policyHelpers" ]
+    [ "processWrapper" ]
+    [ "proxyAuthHelper" ]
+    [ "sandbox" "bwrapPath" ]
+    [ "sandbox" "ripgrep" ]
+    [ "sandbox" "socatPath" ]
+    [ "sshHostCommands" ]
+    [ "statusLine" ]
+    [ "subagentStatusLine" ]
+  ];
+  settingsFound = map (p: "`${lib.concatStringsSep "." p}`") (lib.filter (p: lib.hasAttrByPath p cfg.settings) settingsKeys);
+  rule =
+    "dothome adds nothing through programs.claude-code that Claude Code would load or run beyond the plugins of "
+    + "claude-code/plugins.nix through decision 8's check, since home-manager would link or start it outside that check "
+    + "(claude-code.nix; the user's decisions of 2026-12-16)";
+  # An option that holds an attribute set must stay empty; an option that holds a folder must stay null.
+  empty = option: {
+    assertion = cfg.${option} == { };
+    message = "programs.claude-code.${option} holds ${names cfg.${option}}. ${rule}";
+  };
+  unset = option: {
+    assertion = cfg.${option} == null;
+    message = "programs.claude-code.${option} is the folder ${toString cfg.${option}}. ${rule}";
+  };
 in
 {
   programs.claude-code = {
@@ -23,6 +89,50 @@ in
     # No plugin beyond these 14, and no MCP server, LSP server or skill through programs.claude-code (home-manager links
     # those outside decision 8's check), is added before the check handles its known limits (the user's decision of
     # 2026-12-15; claude-code/check-plugin-programs.sh, "Known limits").
-    plugins = lib.mapAttrs checked (import ./claude-code/plugins.nix { inherit pkgs inputs; });
+    inherit plugins;
   };
+  assertions = [
+    {
+      assertion = unchecked == [ ];
+      message =
+        "programs.claude-code.plugins holds what is not a plugin of claude-code/plugins.nix through decision 8's "
+        + "check (compared by store path): ${lib.concatStringsSep ", " unchecked}. ${rule}";
+    }
+    (empty "mcpServers")
+    (empty "lspServers")
+    {
+      assertion = cfg.skills == { };
+      message =
+        let
+          what =
+            if builtins.isAttrs cfg.skills && !lib.isDerivation cfg.skills then
+              names cfg.skills
+            else
+              "the folder ${toString cfg.skills}";
+        in
+        "programs.claude-code.skills holds ${what}. ${rule}";
+    }
+    {
+      assertion = !cfg.enableMcpIntegration;
+      message =
+        "programs.claude-code.enableMcpIntegration is true: it would add programs.mcp.servers to Claude Code's MCP "
+        + "servers. ${rule}";
+    }
+    (empty "hooks")
+    (unset "hooksDir")
+    (empty "agents")
+    (unset "agentsDir")
+    (empty "commands")
+    (unset "commandsDir")
+    (empty "outputStyles")
+    (empty "rules")
+    (unset "rulesDir")
+    (empty "marketplaces")
+    {
+      assertion = settingsFound == [ ];
+      message =
+        "programs.claude-code.settings holds what makes Claude Code run a command, or load a plugin, a marketplace or "
+        + "an MCP server: ${lib.concatStringsSep ", " settingsFound}. ${rule}";
+    }
+  ];
 }
