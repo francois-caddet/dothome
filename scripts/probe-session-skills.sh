@@ -133,8 +133,11 @@ for n in "${NAMES[@]}"; do
   ref="$refdir/$n@$refmarket.txt"
   [ -r "$ref" ] || could_not_run "no reference inventory at $ref"
   sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$ref" >"$WORK/ref"
-  want_skills=$(grep -cE '^  Skills \([1-9]' "$WORK/ref" || true)
-  want_agents=$(grep -cE '^  Agents \([1-9]' "$WORK/ref" || true)
+  # One awk counts both, "SKILLS AGENTS": the inventory's lines "  Skills (N)" and "  Agents (N)" with N above 0. An awk
+  # that fails is COULD NOT RUN, never a count of 0, which would silence the WRONG lines below.
+  listed=$(awk '/^  Skills \([1-9]/ { s++ } /^  Agents \([1-9]/ { a++ } END { print s + 0, a + 0 }' "$WORK/ref") \
+    || could_not_run "cannot count the skills and agents listed in $ref"
+  read -r want_skills want_agents <<<"$listed"
   skills=$(jq -r --arg p "$n:" "[(.skills // [])[], (.slash_commands // [])[] | $names_of | select(startswith(\$p))] | length" "$WORK/init")
   agents=$(jq -r --arg p "$n:" "[(.agents // [])[] | $names_of | select(startswith(\$p))] | length" "$WORK/init")
   line="$n: $skills skills or commands, $agents agents"
@@ -142,9 +145,12 @@ for n in "${NAMES[@]}"; do
   if [ "$want_agents" -gt 0 ] && [ "$agents" -eq 0 ]; then line="$line; WRONG: the reference lists agents"; problems=$((problems + 1)); fi
   if [ "$has_paths" = true ]; then
     jq -r --arg n "$n" '.plugins[] | select((.name // "") == $n or ((.name // "") | startswith($n + "@"))) | (.path // "")' "$WORK/init" >"$WORK/from"
+    # The number of folders not under the root. An awk that fails is COULD NOT RUN, never "all under the root".
+    outside=$(awk -v r="$root/" 'index($0, r) != 1 { k++ } END { print k + 0 }' "$WORK/from") \
+      || could_not_run "cannot check the folders $n was loaded from: awk failed on $WORK/from"
     if [ ! -s "$WORK/from" ]; then
       line="$line; WRONG: not in the init message's plugin list"; problems=$((problems + 1))
-    elif awk -v r="$root/" 'index($0, r) != 1 { bad = 1 } END { exit bad ? 0 : 1 }' "$WORK/from"; then
+    elif [ "$outside" -gt 0 ]; then
       line="$line; WRONG: loaded from $(paste -sd , "$WORK/from"), expected only under $root"; problems=$((problems + 1))
     else
       line="$line; loaded from $(paste -sd , "$WORK/from")"
