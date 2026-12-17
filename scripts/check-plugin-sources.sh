@@ -3,14 +3,15 @@
 # trees writes it).
 #   check-plugin-sources.sh layout MAP
 #     Each folder is self-contained and named as configured: its .claude-plugin/plugin.json names it NAME, every link
-#     in it leads somewhere and resolves inside it, not to the folder itself (a FOLDER that is itself a link is read
-#     through it), and no file in it holds ${CLAUDE_PLUGIN_ROOT}/.. or $CLAUDE_PLUGIN_ROOT/.. . Only those two forms,
-#     written out, are seen: a file that reaches outside another way ("$CLAUDE_PLUGIN_ROOT"/.., a path built in steps)
-#     is not, so the ok line "no ${CLAUDE_PLUGIN_ROOT}/.. in its files" means none of those two forms, not that nothing
-#     reaches outside. A folder at ROOT/plugins/NAME must also be listed exactly once in
-#     ROOT/.claude-plugin/marketplace.json, with source "./plugins/NAME" and description keys only (name, source,
-#     description, author, homepage, category, tags, keywords, version, displayName, license, repository): a key such
-#     as "strict" or "skills" would let the marketplace add components the folder does not hold.
+#     in it leads somewhere and resolves inside it, and none leads back to a folder that holds it, a loop of links (the
+#     plugin folder itself included; a FOLDER that is itself a link is read through it), and no file in it holds
+#     ${CLAUDE_PLUGIN_ROOT}/.. or $CLAUDE_PLUGIN_ROOT/.. . Only those two forms, written out, are seen: a file that
+#     reaches outside another way ("$CLAUDE_PLUGIN_ROOT"/.., a path built in steps) is not, so the ok line "no
+#     ${CLAUDE_PLUGIN_ROOT}/.. in its files" means none of those two forms, not that nothing reaches outside. A folder
+#     at ROOT/plugins/NAME must also be listed exactly once in ROOT/.claude-plugin/marketplace.json, with source
+#     "./plugins/NAME" and description keys only (name, source, description, author, homepage, category, tags,
+#     keywords, version, displayName, license, repository): a key such as "strict" or "skills" would let the
+#     marketplace add components the folder does not hold.
 #   check-plugin-sources.sh engines MAP VERSION
 #     No plugin asks for a Claude Code newer than VERSION: in .claude-plugin/plugin.json, engines["claude-code"] is
 #     absent or ">=X" with X at most VERSION. Any other form, and any "engines:" line in the front matter of a skill,
@@ -79,7 +80,7 @@ cmd_layout() {
   [ $# -eq 1 ] || could_not_run "usage: check-plugin-sources.sh layout MAP"
   need_jq
   local -A map=()
-  local n d real m link f target market entries source_value keys st read_entries=0
+  local n d real m link f target here market entries source_value keys st read_entries=0
   make_workdir
   read_map "$1" map
   printf '%s\n' "${!map[@]}" | LC_ALL=C sort >"$WORK/names"
@@ -100,9 +101,17 @@ cmd_layout() {
       fi
       target=$(readlink -f -- "$link" 2>"$WORK/err") \
         || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot resolve the link $link"; }
+      here=$(readlink -f -- "${link%/*}" 2>"$WORK/err") \
+        || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot resolve the folder of the link $link"; }
       case $target in
-        "$real") bad "$n: the link ${link#"$d"/} leads back to the folder itself, a loop of links" ;;
-        "$real"/*) ok "$n: the link ${link#"$d"/} stays inside" ;;
+        "$real" | "$real"/*)
+          # A link to a folder that holds it, the plugin folder included, is a loop of links: decision 8's check and
+          # unseen both stop on it. Its target is then the real folder of the link, or a folder above it.
+          case $here/ in
+            "$target"/*) bad "$n: the link ${link#"$d"/} leads back to a folder that holds it, a loop of links" ;;
+            *) ok "$n: the link ${link#"$d"/} stays inside" ;;
+          esac
+          ;;
         *) bad "$n: the link ${link#"$d"/} resolves to $target, outside the folder" ;;
       esac
     done <"$WORK/links"
@@ -328,17 +337,10 @@ unseen_read() {
   done <"$WORK/u-json"
   count "$WORK/u-cands" "the commands read in the JSON files of $d"
   nj=$COUNT
-  find -L "$d" -type f \( -name SKILL.md -o -path "$d/commands/*.md" \) -print0 >"$WORK/u-md" 2>"$WORK/err" \
-    || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "find could not read all of $d"; }
-  : >"$WORK/u-mdc"
-  while IFS= read -r -d '' f; do
-    jq -R -s -c --arg f "${f#"$d/"}" "$UNSEEN_MD_JQ" "$f" >>"$WORK/u-mdc" 2>"$WORK/err" \
-      || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "jq could not read $f"; }
-  done <"$WORK/u-md"
-  jq -s -c 'sort_by(.file, (.place | ltrimstr("line ") | tonumber))[]' "$WORK/u-mdc" >>"$WORK/u-cands"
-  # The walk of the folder. A link that leads nowhere, anywhere in it, is COULD NOT RUN, as in the check's walk; until
-  # here it was skipped, a hooks/hooks.json or .mcp.json included. Under find -L, -type l is such a link (a loop of links
-  # is find's error).
+  # The walk of the folder, once: the markdown files and the #!/usr/bin/env lines are both read from it, so its one
+  # handler is the guard for a folder it cannot read. A link that leads nowhere, anywhere in it, is COULD NOT RUN, as
+  # in the check's walk; until here it was skipped, a hooks/hooks.json or .mcp.json included. Under find -L, -type l is
+  # such a link (a loop of links is find's error).
   find -L "$d" \( -type l -fprint "$WORK/u-nowhere" \) -o \( -type f -print0 \) >"$WORK/u-files" 2>"$WORK/err" \
     || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "find could not read all of $d"; }
   if [ -s "$WORK/u-nowhere" ]; then
@@ -346,6 +348,17 @@ unseen_read() {
     could_not_run "$n: ${f#"$d"/} is a link that leads nowhere"
   fi
   [ -s "$WORK/u-files" ] || could_not_run "$n: no file in $d, so nothing to read there"
+  # The markdown files the check reads commands from: every SKILL.md, and every .md under commands/.
+  : >"$WORK/u-md"
+  while IFS= read -r -d '' f; do
+    case $f in "$d"/commands/*.md | */SKILL.md) printf '%s\0' "$f" >>"$WORK/u-md" ;; esac
+  done <"$WORK/u-files"
+  : >"$WORK/u-mdc"
+  while IFS= read -r -d '' f; do
+    jq -R -s -c --arg f "${f#"$d/"}" "$UNSEEN_MD_JQ" "$f" >>"$WORK/u-mdc" 2>"$WORK/err" \
+      || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "jq could not read $f"; }
+  done <"$WORK/u-md"
+  jq -s -c 'sort_by(.file, (.place | ltrimstr("line ") | tonumber))[]' "$WORK/u-mdc" >>"$WORK/u-cands"
   LC_ALL=C sort -z -o "$WORK/u-files" "$WORK/u-files"
   LC_ALL=C xargs -0 awk 'FNR == 1 { if ($0 ~ /^#!\/usr\/bin\/env[ \t]/) print FILENAME "\t" $0; nextfile }' \
     <"$WORK/u-files" >"$WORK/u-env" 2>"$WORK/err" \
