@@ -27,7 +27,7 @@ make_workdir
 set_expr="(import $REPO_ROOT/scripts/test-plugin-programs.nix { repo = \"$REPO_ROOT\"; })"
 IDX=$WORK/index.json
 # The test set's sizes: the plugins that dothome declares, and the plants. The guards and messages below use them.
-expected_plugins=14 expected_plants=59
+expected_plugins=15 expected_plants=59
 
 # Everything evaluates first, in one evaluation: an evaluation error is COULD NOT RUN, never a build failure read as a
 # verdict.

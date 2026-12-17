@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# plugin-guard's SessionStart hook (dothome, claude-code/plugin-guard; the user's decisions of 2026-12-16). At each
+# session start it applies the rule of rows.jq, beside it, to `claude plugin list --json`, with the plugins dothome
+# declares (declared-plugins, beside it): it warns when Claude Code lists a plugin outside decision 8's check, or one of
+# dothome's plugins not loaded.
+# It never stops the session: it always ends with status 0 and writes nothing on stderr. When all is well it prints
+# nothing, so the session's context gets nothing from it. Otherwise it prints one JSON object, {"systemMessage": TEXT},
+# which Claude Code shows to the user ("Warning message shown to the user", Claude Code 2.1.337); TEXT names plugin
+# ids, scopes and reasons only, never an error text, a path or a setting. When it cannot check, TEXT says so.
+# claude-code/plugin-guard.nix writes the @...@ values when it builds the plugin: the programs by their store paths, so
+# that nothing is taken from PATH, and the time limit, in seconds. timeout sends TERM at the limit and KILL 1 s later
+# (Claude Code installs TERM handlers), and the limit and that second stay below the hooks.json timeout (8 + 1 < 10),
+# so that the hook can say it ran out of time.
+claude=@claude@ jq=@jq@ timeout=@timeout@ limit=@limit@
+here=${BASH_SOURCE[0]%/*}
+exec 2>/dev/null
+say() {
+  "$jq" -cn --arg m "plugin-guard: $1" '{systemMessage: $m}' || printf '%s\n' '{"systemMessage":"plugin-guard: it cannot write its warning"}'
+  exit 0
+}
+names=()
+while IFS= read -r n; do [ -z "$n" ] || names+=("$n"); done <"$here/declared-plugins" \
+  || say "could not run: it cannot read its list of dothome's plugins; no plugin was checked"
+[ "${#names[@]}" -gt 0 ] || say "could not run: its list of dothome's plugins is empty; no plugin was checked"
+list=$("$timeout" -k 1 "$limit" "$claude" plugin list --json </dev/null)
+status=$?
+[ "$status" -eq 0 ] \
+  || say "could not run: \`claude plugin list --json\` ended with status $status (124 or 137 when it took over $limit s); no plugin was checked"
+found=$(printf '%s\n' "$list" | "$jq" -nr -f "$here/rows.jq" --args "${names[@]}")
+status=$?
+[ "$status" -eq 0 ] || say "could not run: \`claude plugin list --json\` printed what it cannot read; no plugin was checked"
+[ -z "$found" ] \
+  || say "Claude Code lists a plugin outside dothome's decision 8 check, or one of dothome's plugins is not loaded: ${found//$'\n'/; }. The same lines: dothome's scripts/check-plugin-list.sh steady."
+exit 0

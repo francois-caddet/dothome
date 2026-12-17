@@ -5,8 +5,8 @@
 # the NixOS system alike).
 # Every plugin reaches home-manager through decision 8's check (claude-code/check-plugin-programs.nix): its build fails
 # when the check finds a program started by an absolute path (other than through /usr/bin/env), or something it cannot
-# read yet; what it does not see is under "Known limits" in claude-code/check-plugin-programs.sh. The 14 sources are in
-# claude-code/plugins.nix, which the check's test reads too.
+# read yet; what it does not see is under "Known limits" in claude-code/check-plugin-programs.sh. The sources are in
+# claude-code/plugins.nix, which the check's test reads too: 14 from upstream and dothome's own plugin-guard.
 { inputs }:
 { config, lib, pkgs, ... }:
 let
@@ -86,9 +86,13 @@ in
     # Each attribute name equals the plugin's manifest name: Claude Code loads the folder home-manager links at
     # ~/.claude/skills/NAME as the plugin MANIFEST-NAME@skills-dir, so only equal names give the folder and the plugin
     # one name (design, facts 9 and 10).
-    # No plugin beyond these 14, and no MCP server, LSP server or skill through programs.claude-code (home-manager links
-    # those outside decision 8's check), is added before the check handles its known limits (the user's decision of
-    # 2026-12-15; claude-code/check-plugin-programs.sh, "Known limits").
+    # No plugin beyond these, the 14 from upstream and plugin-guard, and no MCP server, LSP server or skill through
+    # programs.claude-code (home-manager links those outside decision 8's check), is added before the check handles its
+    # known limits (the user's decision of 2026-12-15; claude-code/check-plugin-programs.sh, "Known limits", whose
+    # comment still says 14: a change of that file would give every checked plugin a new store path). plugin-guard is
+    # the one exception, decided on 2026-12-16 under the user's delegation, after the user agreed to a 15th plugin
+    # that dothome owns: its one hook command, with no chain and no wrapper, is within what the check, pinned to
+    # Claude Code 2.1.337, reads.
     inherit plugins;
   };
   assertions = [

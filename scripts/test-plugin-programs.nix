@@ -1,9 +1,9 @@
 # The test set of scripts/test-plugin-programs.sh, the test of decision 8's check (design, decision 8; step 1, item 2).
 # It reads dothome's lock from the working tree (no ?rev=), so phase 2 runs it again on a new lock, and it builds
-# through the same files as the module, never through a copy of them: claude-code/plugins.nix, the 14 sources (which
-# calls the patch files claude-code/NAME.nix), and claude-code/check-plugin-programs.nix, called with pkgs.callPackage.
-#   plugins.NAME     the 14 plugins as the module declares them, each through decision 8's check
-#   plants.PLANT     a copy of one of the 14 (its host) with one planted defect (two for the last); its builder checks
+# through the same files as the module, never through a copy of them: claude-code/plugins.nix, the sources (which
+# calls the files claude-code/NAME.nix), and claude-code/check-plugin-programs.nix, called with pkgs.callPackage.
+#   plugins.NAME     the plugins as the module declares them, each through decision 8's check
+#   plants.PLANT     a copy of one of them (its host) with one planted defect (two for the last); its builder checks
 #                    that the copy holds what it plants, and fails otherwise
 #   checked.PLANT    that copy through decision 8's check, which must refuse it
 #   index            the names, derivations and outputs of all of these, and what each plant's log must hold:
@@ -15,8 +15,7 @@ let
   inherit (pkgs) lib;
   cc = /. + "${repo}/claude-code";
   check = name: src: pkgs.callPackage (cc + "/check-plugin-programs.nix") { inherit name src; };
-  # The 14 sources from the file the module reads (claude-code.nix): 10 Anthropic plugins as they are, superpowers,
-  # and the three copies.
+  # The sources from the file the module reads (claude-code.nix): the 14 from upstream and dothome's plugin-guard.
   sources = import (cc + "/plugins.nix") {
     inherit pkgs;
     inherit (dothome) inputs;

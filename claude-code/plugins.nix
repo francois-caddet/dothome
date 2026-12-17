@@ -1,14 +1,20 @@
-# The 14 plugins dothome declares, as sources before decision 8's check, each pinned by flake.lock. claude-code.nix
-# runs each through the check (claude-code/check-plugin-programs.nix), and so does the check's test,
-# scripts/test-plugin-programs.nix: both read this file, so the test builds what the module declares, not a copy of it.
+# The plugins dothome declares, as sources before decision 8's check. claude-code.nix runs each through the check
+# (claude-code/check-plugin-programs.nix), and so does the check's test, scripts/test-plugin-programs.nix: both read
+# this file, so the test builds what the module declares, not a copy of it.
+# The 14 from upstream, each pinned by flake.lock:
 # - 10 Anthropic plugins as they are: plugins/NAME of the claude-plugins-official input;
 # - superpowers: the root of its input;
 # - ralph-loop and plugin-dev (plugins/NAME), and huggingface-skills (the root of its input): copies with line 1 of
 #   their #!/bin/bash files rewritten (claude-code/NAME.nix; design, decision 8 and fact 17).
+# And dothome's own plugin-guard (claude-code/plugin-guard.nix; the user's decisions of 2026-12-16), whose SessionStart
+# hook warns when Claude Code lists a plugin outside decision 8's check: it is given the names of every plugin of this
+# file, its own included.
 # Each attribute name is the plugin's manifest name (why: claude-code.nix).
 { pkgs, inputs }:
 let
   official = inputs.claude-plugins-official;
+  # The Claude Code that claude-code.nix installs, as its programs.claude-code.package gives it.
+  package = inputs.claude-code.packages.${pkgs.stdenv.hostPlatform.system}.default;
   asIs = [
     "code-review"
     "code-simplifier"
@@ -21,13 +27,22 @@ let
     "explanatory-output-style"
     "hookify"
   ];
+  upstream =
+    pkgs.lib.genAttrs asIs (name: "${official}/plugins/${name}")
+    // {
+      superpowers = "${inputs.superpowers}";
+      ralph-loop = pkgs.callPackage ./ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };
+      plugin-dev = pkgs.callPackage ./plugin-dev.nix { src = "${official}/plugins/plugin-dev"; };
+      huggingface-skills = pkgs.callPackage ./huggingface-skills.nix {
+        src = "${inputs.huggingface-skills}";
+      };
+    };
 in
-pkgs.lib.genAttrs asIs (name: "${official}/plugins/${name}")
+upstream
 // {
-  superpowers = "${inputs.superpowers}";
-  ralph-loop = pkgs.callPackage ./ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };
-  plugin-dev = pkgs.callPackage ./plugin-dev.nix { src = "${official}/plugins/plugin-dev"; };
-  huggingface-skills = pkgs.callPackage ./huggingface-skills.nix {
-    src = "${inputs.huggingface-skills}";
+  plugin-guard = pkgs.callPackage ./plugin-guard.nix {
+    src = ./plugin-guard;
+    names = builtins.attrNames upstream ++ [ "plugin-guard" ];
+    claude = "${package}/bin/claude";
   };
 }

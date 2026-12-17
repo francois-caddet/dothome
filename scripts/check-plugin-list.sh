@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # What `claude plugin list --json` reports at each stage of the move to home-manager.
-# Usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall DECLARED_NAMES_FILE
+# Usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall|steady DECLARED_NAMES_FILE
+#   steady: the rule of plugin-guard, dothome's own plugin (claude-code/plugin-guard/hooks/rows.jq, the file its
+#   SessionStart hook applies; the user's decisions of 2026-12-16), with the names of DECLARED_NAMES_FILE: one line
+#   "WRONG: PROBLEM" for each problem it finds, then FAIL; PASS when it finds none. The other modes are below.
 #   The state of an entry, from the list alone (it carries the reason a copy is not loaded):
 #     absent                       not listed;
 #     enabled, disabled            listed with no errors;
@@ -17,20 +20,31 @@
 #                      enabled at user scope
 #     after-deletion   each NAME@skills-dir enabled; the marketplace entries disabled at user scope
 #     after-uninstall  each NAME@skills-dir enabled, so none is "Not loaded"; no marketplace entry listed, at any scope
-#   Every mode: rust-analyzer-lsp@claude-plugins-official enabled at user scope and in its three projects;
+#   Every mode but steady: rust-analyzer-lsp@claude-plugins-official enabled at user scope and in its three projects;
 #   cc-plugin-you-should-know@builtin enabled.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
-[ $# -eq 2 ] || could_not_run "usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall DECLARED_NAMES_FILE"
+[ $# -eq 2 ] || could_not_run "usage: check-plugin-list.sh after-switch|after-deletion|after-uninstall|steady DECLARED_NAMES_FILE"
 mode=$1
-case $mode in after-switch | after-deletion | after-uninstall) ;; *) could_not_run "unknown mode $mode" ;; esac
+case $mode in after-switch | after-deletion | after-uninstall | steady) ;; *) could_not_run "unknown mode $mode" ;; esac
 expand_names "@$2"
 command -v claude >/dev/null 2>&1 || could_not_run "claude is not on PATH"
 make_workdir
 claude plugin list --json >"$WORK/list" 2>"$WORK/err" </dev/null \
   || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "claude plugin list --json failed"; }
 [ "$(jq -r 'type' "$WORK/list")" = array ] || could_not_run "claude plugin list --json did not print a list"
+
+if [ "$mode" = steady ]; then
+  rule=$REPO_ROOT/claude-code/plugin-guard/hooks/rows.jq
+  [ -r "$rule" ] || could_not_run "cannot read $rule"
+  jq -nr -f "$rule" --args "${NAMES[@]}" <"$WORK/list" >"$WORK/found" 2>"$WORK/err" \
+    || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "$rule could not read the list"; }
+  rows=$(jq length "$WORK/list") || could_not_run "jq could not count the rows of the list"
+  [ -s "$WORK/found" ] || pass "the $rows rows of the list follow plugin-guard's rule, with the ${#NAMES[@]} names of $2"
+  sed 's/^/WRONG: /' "$WORK/found"
+  fail "$(wc -l <"$WORK/found") problem(s) in the $rows rows of the list, by plugin-guard's rule (${#NAMES[@]} names, from $2)"
+fi
 
 problems=0 checked=0
 # The states of the entries with this id (and scope, when given), joined by commas, or "absent" (see the head).

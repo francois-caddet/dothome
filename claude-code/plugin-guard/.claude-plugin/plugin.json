@@ -1,0 +1,5 @@
+{
+  "name": "plugin-guard",
+  "version": "1.0.0",
+  "description": "dothome's own plugin: at each session start, warns when Claude Code lists a plugin outside dothome's decision 8 check, or one of dothome's plugins not loaded. It never stops the session."
+}
