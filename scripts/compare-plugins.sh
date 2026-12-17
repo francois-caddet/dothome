@@ -11,6 +11,11 @@
 #                             [--patched NAME RELPATH UPSTREAM_FILE]... NAME|@FILE...
 #     Each NAME: DIR/NAME (a linked plugin) against the single version folder under the cache's NAME/. The NAMEs
 #     (taken from the configuration) must be exactly the cache's plugins minus the --exclude-cache ones.
+#
+#   compare-plugins.sh mapped --linked-root DIR --map MAP [--patched NAME RELPATH]... NAME|@FILE...
+#     Each NAME: DIR/NAME against the folder MAP gives for it (one "NAME FOLDER" line per plugin, as upstream.sh trees
+#     writes it). A --patched RELPATH of NAME is compared as tree mode does, the map folder's own copy being the
+#     upstream file. The NAMEs must be exactly the map's names.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 list_files() {
@@ -150,11 +155,62 @@ cmd_linked() {
   fail "$problems problem(s) among ${#NAMES[@]} plugins"
 }
 
-[ $# -ge 1 ] || could_not_run "usage: compare-plugins.sh tree|linked ... (see the head of this script)"
+cmd_mapped() {
+  local root="" mapf="" n i status problems=0 unrunnable=0
+  local -a p_name=() p_rel=() args=()
+  local -A ref=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --linked-root) [ $# -ge 2 ] || could_not_run "--linked-root needs a folder"; root=$2; shift 2 ;;
+      --map) [ $# -ge 2 ] || could_not_run "--map needs a file"; mapf=$2; shift 2 ;;
+      --patched)
+        [ $# -ge 3 ] || could_not_run "--patched needs NAME RELPATH"
+        p_name+=("$2"); p_rel+=("$3"); shift 3 ;;
+      --*) could_not_run "unknown option $1" ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  { [ -n "$root" ] && [ -n "$mapf" ]; } || could_not_run "--linked-root and --map are required"
+  [ -d "$root" ] || could_not_run "no folder at $root"
+  expand_names "${args[@]}"
+  make_workdir
+  read_map "$mapf" ref
+  printf '%s\n' "${NAMES[@]}" | LC_ALL=C sort -u >"$WORK/given"
+  printf '%s\n' "${!ref[@]}" | LC_ALL=C sort >"$WORK/mapped"
+  if ! same_bytes "$WORK/given" "$WORK/mapped"; then
+    LC_ALL=C comm -23 "$WORK/given" "$WORK/mapped" | sed 's/^/  given, not in the map: /'
+    LC_ALL=C comm -13 "$WORK/given" "$WORK/mapped" | sed 's/^/  in the map, not given: /'
+    could_not_run "the names given are not the names of $mapf"
+  fi
+  for i in "${!p_name[@]}"; do
+    [ -n "${ref[${p_name[$i]}]+set}" ] || could_not_run "--patched names ${p_name[$i]}, which is not in $mapf"
+  done
+  for n in "${NAMES[@]}"; do
+    local -a extra=()
+    for i in "${!p_name[@]}"; do
+      if [ "${p_name[$i]}" = "$n" ]; then extra+=(--patched "${p_rel[$i]}" "${ref[$n]}/${p_rel[$i]}"); fi
+    done
+    if [ ! -d "$root/$n" ]; then echo "$n: FAIL, no linked folder at $root/$n"; problems=$((problems + 1)); continue; fi
+    status=0
+    "$SCRIPT_PATH" tree "$root/$n" "${ref[$n]}" "${extra[@]}" >"$WORK/out" 2>&1 || status=$?
+    sed 's/^/    /' "$WORK/out"
+    case $status in
+      0) echo "$n: PASS" ;;
+      1) echo "$n: FAIL"; problems=$((problems + 1)) ;;
+      *) echo "$n: COULD NOT RUN"; unrunnable=$((unrunnable + 1)) ;;
+    esac
+  done
+  if [ "$unrunnable" -gt 0 ]; then could_not_run "$unrunnable plugin(s) could not be compared ($problems other problem(s))"; fi
+  if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} plugins match the folders of $mapf"; fi
+  fail "$problems problem(s) among ${#NAMES[@]} plugins"
+}
+
+[ $# -ge 1 ] || could_not_run "usage: compare-plugins.sh tree|linked|mapped ... (see the head of this script)"
 sub=$1
 shift
 case $sub in
   tree) cmd_tree "$@" ;;
   linked) cmd_linked "$@" ;;
+  mapped) cmd_mapped "$@" ;;
   *) could_not_run "unknown subcommand $sub" ;;
 esac
