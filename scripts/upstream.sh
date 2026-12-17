@@ -15,8 +15,8 @@
 #     its map line, and the map names a plugin once (Task 2's read_map refuses a name given twice); any other is
 #     COULD NOT RUN.
 # OUT_FILE and OUT_MAP are records. Each is checked before any network read (it must not exist, and its folder must
-# be writable), and written at the end, never over a file; a write that fails removes what it wrote, so that a rerun
-# is not refused with "exists already".
+# be writable: need_new_output), and written at the end, never over a file and never half-written (write_new, both in
+# lib/common.sh): a write that fails, or a stop, leaves no record, so that a rerun is not refused with "exists already".
 # It reads from GitHub, and trees adds the fetched trees to the Nix store (a fetch, not a build). No credential
 # prompt is ever shown: with GIT_TERMINAL_PROMPT=0 alone, git still opened an ssh-askpass dialog for a repository
 # that asked for credentials (measured 2026-12-13), so the askpass variables and the credential helper are emptied
@@ -48,27 +48,6 @@ input_of() {
 ls_remote() {
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' \
     timeout 120 git -c credential.helper= -c core.askPass= ls-remote "$@"
-}
-
-# need_new_output OUT: OUT must not exist, and its folder must exist and be writable.
-need_new_output() {
-  local dir
-  dir=$(dirname -- "$1")
-  [ ! -e "$1" ] || could_not_run "$1 exists already"
-  { [ -d "$dir" ] && [ -w "$dir" ]; } || could_not_run "cannot write $1: no writable folder $dir"
-}
-
-# write_new FILE OUT copies FILE to OUT, which must not exist: set -C refuses a file that exists, and a copy that fails
-# removes the file it created.
-write_new() {
-  ( set -C; : >"$2" ) 2>"$WORK/err" || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot create $2"; }
-  # From here OUT is the empty file this run has just created.
-  if ! cat -- "$1" >"$2" 2>"$WORK/err"; then
-    sed 's/^/    /' "$WORK/err" >&2
-    rm -f -- "$2" || true
-    [ ! -e "$2" ] || could_not_run "cannot write $2, nor remove the partial file: remove it before a rerun"
-    could_not_run "cannot write $2; the partial file is removed"
-  fi
 }
 
 cmd_heads() {

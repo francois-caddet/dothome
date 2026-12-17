@@ -13,12 +13,15 @@ WORK=""
 _verdict=""
 _signal=""
 _misplaced=""
+# The part file write_new is writing (see write_new), removed on exit, so that a stop never leaves it behind.
+_partial=""
 
 _on_exit() {
   local status=$?
   # From here a USR1 (see below) only marks the cause: its own trap would end this one before the scratch folder is
   # removed.
   trap '_misplaced=1' USR1
+  if [ -n "$_partial" ]; then rm -f -- "$_partial" 2>/dev/null || true; fi
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
     # u+rwX, not only u+w: a folder left without search permission is entered too, so it can be removed.
     chmod -R u+rwX "$WORK" 2>/dev/null || true
@@ -109,4 +112,65 @@ need_jq() {
   PATH="$(dirname "$jq_bin"):$PATH"
   export PATH
   command -v jq >/dev/null 2>&1 || could_not_run "jq is still not on PATH after adding $(dirname "$jq_bin")"
+}
+
+# read_map FILE ARRAY fills the associative array ARRAY, which the caller declares (local -A NAME=()), from a map file:
+# one "NAME FOLDER" line per plugin, as upstream.sh trees writes it. Every FOLDER must exist.
+read_map() {
+  local file=$1 n p rest
+  local -n into=$2
+  [ -r "$file" ] || could_not_run "cannot read the map $file"
+  while IFS=' ' read -r n p rest || [ -n "$n" ]; do
+    if [ -z "$n" ]; then continue; fi
+    { [ -n "$p" ] && [ -z "$rest" ]; } || could_not_run "$file: a line is not \"NAME FOLDER\": $n $p $rest"
+    [ -z "${into[$n]+set}" ] || could_not_run "$file names $n twice"
+    [ -d "$p" ] || could_not_run "$file: no folder at $p (garbage-collected since the map was written?)"
+    into[$n]=$p
+  done <"$file"
+  [ "${#into[@]}" -gt 0 ] || could_not_run "$file names no plugin"
+}
+
+# need_new_output OUT: OUT, a record, must not exist, and its folder must exist and be writable. Checked before any
+# long or network work; write_new then writes OUT.
+need_new_output() {
+  local dir
+  dir=$(dirname -- "$1")
+  [ ! -e "$1" ] || could_not_run "$1 exists already"
+  { [ -d "$dir" ] && [ -w "$dir" ]; } || could_not_run "cannot write $1: no writable folder $dir"
+}
+
+# write_new FILE OUT copies FILE to the record OUT, never over a file, and never leaves OUT half-written. The copy goes
+# to the part file OUT.part.PID (PID: this script's), created only if no such file exists (set -C). A hard link then
+# names it OUT: the link fails if OUT exists, so a file that appeared during the run is never written over, and it
+# names a complete file at once. The part file's own name is then removed. A failed copy or link removes the part
+# file, and so does the exit trap after any stop it sees (an error, HUP, INT, TERM), so that a rerun finds no OUT. Only
+# a kill no trap sees (SIGKILL) can leave a part file behind: it is never OUT, its name ends in ".part.PID", and a
+# rerun, which has another PID, is not blocked by it.
+write_new() {
+  local part="$2.part.$$"
+  make_workdir
+  _partial=$part
+  if ! (set -C; : >"$part") 2>"$WORK/err"; then
+    # A file of that name, if there is one, is not this run's: the exit trap must leave it.
+    _partial=""
+    sed 's/^/    /' "$WORK/err" >&2
+    could_not_run "cannot create the part file $part"
+  fi
+  if ! cat -- "$1" >"$part" 2>"$WORK/err"; then
+    sed 's/^/    /' "$WORK/err" >&2
+    rm -f -- "$part" || true
+    [ ! -e "$part" ] || could_not_run "cannot write $2, nor remove its part file $part, which does not block a rerun"
+    _partial=""
+    could_not_run "cannot write $2; the partial file is removed"
+  fi
+  if ! ln -- "$part" "$2" 2>"$WORK/err"; then
+    sed 's/^/    /' "$WORK/err" >&2
+    rm -f -- "$part" || true
+    could_not_run "cannot create $2"
+  fi
+  if ! rm -f -- "$part" 2>"$WORK/err"; then
+    sed 's/^/    /' "$WORK/err" >&2
+    could_not_run "$2 is written, but its part file $part cannot be removed"
+  fi
+  _partial=""
 }
