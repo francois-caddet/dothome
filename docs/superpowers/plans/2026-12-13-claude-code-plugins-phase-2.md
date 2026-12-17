@@ -4522,6 +4522,7 @@ Verdict: 1 contradiction, 1 possible.
    - "Read:" gives the lines read: "lines 1-N." for a file read whole; for the others, the ranges, then ", where the search points.".
    - Each quote stays on one line, unwrapped.
    - Every line the search finds in the file is inside an entry's "lines A-B" (or "line A") or on a "Pointer lines" line ("Pointer line" for one line): the line numbers the search gave, and ranges that start and end on such lines, separated by commas, a colon, then the reason. Lines may share a reason; a section may have several pointer lines.
+   - An entry's lines are lines of the file: in "lines A-B", A is at least 1, and B is at least A and at most the file's last line ("line A": A from 1 to the last line). A range outside the file is refused, and it covers no line.
    - A pointer line says why its lines are not a contradiction. A passage that is one, or may be one, goes in an entry, never on a pointer line.
    - A file where the search finds nothing has the line "Search: no hit.", and only such a file.
    - The section ends with "Verdict: K contradictions, P possible." or "Verdict: none found.".
