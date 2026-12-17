@@ -12,10 +12,15 @@
 #     also a root input of LOCK is that input's root; every other NAME is plugins/NAME of the claude-plugins-official
 #     input. A NAR hash that differs from the lock, or a missing folder, is a FAIL, and no map is written. Each NAME
 #     is one folder name (letters, digits, ".", "_" and "-"; not "." or ".."), given once: it is the first word of
-#     its map line, and the map names a plugin once (read_map refuses a name given twice); any other is COULD NOT RUN.
-# Network reads only. No credential prompt is ever shown: with GIT_TERMINAL_PROMPT=0 alone, git still opened an
-# ssh-askpass dialog for a repository that asked for credentials (measured 2026-12-13), so the askpass variables and
-# the credential helper are emptied too; a repository that asks is COULD NOT RUN.
+#     its map line, and the map names a plugin once (Task 2's read_map refuses a name given twice); any other is
+#     COULD NOT RUN.
+# OUT_FILE and OUT_MAP are records. Each is checked before any network read (it must not exist, and its folder must
+# be writable), and written at the end, never over a file; a write that fails removes what it wrote, so that a rerun
+# is not refused with "exists already".
+# It reads from GitHub, and trees adds the fetched trees to the Nix store (a fetch, not a build). No credential
+# prompt is ever shown: with GIT_TERMINAL_PROMPT=0 alone, git still opened an ssh-askpass dialog for a repository
+# that asked for credentials (measured 2026-12-13), so the askpass variables and the credential helper are emptied
+# too; a repository that asks is COULD NOT RUN.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
@@ -41,7 +46,29 @@ input_of() {
 }
 
 ls_remote() {
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= timeout 120 git -c credential.helper= -c core.askPass= ls-remote "$@"
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' \
+    timeout 120 git -c credential.helper= -c core.askPass= ls-remote "$@"
+}
+
+# need_new_output OUT: OUT must not exist, and its folder must exist and be writable.
+need_new_output() {
+  local dir
+  dir=$(dirname -- "$1")
+  [ ! -e "$1" ] || could_not_run "$1 exists already"
+  { [ -d "$dir" ] && [ -w "$dir" ]; } || could_not_run "cannot write $1: no writable folder $dir"
+}
+
+# write_new FILE OUT copies FILE to OUT, which must not exist: set -C refuses a file that exists, and a copy that fails
+# removes the file it created.
+write_new() {
+  ( set -C; : >"$2" ) 2>"$WORK/err" || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot create $2"; }
+  # From here OUT is the empty file this run has just created.
+  if ! cat -- "$1" >"$2" 2>"$WORK/err"; then
+    sed 's/^/    /' "$WORK/err" >&2
+    rm -f -- "$2" || true
+    [ ! -e "$2" ] || could_not_run "cannot write $2, nor remove the partial file: remove it before a rerun"
+    could_not_run "cannot write $2; the partial file is removed"
+  fi
 }
 
 cmd_heads() {
@@ -49,7 +76,7 @@ cmd_heads() {
   local lock=$1 out=$2 i s tip
   shift 2
   check_lock "$lock"
-  [ ! -e "$out" ] || could_not_run "$out exists already"
+  need_new_output "$out"
   command -v git >/dev/null 2>&1 || could_not_run "git is not on PATH"
   make_workdir
   : >"$WORK/heads"
@@ -70,7 +97,7 @@ cmd_heads() {
       echo "$i: $OWNER/$REPO HEAD is $tip (locked: $REV)"
     fi
   done
-  cp "$WORK/heads" "$out"
+  write_new "$WORK/heads" "$out"
   pass "$# head(s) written to $out"
 }
 
@@ -99,11 +126,11 @@ cmd_tags() {
 
 cmd_trees() {
   [ $# -ge 3 ] || could_not_run "usage: upstream.sh trees LOCK OUT_MAP NAME|@FILE..."
-  local lock=$1 out=$2 n i rel s got folder problems=0
+  local lock=$1 out=$2 n i rel s got folder isroot problems=0
   local -A root=() seen=()
   shift 2
   check_lock "$lock"
-  [ ! -e "$out" ] || could_not_run "$out exists already"
+  need_new_output "$out"
   command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
   expand_names "$@"
   # Every name is checked before anything is fetched (see the head of this script).
@@ -115,7 +142,10 @@ cmd_trees() {
   make_workdir
   : >"$WORK/map"
   for n in "${NAMES[@]}"; do
-    if [ "$(jq -r --arg i "$n" '.nodes[.root].inputs | has($i)' "$lock")" = true ]; then
+    # The result is assigned before its test: inside the test, a jq that failed would read as "not a root input".
+    isroot=$(jq -r --arg i "$n" '.nodes[.root].inputs | has($i)' "$lock") \
+      || could_not_run "cannot read the root inputs of $lock"
+    if [ "$isroot" = true ]; then
       i=$n rel=""
     else
       i=claude-plugins-official rel="/plugins/$n"
@@ -149,7 +179,8 @@ cmd_trees() {
     fi
   done
   [ "$problems" -eq 0 ] || fail "$problems problem(s); no map written"
-  LC_ALL=C sort "$WORK/map" >"$out"
+  LC_ALL=C sort "$WORK/map" >"$WORK/map.sorted" || could_not_run "cannot sort the map"
+  write_new "$WORK/map.sorted" "$out"
   pass "${#NAMES[@]} plugin folder(s) mapped in $out"
 }
 
