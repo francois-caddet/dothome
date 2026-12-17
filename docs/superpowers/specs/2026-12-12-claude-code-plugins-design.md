@@ -25,7 +25,8 @@ left to the lead of this work ("I let you decide") marked as such; and what foll
 2, the undo and the out-of-scope list. Approved by the user that day (`4056866`). Amended again the same day, after
 the plan's check against it: step 2 item 5 records plugin-guard from the commit session's debug log, since the inner
 reviewer's transcript cannot show it (the user's decision), and says what trials showed that day: the inner reviewer,
-as security-guidance starts it, is expected to load none of the linked plugins.
+as security-guidance starts it, is expected to load none of the linked plugins. Approved by the user on 2026-12-17
+(`66d6da5`).
 
 ## Problem
 
