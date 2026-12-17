@@ -106,7 +106,8 @@ let
       starts = "programs.claude-code.skills holds ";
       holds = [ "holds planted-skill." ];
     };
-    # The folder form of skills: a store path given as a string, as home-manager's own example gives one.
+    # The folder form of skills: a store path given as a string, as home-manager's own test
+    # skills-store-path-dir.nix gives one.
     skillsFolder = {
       module.programs.claude-code.skills = "${folder}";
       starts = "programs.claude-code.skills holds the folder ";
