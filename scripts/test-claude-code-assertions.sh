@@ -27,9 +27,11 @@ make_workdir
 set_expr="(import $REPO_ROOT/scripts/test-claude-code-assertions.nix { repo = \"$REPO_ROOT\"; })"
 IDX=$WORK/index.json
 # The test set's sizes: the home configurations flake.nix declares; one plant per assertion, two for the plugins
-# assertion (its attribute set and list forms); and the keys the settings plant names, each once: the test set's own
-# list of the 24 of fact 15, so that a key left out of that list is seen. The guards and the messages below use them.
-expected_configurations="f_caddet fcaddet" expected_plants=17 expected_settings_keys=24
+# assertion (its attribute set and list forms) and two for the skills assertion (its attribute set and folder forms,
+# the folder one by the user's decision of 2026-12-17); and the keys the settings plant names, each once: the test
+# set's own list of the 24 of fact 15, so that a key left out of that list is seen. The guards and the messages below
+# use them.
+expected_configurations="f_caddet fcaddet" expected_plants=18 expected_settings_keys=24
 # The sentence that ends every message of claude-code.nix's assertions, the end of its `rule`: the plan's step 8a counts
 # the module's assertions by it.
 message_end="(claude-code.nix; the user's decisions of 2026-12-16)"
