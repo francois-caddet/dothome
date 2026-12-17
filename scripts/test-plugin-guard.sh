@@ -108,19 +108,23 @@ if [ ! -r "$guard_out/hooks/declared-plugins" ] || differ "$WORK/names" "$guard_
 fi
 limit=$(jq -r '.limit' "$IDX") || could_not_run "cannot read plugin-guard's time limit from the index"
 [[ $limit =~ ^[0-9]+$ ]] || could_not_run "plugin-guard's time limit ($limit) is not a whole number of seconds"
-# The hooks.json timeout when the file is exactly one SessionStart command hook that runs the file this test runs, with
-# a timeout in whole seconds; "not one hook" otherwise. Its value is checked once, against the time limit, below.
-hook_timeout=$(jq -r '(try .hooks.SessionStart[0].hooks[0].timeout catch null) as $t
+# hooks.json is read once, and jq alone decides, comparing numbers whatever their literal (9.0, 1e1): no shell test
+# reads the timeout. "not one hook" when the file is not exactly one SessionStart command hook that runs the file this
+# test runs, with a timeout in whole seconds; otherwise "ends before T" when the time limit, with timeout's 1 s before
+# its KILL, ends before the timeout, and "too short T" when it does not, T being the timeout written as an integer.
+timeout_check=$(jq -r --argjson limit "$limit" '(try .hooks.SessionStart[0].hooks[0].timeout catch null) as $t
   | if . == {hooks: {SessionStart: [{hooks: [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/session-start", timeout: $t}]}]}}
       and ($t | type) == "number" and $t == ($t | floor)
-    then $t else "not one hook" end' "$guard_out/hooks/hooks.json") \
+    then (if $limit + 1 < $t then "ends before" else "too short" end) + " \($t | floor)"
+    else "not one hook" end' "$guard_out/hooks/hooks.json") \
   || could_not_run "cannot read the hooks.json of plugin-guard as declared"
-if [ "$hook_timeout" = "not one hook" ]; then
-  shown "$guard_out/hooks/hooks.json" 600
-  wrong "the hooks.json of plugin-guard as declared is not one SessionStart command hook that runs \${CLAUDE_PLUGIN_ROOT}/hooks/session-start with a timeout in whole seconds: $shown"
-elif [ $((limit + 1)) -ge "$hook_timeout" ]; then
-  wrong "plugin-guard's time limit, $limit s, and timeout's 1 s before its KILL do not end before hooks.json's timeout, $hook_timeout s"
-fi
+case $timeout_check in
+  "not one hook")
+    shown "$guard_out/hooks/hooks.json" 600
+    wrong "the hooks.json of plugin-guard as declared is not one SessionStart command hook that runs \${CLAUDE_PLUGIN_ROOT}/hooks/session-start with a timeout in whole seconds: $shown" ;;
+  "ends before "*) ;;
+  *) wrong "plugin-guard's time limit, $limit s, and timeout's 1 s before its KILL do not end before hooks.json's timeout, ${timeout_check#too short } s" ;;
+esac
 
 # The two forms of input no case's list reaches (the cases empty, notJson and notList give no value, what is not JSON,
 # and an object): two JSON values, and a list that holds null, which jq would otherwise read as a row with no id. The
