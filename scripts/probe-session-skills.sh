@@ -2,7 +2,19 @@
 # Start one headless Claude Code session (one short model call, not saved to disk) and read its init message: for each
 # NAME, the skills, slash commands and agents carrying the prefix "NAME:", and, when the init message lists plugins
 # with their folders, the folders NAME was loaded from.
-# Usage: probe-session-skills.sh [--reuse] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE...
+# Usage: probe-session-skills.sh [--reuse] [--require FILE] [--write] [--debug-file FILE] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE...
+#   --require FILE one line per name the session must show, "KIND NAME[|ALIAS]..." (plugin-tree.sh session-names): one
+#                  of the alternatives among the session's skills and slash commands for KIND skill or command, among
+#                  its agents for KIND agent. The file is read whole before the session starts, and these are COULD NOT
+#                  RUN with no session started: a file that cannot be read or holds no line; a line of another form,
+#                  or with an empty alternative; another KIND; a name given twice among the skill and command lines,
+#                  or twice among the agent lines (the session's one entry could not tell the two apart).
+#   --write        the session also writes one file in its scratch folder with the Write tool (a second short model
+#                  request), so that the plugins' PostToolUse hooks for Write run; the stream must show a Write done
+#                  without error.
+#   --debug-file FILE  the new session's debug log (claude --debug-file); never overwritten; not with --reuse. An
+#                  absolute path, since the session runs in a scratch folder.
+#   An option with an empty argument, --require or --debug-file given twice, and an unknown option are COULD NOT RUN.
 #   OUT_FILE       the session's stream-json output; never overwritten. With --reuse an earlier OUT_FILE is read
 #                  instead of starting a session (for controls).
 #   REF_DIR/NAME@REF_MARKETPLACE.txt  the reference inventory (plugin-details.sh capture): a NAME whose inventory
@@ -12,9 +24,53 @@
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 need_jq
 
-reuse=no
-if [ "${1:-}" = --reuse ]; then reuse=yes; shift; fi
-[ $# -ge 5 ] || could_not_run "usage: probe-session-skills.sh [--reuse] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE..."
+reuse=no require="" write=no debug_file=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --reuse) reuse=yes; shift ;;
+    --require)
+      { [ $# -ge 2 ] && [ -n "$2" ]; } || could_not_run "--require needs a file"
+      [ -z "$require" ] || could_not_run "--require given twice"
+      require=$2; shift 2 ;;
+    --write) write=yes; shift ;;
+    --debug-file)
+      { [ $# -ge 2 ] && [ -n "$2" ]; } || could_not_run "--debug-file needs a file"
+      [ -z "$debug_file" ] || could_not_run "--debug-file given twice"
+      debug_file=$2; shift 2 ;;
+    -*) could_not_run "unknown option $1" ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 5 ] || could_not_run "usage: probe-session-skills.sh [--reuse] [--require FILE] [--write] [--debug-file FILE] OUT_FILE REF_DIR REF_MARKETPLACE EXPECTED_ROOT NAME|@FILE..."
+if [ "$reuse" = yes ] && [ -n "$debug_file" ]; then could_not_run "--debug-file is for a new session, not for --reuse"; fi
+case $debug_file in '' | /*) ;; *) could_not_run "--debug-file needs an absolute path, since the session runs in a scratch folder: $debug_file" ;; esac
+# The requirement file is read whole before the session starts, so that a file the check cannot use costs no model
+# call. Each line's KIND gives the list its names are looked for in: "skill" (the skills and slash commands) or "agent".
+# A name may appear once in each list: twice, the session's one entry could not tell the two requirements apart.
+req_kind=() req_list=() req_alts=()
+declare -A req_seen=()
+if [ -n "$require" ]; then
+  [ -r "$require" ] || could_not_run "--require: cannot read $require"
+  while IFS=' ' read -r kind alts rest || [ -n "$kind" ]; do
+    if [ -z "$kind" ]; then continue; fi
+    # Two words, the second made of names joined by "|", none of them empty.
+    if [ -n "$rest" ] || [[ -z $alts || $alts == '|'* || $alts == *'|' || $alts == *'||'* ]]; then
+      could_not_run "$require: a line is not \"KIND NAME[|ALIAS]...\": $kind $alts $rest"
+    fi
+    case $kind in
+      skill | command) list=skill ;;
+      agent) list=agent ;;
+      *) could_not_run "$require: unknown kind $kind" ;;
+    esac
+    IFS='|' read -r -a alt <<<"$alts"
+    for a in "${alt[@]}"; do
+      [ -z "${req_seen[$list $a]+set}" ] || could_not_run "$require: $a is required twice (skill and command lines share one list, agent lines have theirs)"
+      req_seen[$list $a]=1
+    done
+    req_kind+=("$kind") req_list+=("$list") req_alts+=("$alts")
+  done <"$require"
+  [ "${#req_kind[@]}" -gt 0 ] || could_not_run "--require: no line in $require"
+fi
 out=$1 refdir=$2 refmarket=$3 root=$4
 shift 4
 expand_names "$@"
@@ -32,7 +88,17 @@ else
     case $v in CLAUDECODE | CLAUDE_PID | CLAUDE_EFFORT | CLAUDE_CODE_*) unset_args+=(-u "$v"); left_out+=("$v") ;; esac
   done
   echo "started without: ${left_out[*]:-nothing}"
-  (cd "$WORK/cwd" && env "${unset_args[@]}" claude -p 'Reply with the single word OK.' --output-format stream-json --verbose --no-session-persistence </dev/null) \
+  prompt='Reply with the single word OK.'
+  extra=()
+  if [ "$write" = yes ]; then
+    prompt="Use the Write tool to create the file $WORK/cwd/probe-write.txt, with the single word OK as its content. Then reply with the single word OK."
+    extra+=(--allowedTools Write)
+  fi
+  if [ -n "$debug_file" ]; then
+    [ ! -e "$debug_file" ] || could_not_run "$debug_file exists already"
+    extra+=(--debug-file "$debug_file")
+  fi
+  (cd "$WORK/cwd" && env "${unset_args[@]}" claude -p "$prompt" --output-format stream-json --verbose --no-session-persistence "${extra[@]}" </dev/null) \
     >"$out" 2>"$WORK/err" || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "the headless session failed"; }
 fi
 jq -c -n 'first(inputs | select(.type == "system" and .subtype == "init"))' "$out" >"$WORK/init" 2>"$WORK/err" \
@@ -41,6 +107,14 @@ jq -c -n 'first(inputs | select(.type == "system" and .subtype == "init"))' "$ou
 echo "init message keys: $(jq -r 'keys | join(" ")' "$WORK/init")"
 has_paths=$(jq -r '(.plugins | type) == "array" and (.plugins | length) > 0 and (.plugins[0] | type) == "object" and (.plugins[0] | has("path"))' "$WORK/init")
 names_of='(if type == "object" then (.name // "") else tostring end)'
+# With --require: the names the session shows, "skill NAME" for its skills and slash commands, "agent NAME" for its
+# agents. They are looked up in bash, so that no failing tool can read as a missing name.
+declare -A shown=()
+if [ -n "$require" ]; then
+  jq -r "((.skills // [])[], (.slash_commands // [])[] | \"skill \" + $names_of), ((.agents // [])[] | \"agent \" + $names_of)" \
+    "$WORK/init" >"$WORK/shown" || could_not_run "cannot read the skills, slash commands and agents of the init message in $out"
+  while IFS= read -r l; do shown[$l]=1; done <"$WORK/shown"
+fi
 problems=0
 for n in "${NAMES[@]}"; do
   ref="$refdir/$n@$refmarket.txt"
@@ -65,6 +139,33 @@ for n in "${NAMES[@]}"; do
   fi
   echo "$line"
 done
+if [ -n "$require" ]; then
+  missing=0
+  for i in "${!req_kind[@]}"; do
+    found=no
+    IFS='|' read -r -a alt <<<"${req_alts[$i]}"
+    for a in "${alt[@]}"; do
+      if [ -n "${shown[${req_list[$i]} $a]+set}" ]; then found=yes; break; fi
+    done
+    if [ "$found" = no ]; then echo "WRONG: the session shows no ${req_kind[$i]} ${req_alts[$i]}"; missing=$((missing + 1)); fi
+  done
+  echo "required names: ${#req_kind[@]}, shown: $((${#req_kind[@]} - missing))"
+  problems=$((problems + missing))
+fi
+if [ "$write" = yes ]; then
+  # One jq run counts both, "CALLS DONE": the Write calls (tool_use blocks of the assistant messages, by id), and those
+  # a tool_result of a user message answers without is_error.
+  counts=$(jq -n -r '[inputs] as $all
+    | ([$all[] | select(.type == "assistant") | .message.content | if type == "array" then .[] else empty end | objects
+        | select(.type == "tool_use" and .name == "Write") | .id] | unique) as $calls
+    | ([$all[] | select(.type == "user") | .message.content | if type == "array" then .[] else empty end | objects
+        | select(.type == "tool_result" and (.is_error // false) != true) | .tool_use_id] | unique) as $done
+    | "\($calls | length) \([$calls[] | select(IN($done[]))] | length)"' "$out") \
+    || could_not_run "cannot read the tool calls and their results in $out"
+  read -r calls written <<<"$counts"
+  echo "Write calls: $calls, done without error: $written"
+  if [ "$written" -eq 0 ]; then echo "WRONG: the session wrote no file with the Write tool"; problems=$((problems + 1)); fi
+fi
 note=""
 if [ "$has_paths" != true ]; then note=" (NOTE: the init message lists no plugin folders, so where each plugin came from was NOT checked)"; fi
 if [ "$problems" -eq 0 ]; then pass "${#NAMES[@]} plugins show their skills and agents$note"; fi
