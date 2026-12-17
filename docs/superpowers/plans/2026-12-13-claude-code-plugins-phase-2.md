@@ -320,8 +320,9 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
    - Every message ends with:
      ```
      Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-     Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2
+     Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5
      ```
+     The `Claude-Session` link is the one of the session that makes the commit, as Claude Code's attribution notice gives it. The commands below carry the link of the session that started the implementation (2026-12-17); a later session puts its own in its commits.
 7. **Running scripts.** Run a script by its path (its shebang), never as `bash script`.
 8. **Upstream moves.**
    - The expected values below were computed on 2026-12-13 for the heads of fact 1.
@@ -727,7 +728,7 @@ the plugin folders at the locked revisions with builtins.fetchTree, checking eac
 Phase 2 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: `create mode 100755 scripts/upstream.sh`, then the commit line, then nothing between the porcelain command and `porcelain-end`.
@@ -1462,7 +1463,7 @@ checks that the report has a section and a verdict for each and accounts for eve
 read_map reads the map files upstream.sh writes. Phase 2 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
@@ -1970,7 +1971,7 @@ entry), that no plugin asks for a newer Claude Code, and the first line of a scr
 commands that decision 8's check cannot see into (its known limits). Phase 2 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: `create mode 100755 scripts/check-plugin-sources.sh`, then the commit line, then nothing between the porcelain command and `porcelain-end`.
@@ -2123,7 +2124,7 @@ Compares each linked plugin with its folder in a map written by upstream.sh tree
 tree mode does. Phase 2 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
@@ -2316,7 +2317,7 @@ the Write tool, and the stream must show that Write done; --debug-file keeps the
 of the Claude Code plugins plan.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: no `mode change` line, then the commit line, then nothing between the porcelain command and `porcelain-end`.
@@ -2651,7 +2652,7 @@ the assertions: every plant built. The undo of phase 2 keeps this commit (Phase-
 
 Phase-2-undo: keep
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
 ```
@@ -2873,7 +2874,7 @@ scripts/test-claude-code-assertions.sh passes. The undo of phase 2 keeps this co
 
 Phase-2-undo: keep
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
 ```
@@ -3363,7 +3364,7 @@ plugin-guard (Phase-2-undo).
 
 Phase-2-undo: keep
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
 ```
@@ -3806,7 +3807,7 @@ plugins, and the assertions' test. The undo of phase 2 keeps this commit: plugin
 
 Phase-2-undo: keep
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 git -C "$R" log -1 --format='%(trailers:key=Phase-2-undo)'
 ```
@@ -4470,7 +4471,7 @@ sha256sum "$C"; wc -l < "$C"
    1. No STOP line, unless this point ran before an interruption (the lines after it check the lists either way). Then 80, 106, 20 and 10 lines, 216 in total.
    2. "the three lists hold texts-changed.txt, each line once".
    3. PASS "551 line(s) found in 72 of 80 listed file(s)", PASS "338 line(s) found in 73 of 106 listed file(s)" and PASS "73 line(s) found in 18 of 30 listed file(s)": 962 lines in all, 294 of them in the 99 files read where the search points (counted on 2026-12-14 in memory, with Python and with GNU grep, which agreed, under the C and C.UTF-8 locales).
-   4. The checksum of `CLAUDE.md`, then `1002` (2026-12-14). Point 4 compares the readers' checksums with this one.
+   4. The checksum of `CLAUDE.md`, then its line count. Point 4 compares the readers' checksums with this one.
 2. **The brief.** One text for the three readers, with four values filled in: READER, LISTS (full paths, separated by spaces), SECTIONS and NOTES (given after the text). It names none of the passages step 10 looks for: those are a blind control of the reading.
 ```text
 You read texts of Claude Code plugins and report where they contradict the user's rules. You are the READER reader. Work only as this brief says; when it does not cover something, stop and say so in your reply. The user is blind and reads through a screen reader: write plain text, no tables, no drawings.
@@ -4550,7 +4551,7 @@ sha256sum /home/francois/.claude/CLAUDE.md
    1. PASS "80 listed file(s), each with one section and a verdict in …/sections-superpowers.md; 551 line(s) of the word search accounted for; 0 quote(s) found".
    2. PASS "106 listed file(s), each with one section and a verdict in …/sections-huggingface-skills.md; 338 line(s) of the word search accounted for; 0 quote(s) found".
    3. PASS "30 listed file(s), each with one section and a verdict in …/sections-others.md; 73 line(s) of the word search accounted for; 0 quote(s) found".
-   4. Six lines, each file's "## Reader: …" and "CLAUDE.md read: sha256 …, 1002 lines.", then the checksum: the same in all four places, and the same as point 1's.
+   4. Six lines, each file's "## Reader: …" and "CLAUDE.md read: sha256 …, … lines.", then the checksum: the same in all four places, and the same as point 1's.
 
    A FAIL is a review finding with one clear fix (rule 12): its problem lines go to that reader by SendMessage to its id; the reader corrects its own file and replies, and this point runs again. After 3 rounds for one reader, the user decides. A checksum that differs means the readers did not read the same rules: the work stops and the user decides (rule 3).
 5. **Each entry.** The session reads the three files and checks every entry: the plugin's quote is on the cited lines of the plugin's file, the rule's quote on the cited lines of `CLAUDE.md` (the Read tool, those lines), and the conflict follows from the two. It reads every pointer line's reason, and checks in the plugin's file each one it doubts. An entry or a reason it disputes goes back to its reader by SendMessage, with the reason; if they still disagree after one exchange, the reader writes a "possible" entry that gives both readings (for a disputed entry, in its place; for a disputed reason, a new entry for those lines, which then leave the pointer line), and the user decides. The session changes no section itself; after each change, point 4 runs again.
@@ -4817,7 +4818,7 @@ shares its objects, with the working tree's modified and deleted tracked files a
 command there as Claude Code would, without a model call (spec step 2, item 2; design decision 12).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
@@ -4843,15 +4844,15 @@ Each copy takes about its source's tracked size; the script checks the free spac
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 T=$R/scripts/time-prompt-hook.sh; K=$P2/prompt-hook-copies.txt
-mkdir "$M/work/p2-timing"
-if [ -e "$K" ]; then echo "STOP: $K exists"; else awk '$3 == "-" || !seen[$3]++' "$P2/repo-census.txt" | head -n 3 | awk '{ print NR, $4 }' > "$K"; fi
+if [ -e "$K" ]; then echo "STOP: $K exists; nothing is copied"; exit 2; fi
+mkdir "$M/work/p2-timing"; awk '$3 == "-" || !seen[$3]++' "$P2/repo-census.txt" | head -n 3 | awk '{ print NR, $4 }' > "$K"
 cat "$K"
 "$R/scripts/run-check.sh" "$L" "item 2: copy 1, for timing" -- "$T" copy "$(awk '$1 == 1 { print $2 }' "$K")" "$M/work/p2-timing/1"
 "$R/scripts/run-check.sh" "$L" "item 2: copy 2, for timing" -- "$T" copy "$(awk '$1 == 2 { print $2 }' "$K")" "$M/work/p2-timing/2"
 "$R/scripts/run-check.sh" "$L" "item 2: copy 3, for timing" -- "$T" copy "$(awk '$1 == 3 { print $2 }' "$K")" "$M/work/p2-timing/3"
 du -sh "$M/work/p2-timing/1" "$M/work/p2-timing/2" "$M/work/p2-timing/3"
 ```
-Expected: the three `N FOLDER` lines; three PASS lines "…: a clone of … at <sha>, N modified file(s) copied in, M deleted file(s) removed"; the three sizes.
+Expected: the three `N FOLDER` lines; three PASS lines "…: a clone of … at <sha>, N modified file(s) copied in, M deleted file(s) removed"; the three sizes. A STOP ends the block before anything is made, and goes to the user.
 
 - [ ] **Step 7: Time the prompt hook, in one job**
 
@@ -5000,7 +5001,7 @@ still linked as upstream wrote it; Task 9c of that plan makes it the patched der
 configuration is built.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" log -1 --format=%B
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
@@ -6308,7 +6309,7 @@ evidence of the one paid commit review, with lib/hook-metrics.py for the hook me
 Each was run red on the upstream folder or against stand-ins before this commit.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
@@ -6531,7 +6532,7 @@ check-security-guidance.sh; ten planted upstream changes must be refused at buil
 evaluation time (design decision 12). It was run red, before claude-code/security-guidance.nix existed.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
@@ -6813,7 +6814,7 @@ kept, dropped or given a time limit. The patch refuses an upstream of another sh
 claude-code/plugins.nix yet; scripts/test-security-guidance-patch.sh passes.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
@@ -7032,7 +7033,7 @@ push reviewer runs the Claude Code installed here; and findings are reported to 
 The prompt hook is set to $C, as the user chose (phase 2 plan, Task 8).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
 git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected:
@@ -7767,7 +7768,7 @@ done <<<"$all"
 echo "found, newest first: ${#shas[@]} commit(s) between $A and B that change what is built"
 git -C "$R" log --format='after B, not reverted: %h %s' "$B..claude-code-plugins"
 H0=$(git -C "$R" rev-parse HEAD) || { echo "COULD NOT RUN: git rev-parse HEAD failed; nothing is reverted"; exit 2; }; echo "H0: $H0, the branch before the reverts"
-if ! GIT_EDITOR='git interpret-trailers --in-place --trailer "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" --trailer "Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"' git -C "$R" revert --edit "${shas[@]}" </dev/null; then
+if ! GIT_EDITOR='git interpret-trailers --in-place --trailer "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" --trailer "Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"' git -C "$R" revert --edit "${shas[@]}" </dev/null; then
   RH=$(git -C "$R" rev-parse -q --verify REVERT_HEAD) && echo "git stopped at: $(git -C "$R" log -1 --format='%h %s' "$RH")"
   git -C "$R" log --format='reverted already: %h %s' "$H0..HEAD"; git -C "$R" status --short
   echo "COULD NOT RUN: git revert stopped before the end; the sequence stays open: the user decides between git -C $R revert --continue, once the conflict is resolved and with this block's GIT_EDITOR, and git -C $R revert --abort, which goes back to $H0"; exit 2
@@ -7785,7 +7786,7 @@ A COULD NOT RUN stops the undo and goes to the user (rule 3), with what `git -C 
 ```bash
 R=/home/francois/Devel/nix/dothome
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
-if GIT_EDITOR='git interpret-trailers --in-place --trailer "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" --trailer "Claude-Session: https://claude.ai/code/session_01DKA2vCJMxBx8azv1a1KHz2"' git -C "$R" revert --continue </dev/null; then echo "the sequence is ended"; else echo "COULD NOT RUN: git revert --continue stopped; the sequence stays open"; git -C "$R" status --short; exit 2; fi
+if GIT_EDITOR='git interpret-trailers --in-place --trailer "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" --trailer "Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"' git -C "$R" revert --continue </dev/null; then echo "the sequence is ended"; else echo "COULD NOT RUN: git revert --continue stopped; the sequence stays open"; git -C "$R" status --short; exit 2; fi
 ```
 Expected: git's lines `[claude-code-plugins <sha>] Revert "<subject>"` and the change's summary for each commit left, the one resolved first, then "the sequence is ended". "COULD NOT RUN: git revert --continue stopped" means that git stopped again, at a later commit, or that no revert is in progress: the same decision, with the user. Once the sequence is ended, the session writes `git -C "$R" rev-list <H0>..HEAD` to `$M/work/p2-undo-reverts`, `<H0>` being the sha of the block's line "H0: …": the record "Check the merge" reads. Measured in scratch on 2026-12-15, under zsh and bash, on a simulated phase 2: the reverts stopped on a planted conflict after 1 of 3, and this block ended the sequence, all 3 reverts with the two lines; "Check the merge" then found the 3 recorded reverts at the branch's tip.
 
