@@ -3,18 +3,23 @@
 # trees writes it).
 #   check-plugin-sources.sh layout MAP
 #     Each folder is self-contained and named as configured: its .claude-plugin/plugin.json names it NAME, every link
-#     in it leads somewhere and resolves inside it, and no file in it reaches outside with ${CLAUDE_PLUGIN_ROOT}/.. . A
-#     folder at ROOT/plugins/NAME must also be listed exactly once in ROOT/.claude-plugin/marketplace.json, with source
-#     "./plugins/NAME" and description keys only (name, source, description, author, homepage, category, tags,
-#     keywords, version, displayName, license, repository): a key such as "strict" or "skills" would let the
-#     marketplace add components the folder does not hold.
+#     in it leads somewhere and resolves inside it, not to the folder itself (a FOLDER that is itself a link is read
+#     through it), and no file in it holds ${CLAUDE_PLUGIN_ROOT}/.. or $CLAUDE_PLUGIN_ROOT/.. . Only those two forms,
+#     written out, are seen: a file that reaches outside another way ("$CLAUDE_PLUGIN_ROOT"/.., a path built in steps)
+#     is not, so the ok line "no ${CLAUDE_PLUGIN_ROOT}/.. in its files" means none of those two forms, not that nothing
+#     reaches outside. A folder at ROOT/plugins/NAME must also be listed exactly once in
+#     ROOT/.claude-plugin/marketplace.json, with source "./plugins/NAME" and description keys only (name, source,
+#     description, author, homepage, category, tags, keywords, version, displayName, license, repository): a key such
+#     as "strict" or "skills" would let the marketplace add components the folder does not hold.
 #   check-plugin-sources.sh engines MAP VERSION
 #     No plugin asks for a Claude Code newer than VERSION: in .claude-plugin/plugin.json, engines["claude-code"] is
 #     absent or ">=X" with X at most VERSION. Any other form, and any "engines:" line in the front matter of a skill,
 #     command or agent, is COULD NOT RUN: a person reads it. "compatibility:" lines are printed for information. A
 #     front matter is read as decision 8's check reads it (claude-code/check-plugin-programs.sh, rule 4): from a line 1
 #     that is --- followed by spaces or tabs at most, to the next line that starts with ---, each line's final carriage
-#     return dropped.
+#     return dropped. A front matter it cannot read so goes to a person too: a line 1 that starts with a byte order
+#     mark, a line 1 that is --- followed by more than spaces and tabs, a front matter line with a carriage return
+#     inside it. It is COULD NOT RUN when that check is not the one this script was read against (CHECK_SHA256).
 #   check-plugin-sources.sh first-line FILE EXPECTED
 #     Line 1 of FILE is exactly EXPECTED; a trailing carriage return is a difference. A FILE it cannot read is COULD
 #     NOT RUN.
@@ -45,7 +50,7 @@
 #     decision of the user. Each one is
 #     marked new, or already present in OLD_MAP's folder of the same plugin (same file, same text). It fails nothing:
 #     PASS, with the counts. What it cannot read is COULD NOT RUN, and so is a folder that holds no file at all, where
-#     there is nothing to read.
+#     there is nothing to read, and a check that is not the one this script was read against (CHECK_SHA256).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 
 problems=0
@@ -55,6 +60,20 @@ bad() { echo "WRONG: $*"; problems=$((problems + 1)); }
 # count FILE WHAT sets COUNT to the number of lines of FILE as awk reads them (a last line without a final newline is
 # one). It is an assignment of its own, so a failed awk is COULD NOT RUN, never an empty count in a message.
 count() { COUNT=$(awk 'END { print NR }' "$1") || could_not_run "cannot count $2"; }
+
+# Decision 8's check (claude-code/check-plugin-programs.sh) at the sha256 this script was last read against. engines
+# reads a front matter as the check does (cmd_engines), and unseen reads what the check reads (unseen_read): a copy of
+# its markdown reading (UNSEEN_MD_JQ), and the same JSON files, markdown files and #!/usr/bin/env lines. check_unchanged
+# makes both COULD NOT RUN when the check has another sha256, until those places are read again against it and the pin
+# is moved. Phase 2 keeps the check as it is; phase 3 changes it.
+CHECK_SHA256=a00ebea15b18abde17b38d3e558b552fd8f4e439304908892b1a04f94648201f
+check_unchanged() {
+  local file=$REPO_ROOT/claude-code/check-plugin-programs.sh got
+  got=$(sha256sum -- "$file" 2>"$WORK/err") \
+    || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot read decision 8's check, $file"; }
+  got=${got%% *}
+  [ "$got" = "$CHECK_SHA256" ] || could_not_run "decision 8's check, $file, has sha256 $got, not $CHECK_SHA256, the one this script was read against. Read again against it: the copy of its markdown reading (UNSEEN_MD_JQ); in unseen_read, which JSON files, which markdown files and which #!/usr/bin/env lines are read; in cmd_engines, where a front matter starts and what it does not read. Then move CHECK_SHA256"
+}
 
 cmd_layout() {
   [ $# -eq 1 ] || could_not_run "usage: check-plugin-sources.sh layout MAP"
@@ -70,7 +89,8 @@ cmd_layout() {
     m=$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>"$WORK/err") \
       || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot read $d/.claude-plugin/plugin.json"; }
     if [ "$m" = "$n" ]; then ok "$n: its manifest names it $n"; else bad "$n: its manifest names it '$m'"; fi
-    find "$d" -type l >"$WORK/links"
+    # -H: a map folder that is itself a link is read through it, so its links are found, and it is not one of them.
+    find -H "$d" -type l >"$WORK/links"
     while IFS= read -r link; do
       # A link whose target is missing, or a loop of links, leads nowhere: that is the answer. A link that leads
       # somewhere and that readlink cannot resolve is a tool failure, so COULD NOT RUN.
@@ -81,6 +101,7 @@ cmd_layout() {
       target=$(readlink -f -- "$link" 2>"$WORK/err") \
         || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot resolve the link $link"; }
       case $target in
+        "$real") bad "$n: the link ${link#"$d"/} leads back to the folder itself, a loop of links" ;;
         "$real"/*) ok "$n: the link ${link#"$d"/} stays inside" ;;
         *) bad "$n: the link ${link#"$d"/} resolves to $target, outside the folder" ;;
       esac
@@ -126,9 +147,10 @@ cmd_engines() {
   [ $# -eq 2 ] || could_not_run "usage: check-plugin-sources.sh engines MAP VERSION"
   need_jq
   local -A map=()
-  local n d e x want=$2 newest unclear=0
+  local n d e x f want=$2 newest unclear=0 unread=0
   [[ $want =~ ^[0-9]+(\.[0-9]+)*$ ]] || could_not_run "VERSION must be numbers separated by dots, not $want"
   make_workdir
+  check_unchanged
   read_map "$1" map
   printf '%s\n' "${!map[@]}" | LC_ALL=C sort >"$WORK/names"
   while IFS= read -r n; do
@@ -163,19 +185,34 @@ cmd_engines() {
     if [ -d "$d/commands" ]; then find -L "$d/commands" -type f -name '*.md' >>"$WORK/md"; fi
     if [ -d "$d/agents" ]; then find -L "$d/agents" -mindepth 1 -maxdepth 1 -type f -name '*.md' >>"$WORK/md"; fi
     : >"$WORK/front"
-    # The front matter as decision 8's check reads it (see the head of this script).
+    # The front matter as decision 8's check reads it (see the head of this script), in bytes (LC_ALL=C). What it does
+    # not read is UNCLEAR too, a front matter not read here: a line 1 that starts with a byte order mark, a line 1 that
+    # is --- followed by more than spaces and tabs, and a front matter line with a carriage return inside it, which
+    # Claude Code's YAML parser reads as a line break.
     while IFS= read -r f; do
-      awk -v f="${f#"$d"/}" -v n="$n" '
+      LC_ALL=C awk -v f="${f#"$d"/}" -v n="$n" '
+        NR == 1 {
+          if (index($0, "\357\273\277") == 1) { print "UNCLEAR: " n ": " f ": line 1 starts with a byte order mark: its front matter is not read here"; exit }
+          sub(/\r$/, "")
+          if ($0 ~ /^---[ \t]*$/) next
+          if (substr($0, 1, 3) == "---") print "UNCLEAR: " n ": " f ": line 1 is --- followed by more than spaces and tabs: its front matter is not read here"
+          exit
+        }
         { sub(/\r$/, "") }
-        NR == 1 { if ($0 !~ /^---[ \t]*$/) exit; next }
+        /\r/ { print "UNCLEAR: " n ": " f ": line " NR ": a carriage return inside the line: its front matter is not read here"; exit }
         /^---/ { exit }
         /^engines:/ { print "UNCLEAR: " n ": " f ": " $0 }
         /^compatibility:/ { print "information: " n ": " f ": " $0 }' "$f" >>"$WORK/front"
     done <"$WORK/md"
     cat "$WORK/front"
     unclear=$((unclear + $(awk '/^UNCLEAR/ { c++ } END { print c + 0 }' "$WORK/front")))
+    unread=$((unread + $(awk '/^UNCLEAR: .*: its front matter is not read here$/ { c++ } END { print c + 0 }' "$WORK/front")))
   done <"$WORK/names"
   if [ "$unclear" -gt 0 ]; then
+    # The plan's text when every front matter was read (Task 3, step 4, Expected 4), else the front matters not read.
+    if [ "$unread" -gt 0 ]; then
+      could_not_run "$unclear statement(s) about the Claude Code version need a person, $unread of them front matter(s) not read here ($problems other problem(s))"
+    fi
     could_not_run "$unclear statement(s) about the Claude Code version need a person ($problems other problem(s))"
   fi
   if [ "$problems" -eq 0 ]; then pass "none of the ${#map[@]} plugin(s) asks for a Claude Code newer than $want"; fi
@@ -269,8 +306,12 @@ unseen_read() {
     if [ -e "$d/$f" ]; then printf '%s\n' "$f" >>"$WORK/u-json"; fi
   done
   if [ -e "$d/.claude-plugin/plugin.json" ]; then
-    jq -r '[.hooks, .mcpServers][] | if type == "array" then .[] else . end | strings
-      | select(test("[.](mcpb|dxt)$|^https?://") | not)' "$d/.claude-plugin/plugin.json" >"$WORK/u-named" 2>"$WORK/err" \
+    # The files the manifest names, as the check follows them: a hooks string always; an mcpServers string unless it
+    # ends in .mcpb or .dxt or starts with http:// or https://, in any case, which the check does not read.
+    jq -r '(.hooks | if type == "array" then .[] else . end | strings),
+      (.mcpServers | if type == "array" then .[] else . end | strings
+        | select(test("\\.(mcpb|dxt)$"; "i") or test("^https?://"; "i") | not))' \
+      "$d/.claude-plugin/plugin.json" >"$WORK/u-named" 2>"$WORK/err" \
       || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "cannot read $d/.claude-plugin/plugin.json"; }
     # A named file that is missing, or not JSON, stops at the one guard below, jq's.
     while IFS= read -r named; do
@@ -295,8 +336,15 @@ unseen_read() {
       || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "jq could not read $f"; }
   done <"$WORK/u-md"
   jq -s -c 'sort_by(.file, (.place | ltrimstr("line ") | tonumber))[]' "$WORK/u-mdc" >>"$WORK/u-cands"
-  find -L "$d" -type f -print0 >"$WORK/u-files" 2>"$WORK/err" \
+  # The walk of the folder. A link that leads nowhere, anywhere in it, is COULD NOT RUN, as in the check's walk; until
+  # here it was skipped, a hooks/hooks.json or .mcp.json included. Under find -L, -type l is such a link (a loop of links
+  # is find's error).
+  find -L "$d" \( -type l -fprint "$WORK/u-nowhere" \) -o \( -type f -print0 \) >"$WORK/u-files" 2>"$WORK/err" \
     || { sed 's/^/    /' "$WORK/err" >&2; could_not_run "find could not read all of $d"; }
+  if [ -s "$WORK/u-nowhere" ]; then
+    IFS= read -r f <"$WORK/u-nowhere"
+    could_not_run "$n: ${f#"$d"/} is a link that leads nowhere"
+  fi
   [ -s "$WORK/u-files" ] || could_not_run "$n: no file in $d, so nothing to read there"
   LC_ALL=C sort -z -o "$WORK/u-files" "$WORK/u-files"
   LC_ALL=C xargs -0 awk 'FNR == 1 { if ($0 ~ /^#!\/usr\/bin\/env[ \t]/) print FILENAME "\t" $0; nextfile }' \
@@ -321,6 +369,7 @@ cmd_unseen() {
   local -A old=() new=()
   local n u un listed=0 fresh=0 plugins=0
   make_workdir
+  check_unchanged
   read_map "$1" old
   read_map "$2" new
   printf '%s\n' "${!new[@]}" | LC_ALL=C sort >"$WORK/names"
