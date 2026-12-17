@@ -1,0 +1,143 @@
+# The test set of scripts/test-claude-code-assertions.sh, the test of claude-code.nix's assertions (the user's decisions
+# of 2026-12-16: nothing through programs.claude-code that Claude Code would load or run, other than the plugins of
+# claude-code/plugins.nix through decision 8's check). It reads dothome's working tree (no ?rev=), so it tests the
+# module before its commit, and it evaluates the home configurations as flake.nix declares them, through claude-code.nix
+# itself, never through a copy of it.
+#   configurations.NAME   homeConfigurations.NAME as declared, each one clean
+#   plants.PLANT          homeConfigurations.fcaddet extended by one module, which sets what one assertion refuses
+#   index                 the configurations' names; for each plant, how its refusal must read: the one failed
+#                         assertion's message starts with `starts` and holds each of `holds`
+{ repo }:
+let
+  dothome = builtins.getFlake "git+file://${repo}";
+  pkgs = dothome.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+  inherit (pkgs) lib;
+  configurations = dothome.homeConfigurations;
+  # The module's plugins as claude-code/plugins.nix gives them, before decision 8's check, read as
+  # scripts/test-plugin-programs.nix reads them.
+  sources = import (/. + "${repo}/claude-code/plugins.nix") {
+    inherit pkgs;
+    inherit (dothome) inputs;
+  };
+  # The plugins plant's name: the first of the module's plugins, so that this file names none of them. With no plugin,
+  # builtins.head fails, and the index with it (COULD NOT RUN).
+  exemplar = builtins.head (builtins.attrNames sources);
+  # A folder for the options that take one: a store path, built only when an assertion is missing.
+  folder = pkgs.writeTextFile {
+    name = "planted-folder";
+    destination = "/planted.md";
+    text = "Planted.\n";
+  };
+  folderPath = builtins.unsafeDiscardStringContext "${folder}";
+  # A plant of an option that holds an attribute set: one entry, planted-OPTION.
+  entry = option: value: {
+    module.programs.claude-code.${option}."planted-${option}" = value;
+    starts = "programs.claude-code.${option} holds ";
+    holds = [ "holds planted-${option}." ];
+  };
+  # A plant of an option that holds a folder.
+  inFolder = option: {
+    module.programs.claude-code.${option} = folder;
+    starts = "programs.claude-code.${option} is the folder ";
+    holds = [ "is the folder ${folderPath}." ];
+  };
+  # The keys of programs.claude-code.settings that make Claude Code 2.1.337 run a command, or load a plugin, a
+  # marketplace or an MCP server (phase 2 plan, fact 15). This list is the test's own, not the module's: each key is
+  # planted, and the refusal must name each one, so that a key the module loses is found.
+  settingsKeys = [
+    [ "additionalMarketplaces" ]
+    [ "apiKeyHelper" ]
+    [ "awsAuthRefresh" ]
+    [ "awsCredentialExport" ]
+    [ "enableAllProjectMcpServers" ]
+    [ "enabledMcpjsonServers" ]
+    [ "enabledPlugins" ]
+    [ "env" ]
+    [ "extraKnownMarketplaces" ]
+    [ "fileSuggestion" ]
+    [ "gcpAuthRefresh" ]
+    [ "hooks" ]
+    [ "managedMcpServers" ]
+    [ "otelHeadersHelper" ]
+    [ "policyHelper" ]
+    [ "policyHelpers" ]
+    [ "processWrapper" ]
+    [ "proxyAuthHelper" ]
+    [ "sandbox" "bwrapPath" ]
+    [ "sandbox" "ripgrep" ]
+    [ "sandbox" "socatPath" ]
+    [ "sshHostCommands" ]
+    [ "statusLine" ]
+    [ "subagentStatusLine" ]
+  ];
+  plantSpecs = {
+    # The exemplar's source, not the tree decision 8's check builds from it, under its own name: only the comparison by
+    # store path can refuse it, since the name is one of the module's.
+    plugins = {
+      module.programs.claude-code.plugins.${exemplar} = lib.mkForce sources.${exemplar};
+      starts = "programs.claude-code.plugins holds what is not a plugin of claude-code/plugins.nix";
+      holds = [ "(compared by store path): ${exemplar}." ];
+    };
+    # The same source as the one entry of the list form, which home-manager still accepts (with a warning): assertion 1
+    # names an entry of that form by its place.
+    pluginsList = {
+      module.programs.claude-code.plugins = lib.mkForce [ sources.${exemplar} ];
+      starts = "programs.claude-code.plugins holds what is not a plugin of claude-code/plugins.nix";
+      holds = [ "(compared by store path): list entry 1." ];
+    };
+    mcpServers = {
+      module.programs.claude-code.mcpServers.planted-mcp = {
+        type = "http";
+        url = "https://example.invalid/mcp";
+      };
+      starts = "programs.claude-code.mcpServers holds ";
+      holds = [ "holds planted-mcp." ];
+    };
+    lspServers = {
+      module.programs.claude-code.lspServers.planted-lsp = {
+        command = "planted-lsp";
+        extensionToLanguage.".planted" = "planted";
+      };
+      starts = "programs.claude-code.lspServers holds ";
+      holds = [ "holds planted-lsp." ];
+    };
+    skills = {
+      module.programs.claude-code.skills.planted-skill = "---\nname: planted-skill\ndescription: planted\n---\n\nPlanted.\n";
+      starts = "programs.claude-code.skills holds ";
+      holds = [ "holds planted-skill." ];
+    };
+    mcpIntegration = {
+      module.programs.claude-code.enableMcpIntegration = true;
+      starts = "programs.claude-code.enableMcpIntegration is true";
+      holds = [ ];
+    };
+    hooks = entry "hooks" "#!/usr/bin/env bash\ntrue\n";
+    hooksDir = inFolder "hooksDir";
+    agents = entry "agents" "---\nname: planted-agents\ndescription: planted\n---\n\nPlanted.\n";
+    agentsDir = inFolder "agentsDir";
+    commands = entry "commands" "Planted.\n";
+    commandsDir = inFolder "commandsDir";
+    outputStyles = entry "outputStyles" "Planted.\n";
+    rules = entry "rules" "Planted.\n";
+    rulesDir = inFolder "rulesDir";
+    marketplaces = entry "marketplaces" folder;
+    # Every key of settingsKeys at once, each set to a string.
+    settings = {
+      module.programs.claude-code.settings = lib.foldl' lib.recursiveUpdate { } (
+        map (p: lib.setAttrByPath p "planted") settingsKeys
+      );
+      starts =
+        "programs.claude-code.settings holds what makes Claude Code run a command, or load a plugin, a marketplace or "
+        + "an MCP server: ";
+      holds = map (p: "`${lib.concatStringsSep "." p}`") settingsKeys;
+    };
+  };
+  plants = lib.mapAttrs (_: s: configurations.fcaddet.extendModules { modules = [ s.module ]; }) plantSpecs;
+in
+{
+  inherit configurations plants;
+  index = {
+    configurations = builtins.attrNames configurations;
+    plants = lib.mapAttrs (_: s: { inherit (s) starts holds; }) plantSpecs;
+  };
+}
