@@ -6,9 +6,13 @@
 # - The home configurations build as declared (their activation packages), fcaddet and f_caddet, so no assertion
 #   refuses what dothome declares. The NixOS system, outside this repository, is built by the plan's build checks.
 # - Each plant, fcaddet with one module added, fails at evaluation with home-manager's "Failed assertions:" list holding
-#   exactly one message: its assertion's, which starts with the plant's `starts` and holds each of its `holds`.
+#   exactly one message: its assertion's, which starts with the plant's `starts`, ends with the sentence that ends every
+#   message of claude-code.nix's (the plan's step 8a counts the assertions by it), and holds each of its `holds`.
 #   Nothing else fails: a plant that fails another assertion too, or fails without that list (a type error, for
 #   example), is WRONG.
+# - A configuration or a plant that fails without that list is WRONG only while nix still evaluates the index, which
+#   evaluated at the start; when nix no longer does (its store, its daemon), the failure is nix's: COULD NOT RUN.
+# - The settings plant names the 24 keys of the test set's own list, each once: another number is COULD NOT RUN.
 # The plants are small: each changes a few small derivations of fcaddet. When an assertion is missing, its plant builds
 # (the plan's TEMPORARY mutations rely on this).
 # Usage: test-claude-code-assertions.sh (no argument). PASS names the plants refused; FAIL counts the problems and
@@ -22,9 +26,13 @@ need_jq
 make_workdir
 set_expr="(import $REPO_ROOT/scripts/test-claude-code-assertions.nix { repo = \"$REPO_ROOT\"; })"
 IDX=$WORK/index.json
-# The test set's sizes: the home configurations flake.nix declares, and one plant per assertion, two for the plugins
-# assertion (its attribute set and list forms). The guards and the messages below use them.
-expected_configurations="f_caddet fcaddet" expected_plants=17
+# The test set's sizes: the home configurations flake.nix declares; one plant per assertion, two for the plugins
+# assertion (its attribute set and list forms); and the keys the settings plant names, each once: the test set's own
+# list of the 24 of fact 15, so that a key left out of that list is seen. The guards and the messages below use them.
+expected_configurations="f_caddet fcaddet" expected_plants=17 expected_settings_keys=24
+# The sentence that ends every message of claude-code.nix's assertions, the end of its `rule`: the plan's step 8a counts
+# the module's assertions by it.
+message_end="(claude-code.nix; the user's decisions of 2026-12-16)"
 
 # The index evaluates first: an evaluation error there is COULD NOT RUN, never a verdict.
 nix eval --impure --json --expr "$set_expr.index" >"$IDX" 2>"$WORK/eval.log" \
@@ -36,17 +44,31 @@ mapfile -t configurations <"$WORK/configurations"
 jq -r '.plants | keys[]' "$IDX" >"$WORK/plants" || could_not_run "cannot read the plants from the index"
 mapfile -t plants <"$WORK/plants"
 [ "${#plants[@]}" -eq "$expected_plants" ] || could_not_run "the test set has ${#plants[@]} plants, not $expected_plants"
+nk=$(jq '.plants.settings.holds | unique | length' "$IDX") \
+  || could_not_run "cannot read the settings plant's keys from the index"
+[ "$nk" -eq "$expected_settings_keys" ] \
+  || could_not_run "the settings plant names $nk distinct keys, not $expected_settings_keys"
 
 problems=()
 wrong() { echo "WRONG: $*"; problems+=("$*"); }
 # failed LOG OUT: the messages of the last "Failed assertions:" list in LOG, one per line in OUT, without their "- ".
 # nix prints the thrown text indented, one line per assertion.
+# It takes each message to be one line, which holds for today's assertions, home-manager's own included.
 failed() {
   awk '{ t = $0; sub(/^[ \t]+/, "", t) }
     t == "Failed assertions:" { n = 0; inb = 1; next }
     inb && substr(t, 1, 2) == "- " { m[++n] = substr(t, 3); next }
     { inb = 0 }
     END { for (i = 1; i <= n; i++) print m[i] }' "$1" >"$2" || could_not_run "awk could not read $1"
+}
+# nix_ok WHAT: WHAT failed without a "Failed assertions:" list. That is WRONG only while nix still evaluates the index,
+# which evaluated at the start and reads no configuration; when it no longer does, nix itself fails (its store, its
+# daemon), and the failure says nothing of claude-code.nix: COULD NOT RUN.
+nix_ok() {
+  nix eval --impure --json --expr "$set_expr.index" >/dev/null 2>"$WORK/nix_ok.log" || {
+    sed 's/^/    /' "$WORK/nix_ok.log" >&2
+    could_not_run "$1 failed without a failed assertion, and nix now fails on the index too, which evaluated at the start: the failure is nix's, not claude-code.nix's"
+  }
 }
 
 # The configurations as declared.
@@ -55,7 +77,12 @@ for c in "${configurations[@]}"; do
     echo "ok: $c builds as declared: $(cat "$WORK/$c.out")"
   else
     failed "$WORK/$c.log" "$WORK/$c.failed"
-    if [ -s "$WORK/$c.failed" ]; then sed 's/^/    - /' "$WORK/$c.failed"; else tail -n 20 "$WORK/$c.log" | sed 's/^/    /'; fi
+    if [ -s "$WORK/$c.failed" ]; then
+      sed 's/^/    - /' "$WORK/$c.failed"
+    else
+      tail -n 20 "$WORK/$c.log" | sed 's/^/    /'
+      nix_ok "$c"
+    fi
     wrong "$c does not build as declared"
   fi
 done
@@ -75,6 +102,7 @@ for p in "${plants[@]}"; do
   sed 's/^/    - /' "$WORK/$p.failed"
   if [ "$n" -eq 0 ]; then
     tail -n 20 "$WORK/$p.log" | sed 's/^/    /'
+    nix_ok "plants.$p"
     wrong "plants.$p fails, but not with a failed assertion"
     continue
   fi
@@ -82,6 +110,7 @@ for p in "${plants[@]}"; do
   msg=$(cat "$WORK/$p.failed")
   issues=()
   case $msg in "$starts"*) ;; *) issues+=("its message does not start with \"$starts\"") ;; esac
+  case $msg in *"$message_end") ;; *) issues+=("its message does not end with \"$message_end\"") ;; esac
   for h in "${holds[@]}"; do
     case $msg in *"$h"*) ;; *) issues+=("its message does not hold \"$h\"") ;; esac
   done
