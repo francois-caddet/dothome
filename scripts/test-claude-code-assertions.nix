@@ -8,8 +8,8 @@
 #   allowed               homeConfigurations.fcaddet extended by one module, which sets what the assertions leave alone
 #   allowedReached        for each value allowed sets, by name, whether it reached allowed's configuration
 #   index                 the configurations' names; for each plant, how its refusal must read: the one failed
-#                         assertion's message starts with `starts` and holds each of `holds`; and the settings of the
-#                         allowed case that are refused keys, which must be none
+#                         assertion's message starts with `starts` and holds each of `holds`; and the refused keys
+#                         the allowed case's settings hold, which must be none
 { repo }:
 let
   dothome = builtins.getFlake "git+file://${repo}";
@@ -75,8 +75,8 @@ let
   ];
   # The allowed case (the user's decision of 2026-12-17): fcaddet with what the assertions leave alone set away from its
   # default, context, configDir, mutableSettings, and settings outside the 24 keys (sandbox.enabled sits beside the
-  # refused sandbox keys on purpose). Each setting is a path and its value; none may be one of settingsKeys (the index's
-  # allowedRefused).
+  # refused sandbox keys on purpose). Each setting is a path and its value; none may hold one of settingsKeys (the
+  # index's allowedRefused).
   allowedContext = "Allowed context.\n";
   allowedSettings = [
     {
@@ -92,6 +92,8 @@ let
       value = true;
     }
   ];
+  # The settings value the allowed case plants, read by the plant and by the index's allowedRefused alike.
+  allowedSettingsValue = lib.foldl' lib.recursiveUpdate { } (map (s: lib.setAttrByPath s.path s.value) allowedSettings);
   allowed = configurations.fcaddet.extendModules {
     modules = [
       (
@@ -101,14 +103,15 @@ let
             context = allowedContext;
             configDir = "${config.home.homeDirectory}/.claude-allowed";
             mutableSettings = true;
-            settings = lib.foldl' lib.recursiveUpdate { } (map (s: lib.setAttrByPath s.path s.value) allowedSettings);
+            settings = allowedSettingsValue;
           };
         }
       )
     ];
   };
   # Whether each value allowed sets reached its configuration. Read only once allowed builds: home-manager throws on any
-  # read of a configuration while one of its assertions fails.
+  # read of a configuration while one of its assertions fails. A setting must be there and equal: an absent key is not a
+  # null value.
   allowedReached =
     let
       cfg = allowed.config.programs.claude-code;
@@ -122,7 +125,7 @@ let
       map (
         s:
         lib.nameValuePair "settings.${lib.concatStringsSep "." s.path}" (
-          lib.attrByPath s.path null cfg.settings == s.value
+          lib.hasAttrByPath s.path cfg.settings && lib.getAttrFromPath s.path cfg.settings == s.value
         )
       ) allowedSettings
     );
@@ -202,9 +205,10 @@ in
   index = {
     configurations = builtins.attrNames configurations;
     plants = lib.mapAttrs (_: s: { inherit (s) starts holds; }) plantSpecs;
-    # The allowed case's settings that are refused keys too, from the two lists alone (no configuration is read).
+    # The refused keys the allowed case's settings hold, by the module's own rule (a key is held when its path is
+    # there), from the value the case plants alone: no configuration is read.
     allowedRefused = map (lib.concatStringsSep ".") (
-      builtins.filter (p: builtins.elem p settingsKeys) (map (s: s.path) allowedSettings)
+      builtins.filter (p: lib.hasAttrByPath p allowedSettingsValue) settingsKeys
     );
   };
 }

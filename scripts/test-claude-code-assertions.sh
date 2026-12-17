@@ -15,7 +15,7 @@
 # - The settings plant names the 24 keys of the test set's own list, each once: another number is COULD NOT RUN.
 # - The allowed case (the user's decision of 2026-12-17), fcaddet with context, configDir, mutableSettings and settings
 #   outside the 24 keys set away from their defaults, builds: the assertions leave those alone. Each value it sets must
-#   then be in its configuration, and none of its settings may be one of the 24 keys; otherwise COULD NOT RUN. A failed
+#   then be in its configuration, and none of its settings may hold one of the 24 keys; otherwise COULD NOT RUN. A failed
 #   assertion there, whichever it is, is WRONG: "allowed is refused: MESSAGE".
 # The plants are small: each changes a few small derivations of fcaddet. When an assertion is missing, its plant builds
 # (the plan's TEMPORARY mutations rely on this).
@@ -99,9 +99,9 @@ for c in "${configurations[@]}"; do
 done
 
 # The allowed case: it builds; then each value it sets is read from its configuration, not before, since home-manager
-# throws on any read of a configuration while one of its assertions fails.
+# throws on any read of a configuration while one of its assertions fails. Its "ok" line comes once every value is
+# checked.
 if nix build --no-link --print-out-paths --impure --expr "$set_expr.allowed.activationPackage" >"$WORK/allowed.out" 2>"$WORK/allowed.log"; then
-  echo "ok: allowed builds with context, configDir, mutableSettings and settings outside the $expected_settings_keys keys set: $(cat "$WORK/allowed.out")"
   nix eval --impure --json --expr "$set_expr.allowedReached" >"$WORK/reached.json" 2>"$WORK/reached.log" || {
     sed 's/^/    /' "$WORK/reached.log" >&2
     could_not_run "allowed builds, but its values cannot be read from its configuration"
@@ -112,6 +112,7 @@ if nix build --no-link --print-out-paths --impure --expr "$set_expr.allowed.acti
   [ "$nv" -eq "$expected_allowed_values" ] \
     || could_not_run "the allowed case checks $nv values in its configuration, not $expected_allowed_values"
   [ -z "$missed" ] || could_not_run "the allowed values did not reach the configuration: $missed"
+  echo "ok: allowed builds with context, configDir, mutableSettings and settings outside the $expected_settings_keys keys set: $(cat "$WORK/allowed.out")"
 else
   failed "$WORK/allowed.log" "$WORK/allowed.failed"
   if [ -s "$WORK/allowed.failed" ]; then
