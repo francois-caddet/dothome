@@ -8070,7 +8070,7 @@ rm "$E" && echo "removed $E"
 Expected: "removed …/work/p2-eval-system.err", then, each ending in PASS:
 1. `changed`: five `ok:` lines, one per file the patch writes.
 2. `texts`: the control line "control: each of the 9 old texts is in …/hooks", ten `ok:` lines, then `sg-texts: verdict PASS`.
-3. `hooks`: the control line, `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, since the user kept the prompt hook (2026-12-18).
+3. `hooks`: the two control lines, "control: …/bin/python3 with the planted PYTHONPATH fails with the planted error" and "control: …/bin/python3 with the planted NIX_PYTHONPATH runs the planted .pth", `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, since the user kept the prompt hook (2026-12-18).
 4. `sdk-noop`: outcome 0, and no `agent-sdk-*` entry left.
 5. `stop-gate`: skip reason 50, and no SDK install started.
 
