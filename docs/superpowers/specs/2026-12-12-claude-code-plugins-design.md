@@ -31,7 +31,7 @@ as security-guidance starts it, is expected to load none of the linked plugins. 
 skills' file is gone; superpowers' `hooks/session-start` now starts with `#!/bin/sh`), `hooks/run-hook.cmd` reviewed
 and pinned again, and the hook keys `shell` and `powershell`; and in step 2 item 3, the prompt hook's time limit.
 Approved by the user that day (`e6f1385`). Amended again the same day, after the plan's revision for it read three
-more places that start the SDK install at `03ee161f`: fact 15 lists them. Awaiting the user's approval.
+more places that start the SDK install at `03ee161f`: fact 15 lists them. Approved by the user that day (`7f9834e`).
 
 ## Problem
 
