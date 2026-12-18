@@ -10,8 +10,8 @@
 import ./line1-patch.nix { inherit runCommand lib; } {
   name = "ralph-loop";
   inherit src;
-  files = [
+  files = lib.genAttrs [
     "hooks/stop-hook.sh"
     "scripts/setup-ralph-loop.sh"
-  ];
+  ] (_: "#!/bin/bash");
 }

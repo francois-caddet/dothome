@@ -10,7 +10,7 @@
 import ./line1-patch.nix { inherit runCommand lib; } {
   name = "plugin-dev";
   inherit src;
-  files = map (f: "skills/${f}") [
+  files = lib.genAttrs (map (f: "skills/${f}") [
     "agent-development/scripts/validate-agent.sh"
     "hook-development/examples/load-context.sh"
     "hook-development/examples/validate-bash.sh"
@@ -21,5 +21,5 @@ import ./line1-patch.nix { inherit runCommand lib; } {
     "plugin-settings/examples/read-settings-hook.sh"
     "plugin-settings/scripts/parse-frontmatter.sh"
     "plugin-settings/scripts/validate-settings.sh"
-  ];
+  ]) (_: "#!/bin/bash");
 }
