@@ -47,9 +47,9 @@ IDX=$WORK/index.json
 # The test set's size, one case per form of list it plants and per guard of the hook it reaches, and the number of its
 # cases that run check-plugin-list.sh steady, all but slow, blankNames and jqFails: the guards below and the PASS line
 # use them.
-expected_cases=22 expected_steady=19
+expected_cases=23 expected_steady=20
 # The test's own limit on each run of a hook, in seconds (timeout's TERM, then its KILL 5 s later): far above the
-# hook's own time limit and its 1 s, and above the 3 s after which slow's stand-in prints its list, which a hook whose
+# hook's own time limit and its 1 s, and above the 5 s after which slow's stand-in prints its list, which a hook whose
 # own limit is broken waits for, so that such a hook is judged on what it prints, not stopped.
 hook_limit=60
 

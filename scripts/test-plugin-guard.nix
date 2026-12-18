@@ -105,6 +105,17 @@ let
     noSource = listCase (clean ++ [ { id = "inline[planted]"; version = "unknown"; scope = "session"; enabled = false; installPath = ""; errors = [ "planted" ]; } ]) [
       "inline[planted] (session scope): a row whose id names no source"
     ];
+    # 2000 problems: a message of over 128 KiB, an argument jq could not start with. The hook gives its text to jq on
+    # jq's input and prints it whole. The assert keeps the case at that size: below it, the index does not evaluate.
+    manyRows =
+      let
+        ids = lib.genList (i: "planted-${toString i}@planted-marketplace") 2000;
+        c = listCase (clean ++ map (id: market id "user" true) ids) (
+          map (id: "${id} (user scope): a marketplace plugin outside decision 8's check") ids
+        );
+      in
+      assert lib.assertMsg (builtins.stringLength c.message >= 131072) "manyRows: its message is under 128 KiB";
+      c;
     # Text a warning must not carry: an error, paths, a project and an MCP server of a listed plugin.
     leak = listCase (clean ++ [
       (market "planted@planted-marketplace" "project" true // {
@@ -139,11 +150,12 @@ let
       message = cannot + "`claude plugin list --json` printed what it cannot read" + noCheck;
       steady = "could-not-run";
     };
-    # Its stand-in ignores TERM, as Claude Code may, and prints the clean list after 3 s: only timeout's KILL, 1 s after
+    # Its stand-in ignores TERM, as Claude Code may, and prints the clean list after 5 s: only timeout's KILL, 1 s after
     # the limit of 1 s, ends it before that (status 137). A hook that does not give claude its own limit (a fixed 8 s,
-    # or none) gets the clean list and prints nothing.
+    # or none) gets the clean list and prints nothing. 5 s lies between the KILL's 2 s, which a loaded machine may send
+    # late, and the declared limit, 8 s, which a hook that ignores its own limit gives claude.
     slow = {
-      body = "trap '' TERM; ${pkgs.coreutils}/bin/sleep 3; exec ${pkgs.coreutils}/bin/cat ${listFile "slow" clean}";
+      body = "trap '' TERM; ${pkgs.coreutils}/bin/sleep 5; exec ${pkgs.coreutils}/bin/cat ${listFile "slow" clean}";
       limit = 1;
       message = cannot + "`claude plugin list --json` ended with status 137 (124 or 137 when it took over 1 s)" + noCheck;
       steady = null;
