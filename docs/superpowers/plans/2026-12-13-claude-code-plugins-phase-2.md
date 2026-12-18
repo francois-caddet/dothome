@@ -378,7 +378,7 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
      - with superpowers:subagent-driven-development, that skill's own review after each task, spec compliance and then code quality (5.0.5: "two-stage review after each: spec compliance review first, then code quality review"; 7.1.0: "a task review (spec compliance + code quality) after each");
      - with superpowers:executing-plans, which has no review per task (5.0.5: "Load plan, review critically, execute all tasks, report when complete."; 7.1.0: "no reviewer per task"), one fresh reviewer subagent that the executor dispatches after each task, with the template `code-reviewer.md` of superpowers:requesting-code-review (5.0.5 dispatches it as `superpowers:code-reviewer`; 7.1.0, which has no agents, as `general-purpose`).
    - superpowers 7.1.0's requesting-code-review says, for a plan run by either skill, "don't add a review of your own after each task". This review is the user's rule, and the user's rules come first (the header).
-   - The reviewer gets the task's text in this plan, the task's block of `$L`, and the task's commits (`git show` of each), or "no commit". It checks that each step was done as written and that each outcome is the one this plan expects, and it reviews the code of each commit. A task with two commits or more is reviewed after each one, each review on the steps that led to its commit (Task 9b, steps 4a and 10; Tasks 9.1 and 9.2). From Task 13 on, the reviewer's brief carries rule 10's first bullet.
+   - The reviewer gets the task's text in this plan, the task's block of `$L`, and the task's commits (`git show` of each), or "no commit". It checks that each step was done as written and that each outcome is the one this plan expects, and it reviews the code of each commit. A task with two commits or more is reviewed once, at its end, on all its steps and commits: the user's decision of 2026-12-18, taken at Task 9.1's first review ("A review per task or subtask is enough"). Before it, Tasks 5a, 5b and 7a, and Task 9.1's step 4a, were reviewed after each commit. From Task 13 on, the reviewer's brief carries rule 10's first bullet.
    - A finding with one clear fix that changes no approved decision is fixed, the fix's checks are run, and the work is reviewed again: at most three rounds for each review. The number is superpowers:writing-plans's, for its own review loop (5.0.5, `writing-plans/SKILL.md` line 124: "If loop exceeds 3 iterations, surface to human for guidance"; 7.1.0's gives no number). From Task 13 on, a finding whose fix needs a commit stops the work instead (rule 10).
    - Then the task's report goes to the user, and the next task starts without waiting, unless one of these holds; then the work stops and waits for the user's decision:
      1. the user has questioned something: stop at once, answer, and wait;
@@ -5131,7 +5131,7 @@ The report names step 2's record: the saved review, `$P2/run-hook-precheck-1218.
 
 ### Task 9.1: Each patched file named with its line 1; superpowers a copy, huggingface-skills as it is (spec item 4)
 
-Only after Task 9's commit, with step 2's record of the user's acceptance of `hooks/run-hook.cmd`. The user's decisions of 2026-12-18 (spec, decision 8, as amended): ralph-loop's 2 and plugin-dev's 10 files are still patched from `#!/bin/bash`; superpowers becomes a copy whose `hooks/session-start` is patched from `#!/bin/sh` to `#!/usr/bin/env sh`; "Each named file has one expected line 1, named with it"; huggingface-skills is the root of its input, with no copy. Three commits: `scripts/compare-plugins.sh`, then the test, then the code, each reviewed before the next step (rule 12). As from Task 5 on, the code below is the plan's draft: the implementer owns the code, and the checks, with their expected outcomes, are what must hold. Until the code commit the configuration does not build (order note); nothing here builds it, only the test set.
+Only after Task 9's commit, with step 2's record of the user's acceptance of `hooks/run-hook.cmd`. The user's decisions of 2026-12-18 (spec, decision 8, as amended): ralph-loop's 2 and plugin-dev's 10 files are still patched from `#!/bin/bash`; superpowers becomes a copy whose `hooks/session-start` is patched from `#!/bin/sh` to `#!/usr/bin/env sh`; "Each named file has one expected line 1, named with it"; huggingface-skills is the root of its input, with no copy. Three commits: `scripts/compare-plugins.sh`, then the test, then the code. Step 4a reviewed the first; from then on the task is reviewed once, at step 12, on steps 5 to 11 and the fixes of step 4a's review (rule 12; the user's decision of 2026-12-18). As from Task 5 on, the code below is the plan's draft: the implementer owns the code, and the checks, with their expected outcomes, are what must hold. Until the code commit the configuration does not build (order note); nothing here builds it, only the test set.
 
 **Files:**
 - Record: `$P2/patched-files.txt`
@@ -5421,7 +5421,7 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: ` M scripts/test-plugin-patch.nix` and ` M scripts/test-plugin-patch.sh` only; the stat names those two; no `--summary` line; nothing between the last porcelain command and `porcelain-end`.
 
-- [ ] **Step 7a: Review (rule 12) of steps 5 to 7 and their commit, before step 8**
+- [ ] **Step 7a: No review here (rule 12, the user's decision of 2026-12-18): steps 5 to 7 are reviewed at step 12; go on to step 8**
 
 - [ ] **Step 8: The code: the line-1 patch takes a set, superpowers' copy, huggingface-skills as it is**
 
@@ -5631,13 +5631,13 @@ Expected:
 
 `RESTORE FAILED`, or a mutation whose test passes, stops the work and goes to the user (rule 3).
 
-- [ ] **Step 12: Review (rule 12) of steps 8 to 11 and their commit, report to the user, and go on to Task 9.2**
+- [ ] **Step 12: Review (rule 12) of steps 5 to 11, their two commits and the fixes of step 4a's review, report to the user, and go on to Task 9.2**
 
 ---
 
 ### Task 9.2: Decision 8's check reads a command hook's `shell` and `powershell` keys, and pins the accepted `hooks/run-hook.cmd` (spec item 4)
 
-Only after Task 9.1. The user's decisions of 2026-12-18 (spec, decision 8, as amended): a command hook's `shell` key "must name a shell by its name, not by a path"; a `shell` key of `powershell` is a case not handled (the user's decision of 2026-12-18; choice 21); its `powershell` key is accepted, since Claude Code 2.1.337 ignores it (fact 11); and `hooks/run-hook.cmd`, reviewed that day and accepted by the user unpatched (spec at `276a771`; Task 9, step 2), is pinned again by its sha256, `3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4`. Two commits: the test, then the check, each reviewed before the next step (rule 12). As from Task 5 on, the code below is the plan's draft: the implementer owns the code, and the checks, with their expected outcomes, are what must hold. This task's green, decision 8's check test, is the first build of the 15 plugins at the new revisions, each through the check (order note).
+Only after Task 9.1. The user's decisions of 2026-12-18 (spec, decision 8, as amended): a command hook's `shell` key "must name a shell by its name, not by a path"; a `shell` key of `powershell` is a case not handled (the user's decision of 2026-12-18; choice 21); its `powershell` key is accepted, since Claude Code 2.1.337 ignores it (fact 11); and `hooks/run-hook.cmd`, reviewed that day and accepted by the user unpatched (spec at `276a771`; Task 9, step 2), is pinned again by its sha256, `3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4`. Two commits: the test, then the check, both reviewed at step 8 (rule 12; the user's decision of 2026-12-18). As from Task 5 on, the code below is the plan's draft: the implementer owns the code, and the checks, with their expected outcomes, are what must hold. This task's green, decision 8's check test, is the first build of the 15 plugins at the new revisions, each through the check (order note).
 
 **Files:**
 - Modify: `scripts/test-plugin-programs.nix`, `scripts/test-plugin-programs.sh` (group 9's plants; superpowers as the control of the case that passes)
@@ -5747,7 +5747,7 @@ git -C "$R" status --porcelain; echo "porcelain-end"
 ```
 Expected: ` M scripts/test-plugin-programs.nix` and ` M scripts/test-plugin-programs.sh` only; the stat names those two; no `--summary` line; nothing between the last porcelain command and `porcelain-end`.
 
-- [ ] **Step 3a: Review (rule 12) of steps 1 to 3 and their commit, before step 4**
+- [ ] **Step 3a: No review here (rule 12, the user's decision of 2026-12-18): steps 1 to 3 are reviewed at step 8; go on to step 4**
 
 - [ ] **Step 4: The check: the two keys, the pin; then `check-plugin-sources.sh`'s pin of the check**
 
@@ -5936,7 +5936,7 @@ Expected:
 
 `RESTORE FAILED`, or a mutation whose outcome is not `as expected`, stops the work and goes to the user (rule 3).
 
-- [ ] **Step 8: Review (rule 12) of steps 4 to 7 and their commit, report to the user, and go on to Task 9a**
+- [ ] **Step 8: Review (rule 12) of steps 1 to 7 and their two commits, report to the user, and go on to Task 9a**
 
 ---
 
@@ -7459,9 +7459,9 @@ Expected:
 2. `create mode 100644 scripts/test-security-guidance-patch.nix` and `create mode 100755 scripts/test-security-guidance-patch.sh`.
 3. Nothing between the porcelain command after the commit and `porcelain-end`.
 
-- [ ] **Step 4a: Review the test commit (rule 12), before step 5**
+- [ ] **Step 4a: No review here (rule 12, the user's decision of 2026-12-18): steps 1 to 4 are reviewed at step 10; go on to step 5**
 
-This task makes two commits, so each gets its own review (the user's `CLAUDE.md`, "No chained series of commits": "One step, its checks, its review, then the next"). The reviewer gets steps 1 to 4 of this task, their lines of `$L` (the red run of step 3), and `git show` of the test commit. Its findings are handled as rule 12 says. Then report to the user, and go on to step 5 without waiting, unless rule 12 lists a reason to stop.
+This task makes two commits; both are reviewed at step 10 (the user's decision of 2026-12-18, which replaced a review of each commit).
 
 - [ ] **Step 5: Write `claude-code/security-guidance-patch.py`**
 
@@ -7792,7 +7792,7 @@ Expected:
 
 - [ ] **Step 10: Review (rule 12), report to the user, and go on to Task 9c**
 
-This review covers steps 5 to 9: their lines of `$L`, and `git show` of the patch commit (step 8). The test commit had its own review at step 4a.
+This review covers steps 1 to 9: their lines of `$L`, the red run of step 3 among them, and `git show` of the test commit (step 4) and of the patch commit (step 8).
 
 ---
 
