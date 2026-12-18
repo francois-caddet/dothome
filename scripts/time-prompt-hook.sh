@@ -21,18 +21,23 @@
 #     are left out. "Modified" is git diff-index's: changed, or with file information (time, size)
 #     that differs from the index. A file that replaces a tracked link is copied in as a file: nothing is written where
 #     the link points. Not carried, and said so: staged additions and the new sides of staged renames (counted in the
-#     PASS line), and SOURCE's repository-local settings that change how git keeps the index (core.fsmonitor,
-#     core.untrackedCache, feature.manyFiles, core.splitIndex, index.version, index.threads, index.skipHash,
-#     core.sparseCheckout; their values are printed, or "none set"). COULD NOT RUN when DEST exists, or when the free
-#     space where DEST goes is less than N times (default 2) the tracked bytes plus the size of SOURCE's objects folder
-#     (its main repository's, for a linked work tree).
+#     PASS line), and SOURCE's repository-local settings, in its git folder's config, its config.worktree and the files
+#     they include, that change how git keeps the index (core.fsmonitor, core.untrackedCache, feature.manyFiles,
+#     core.splitIndex, index.version, index.threads, index.skipHash, core.sparseCheckout; their values are printed, each
+#     with its scope, or "none set"). COULD NOT RUN when SOURCE borrows objects (an objects/info/alternates file, as
+#     clone --shared or --reference leaves): its copy would borrow them too, and the hook's git would freshen files in
+#     the folders it names. COULD NOT RUN also when DEST exists, when the free space where DEST goes is less than N
+#     times (default 2) the tracked bytes plus the size of SOURCE's objects folder (its main repository's, for a linked
+#     work tree), and when N, or one of these numbers as git, du or df gives it, has more than 18 digits.
 #   time-prompt-hook.sh time PLUGIN DEST RUNS OUTDIR
-#     Runs PLUGIN's UserPromptSubmit hook command (it must have exactly one) RUNS times in DEST, as Claude Code does for
-#     the prompts of one session, with no network (unshare -n -c), ENABLE_STOP_REVIEW=0, and a scratch HOME, state
-#     folder and debug log in OUTDIR (which must not exist, in a folder that does; it is kept as the record). Prints
+#     Runs PLUGIN's UserPromptSubmit hook command (it must have exactly one) RUNS times (1 to 18 digits) in DEST, as
+#     Claude Code does for the prompts of one session, with no network (unshare -n -c), ENABLE_STOP_REVIEW=0, and a
+#     scratch HOME, state folder and debug log in OUTDIR (which must not exist, in a folder that does; it is kept as
+#     the record). Prints
 #     each run's wall time (read from bash's clock, no process) and the hook's own "UPS: took" figures, then their
-#     minimum, median and maximum. COULD NOT RUN, before any run, when DEST is a git work tree without an index file:
-#     the hook would take HEAD in place of the working tree and say nothing. FAIL when the hook logs that it took no
+#     minimum, median and maximum. COULD NOT RUN, before any run, when DEST is in a git repository but not in a work
+#     tree (a bare repository, or a git folder), and when it is a git work tree without an index file, where the hook
+#     would take HEAD in place of the working tree and say nothing. FAIL when the hook logs that it took no
 #     baseline, or HEAD in place of a snapshot of the working tree: "Failed to capture git baseline", a failed
 #     "Snapshot: " step, or no copy of the index ("no index copy slot came free", "no index copy that is known to hold
 #     no gitlinks").
@@ -48,8 +53,8 @@ export GIT_NO_LAZY_FETCH=1
 
 BASE_PATH="/etc/profiles/per-user/$(id -un)/bin:/run/current-system/sw/bin"
 
-# The settings of a source's own .git/config that change how git keeps the index; copy names them, as it does not
-# carry them.
+# The settings of a source's own repository (its config, config.worktree and the files they include) that change how
+# git keeps the index; copy names them, as it does not carry them.
 INDEX_SETTINGS=(core.fsmonitor core.untrackedCache feature.manyFiles core.splitIndex index.version index.threads
   index.skipHash core.sparseCheckout)
 
@@ -60,6 +65,10 @@ git_src() { git -c core.fsmonitor=false "$@"; }
 # has_ctrl TEXT: TEXT holds a control character: an ASCII one, or a UTF-8 C1 one (c2 80 to c2 9f), which [[:cntrl:]]
 # does not see in the C locale.
 has_ctrl() { [[ $1 == *[[:cntrl:]]* ]] || [[ $1 == *$'\302'[$'\200'-$'\237']* ]]; }
+
+# is_count TEXT: TEXT is a whole number of 1 to 18 digits, with no leading zero unless it is 0. bash's arithmetic takes
+# a longer number modulo 2^64, past every overflow check.
+is_count() { [[ $1 =~ ^(0|[1-9][0-9]{0,17})$ ]]; }
 
 # q TEXT: TEXT, or, when it holds a control character, TEXT as bash quotes it ($'...'), so none is printed raw.
 q() { if has_ctrl "$1"; then printf '%q' "$1"; else printf '%s' "$1"; fi; }
@@ -159,13 +168,13 @@ cmd_census() {
 cmd_copy() {
   [ $# -eq 2 ] || [ $# -eq 4 ] || could_not_run "usage: time-prompt-hook.sh copy SOURCE DEST [--factor N]"
   local src=$1 dest=$2 factor=2 top here toplevel head bytes need common objdir obj total avail parent f k v st settings=""
-  local n_mod=0 n_del=0 n_add
+  local n_mod=0 n_del=0 n_add alt names="" l scope lines=()
   if [ $# -eq 4 ]; then
     [ "$3" = --factor ] || could_not_run "usage: time-prompt-hook.sh copy SOURCE DEST [--factor N]"
     factor=$4
   fi
-  [[ $factor =~ ^(0|[1-9][0-9]*)$ ]] \
-    || could_not_run "--factor takes a whole number, written without a leading zero, not '$(q "$factor")'"
+  is_count "$factor" || could_not_run \
+    "--factor takes a whole number of at most 18 digits, written without a leading zero, not '$(q "$factor")'"
   top=$(git_src -C "$src" rev-parse --show-toplevel 2>/dev/null) || could_not_run "$src is not in a git work tree"
   here=$(cd -- "$src" && pwd -P) || could_not_run "cannot enter $src"
   toplevel=$(cd -- "$top" && pwd -P) || could_not_run "cannot enter $top"
@@ -176,6 +185,8 @@ cmd_copy() {
   head=$(git_src -C "$top" rev-parse --verify HEAD) || could_not_run "$top has no HEAD"
   bytes=$(tracked_bytes "$top") \
     || could_not_run "cannot list the tracked files of $top, or git gave a size that is not a number"
+  is_count "$bytes" \
+    || could_not_run "the tracked size of $top is not a number of at most 18 digits: '$(q "$bytes")'"
   need=$((bytes * factor))
   if [ "$factor" -ne 0 ] && [ $((need / factor)) -ne "$bytes" ]; then
     could_not_run "--factor $factor times $bytes tracked bytes is too large a number"
@@ -184,14 +195,27 @@ cmd_copy() {
   common=$(git_src -C "$top" rev-parse --path-format=absolute --git-common-dir) \
     || could_not_run "git could not name the git folder of $top"
   objdir=$common/objects
+  # A source that borrows objects (clone --shared or --reference) would give a copy that borrows them too, from the
+  # same folders, where the hook's git would freshen their files; du would count only the source's own.
+  alt=$objdir/info/alternates
+  if [ -e "$alt" ] || [ -L "$alt" ]; then
+    mapfile -t lines <"$alt" || could_not_run "$top borrows objects: $alt cannot be read"
+    for l in "${lines[@]}"; do
+      case $l in '' | '#'*) continue ;; /*) ;; *) l=$objdir/$l ;; esac
+      names+="${names:+, }$(q "$l")"
+    done
+    could_not_run "$top borrows objects: $alt names ${names:-no folder};" \
+      "its copy would borrow them too, and the hook's git would freshen files there"
+  fi
   obj=$(du -s -B1 -- "$objdir" | cut -f1) || could_not_run "du could not size $objdir"
-  [[ $obj =~ ^[0-9]+$ ]] || could_not_run "du gave no size of $objdir: '$(q "$obj")'"
+  is_count "$obj" || could_not_run "du gave no size of $objdir in at most 18 digits: '$(q "$obj")'"
   total=$((need + obj))
   [ "$total" -ge "$need" ] \
     || could_not_run "--factor $factor times $bytes tracked bytes, plus $obj bytes of objects, is too large a number"
   need=$total
   avail=$(df -B1 --output=avail -- "$parent" | tail -n 1 | tr -d ' ') || could_not_run "df could not read $parent"
-  [[ $avail =~ ^[0-9]+$ ]] || could_not_run "df gave no number of free bytes for $parent: '$(q "$avail")'"
+  is_count "$avail" \
+    || could_not_run "df gave no number of free bytes for $parent in at most 18 digits: '$(q "$avail")'"
   echo "objects to copy: $obj bytes in $objdir"
   echo "tracked bytes: $bytes; free where the copy goes: $avail; factor $factor"
   [ "$avail" -ge "$need" ] || could_not_run "not enough free space in $parent: $avail bytes, $need needed"
@@ -218,9 +242,15 @@ cmd_copy() {
   done <"$WORK/deleted"
   for k in "${INDEX_SETTINGS[@]}"; do
     st=0
-    v=$(git_src -C "$top" config --local --get "$k" 2>/dev/null) || st=$?
+    # Every value git reads, with its scope: the repository's own are "local" (its config and the files it includes)
+    # and "worktree" (config.worktree); "command" is git_src's own -c.
+    git_src -C "$top" config --show-scope -z --get-all "$k" >"$WORK/setting" 2>/dev/null || st=$?
     if [ "$st" -eq 0 ]; then
-      settings+=" $k=$(q "$v")"
+      while IFS= read -r -d '' scope && IFS= read -r -d '' v; do
+        case $scope in
+          local | worktree) settings+=" $k=$(q "$v") ($scope)" ;;
+        esac
+      done <"$WORK/setting"
     elif [ "$st" -ne 1 ]; then
       settings+=" $k=(unreadable, git status $st)"
     fi
@@ -231,11 +261,11 @@ cmd_copy() {
 
 cmd_time() {
   [ $# -eq 4 ] || could_not_run "usage: time-prompt-hook.sh time PLUGIN DEST RUNS OUTDIR"
-  local plugin=$1 dest=$2 runs=$3 out=$4 parent idx n_cmd cmd i st t0 t1 wall took base odd log l w h failed=0
+  local plugin=$1 dest=$2 runs=$3 out=$4 parent inside idx n_cmd cmd i st t0 t1 wall took base odd log l w h failed=0
   local re='UPS: took ([0-9]+\.[0-9]+)s \(baseline ([0-9]+\.[0-9]+)s'
   local bad=()
-  [[ $runs =~ ^[1-9][0-9]*$ ]] \
-    || could_not_run "RUNS must be a whole number above 0, written without a leading zero, not '$(q "$runs")'"
+  { is_count "$runs" && [ "$runs" != 0 ]; } || could_not_run \
+    "RUNS must be a whole number above 0, of at most 18 digits, written without a leading zero, not '$(q "$runs")'"
   [ -d "$plugin" ] || could_not_run "no folder $plugin"
   [ -d "$dest" ] || could_not_run "no folder $dest"
   { [ ! -e "$out" ] && [ ! -L "$out" ]; } || could_not_run "$out exists; a record is never overwritten"
@@ -244,8 +274,13 @@ cmd_time() {
   # Absolute, as Claude Code gives them: the hook runs in DEST, where a relative name would lead elsewhere.
   plugin=$(cd -- "$plugin" && pwd -P) || could_not_run "cannot enter $plugin"
   dest=$(cd -- "$dest" && pwd -P) || could_not_run "cannot enter $dest"
-  # Outside a git work tree, the hook says that it took no baseline (FAIL); in one without an index file, it says nothing.
-  if idx=$(git_src -C "$dest" rev-parse --path-format=absolute --git-path index 2>/dev/null); then
+  # Outside a git repository, the hook says that it took no baseline (FAIL). A bare repository or a git folder has no
+  # working tree, and in a work tree without an index file the hook takes HEAD and says nothing: both are refused.
+  if inside=$(git_src -C "$dest" rev-parse --is-inside-work-tree 2>/dev/null); then
+    [ "$inside" = true ] || could_not_run \
+      "$dest is in a git repository but not in a work tree (a bare repository, or a git folder); no run was made"
+    idx=$(git_src -C "$dest" rev-parse --path-format=absolute --git-path index) \
+      || could_not_run "git could not name the index file of $dest"
     [ -f "$idx" ] \
       || could_not_run "$dest has no index file ($idx): the hook would take HEAD in place of the working tree; no run was made"
   fi
