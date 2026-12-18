@@ -67,8 +67,9 @@ git_src() { git -c core.fsmonitor=false "$@"; }
 has_ctrl() { [[ $1 == *[[:cntrl:]]* ]] || [[ $1 == *$'\302'[$'\200'-$'\237']* ]]; }
 
 # is_count TEXT: TEXT is a whole number of 1 to 18 digits, with no leading zero unless it is 0. bash's arithmetic takes
-# a longer number modulo 2^64, past every overflow check.
-is_count() { [[ $1 =~ ^(0|[1-9][0-9]{0,17})$ ]]; }
+# a longer number modulo 2^64, past every overflow check. The digits are listed, not given as ranges: in a UTF-8 locale
+# a range goes by collation and takes other digits too (the superscript two, the Arabic-Indic ones).
+is_count() { [[ $1 =~ ^(0|[123456789][0123456789]{0,17})$ ]]; }
 
 # q TEXT: TEXT, or, when it holds a control character, TEXT as bash quotes it ($'...'), so none is printed raw.
 q() { if has_ctrl "$1"; then printf '%q' "$1"; else printf '%s' "$1"; fi; }
@@ -204,7 +205,9 @@ cmd_copy() {
       case $l in '' | '#'*) continue ;; /*) ;; *) l=$objdir/$l ;; esac
       names+="${names:+, }$(q "$l")"
     done
-    could_not_run "$top borrows objects: $alt names ${names:-no folder};" \
+    [ -n "$names" ] || could_not_run \
+      "$alt names no folder; $top is refused all the same, as a source that has this file is never copied"
+    could_not_run "$top borrows objects: $alt names $names;" \
       "its copy would borrow them too, and the hook's git would freshen files there"
   fi
   obj=$(du -s -B1 -- "$objdir" | cut -f1) || could_not_run "du could not size $objdir"
