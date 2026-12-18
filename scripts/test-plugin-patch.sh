@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Test the line-1 patch of the three plugin copies (design, decision 8 and fact 17). claude-code/ralph-loop.nix,
-# claude-code/plugin-dev.nix and claude-code/huggingface-skills.nix each copy their upstream folder and rewrite line 1
-# of their listed files from exactly #!/bin/bash to #!/usr/bin/env bash. Nothing else changes: no other byte, and no
-# executable bit (huggingface-skills' file stays not executable). Each copy's derivation is named claude-plugin-NAME.
-# Its guard (described in claude-code/line1-patch.nix) refuses each plant, and an empty list of files at evaluation,
-# with the message this test checks.
-# The test set is scripts/test-plugin-patch.nix: each copy patched from the locked upstream, eleven planted defects,
-# and line1-patch.nix given an empty list (only evaluated, never built). Each plant is first checked to hold its
-# defect (COULD NOT RUN if not), so that a refusal comes from that defect. A copy whose file does not exist is a WRONG
-# line, and its builds are not run.
-# Usage: test-plugin-patch.sh (no argument). PASS names the 3 copies and the 11 plants refused; FAIL gives one WRONG
+# Test the line-1 patch of the three plugin copies (design, decision 8, as amended on 2026-12-18).
+# claude-code/ralph-loop.nix, claude-code/plugin-dev.nix and claude-code/superpowers.nix each copy their upstream
+# folder and rewrite line 1 of their listed files: from exactly #!/bin/bash to #!/usr/bin/env bash (ralph-loop's 2,
+# plugin-dev's 10), and from exactly #!/bin/sh to #!/usr/bin/env sh (superpowers' hooks/session-start). Nothing else
+# changes: no other byte, and no executable bit. Each copy's derivation is named claude-plugin-NAME. Its guard
+# (described in claude-code/line1-patch.nix) refuses each plant, and at evaluation an empty set of files and an
+# expected line 1 that it does not rewrite, with the message this test checks.
+# The test set is scripts/test-plugin-patch.nix: each copy patched from the locked upstream, twelve planted defects,
+# and line1-patch.nix given an empty set and another line 1 (only evaluated, never built). Each plant is first
+# checked to hold its defect (COULD NOT RUN if not), so that a refusal comes from that defect. A copy whose file does
+# not exist is a WRONG line, and its builds are not run.
+# Usage: test-plugin-patch.sh (no argument). PASS names the 3 copies and the 12 plants refused; FAIL gives one WRONG
 # line per problem. It builds small derivations: run it through heavy-job (--uses cpu).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 [ $# -eq 0 ] || could_not_run "usage: test-plugin-patch.sh (no argument)"
@@ -17,21 +18,28 @@ command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
 need_jq
 make_workdir
 set_expr="(import $REPO_ROOT/scripts/test-plugin-patch.nix { repo = \"$REPO_ROOT\"; })"
-copies=(ralph-loop plugin-dev huggingface-skills)
+copies=(ralph-loop plugin-dev superpowers)
 
 # The test's data, read once from the test set: each copy's upstream folder and listed files, and the plants.
 nix eval --impure --json --expr "$set_expr.spec" >"$WORK/spec.json" 2>"$WORK/eval.log" \
   || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "the test set's spec does not evaluate"; }
-declare -A upstream nlisted plant_copy plant_file plant_line1
+declare -A upstream nlisted want plant_copy plant_file plant_line1
 for c in "${copies[@]}"; do
   upstream[$c]=$(jq -er --arg c "$c" '.upstream[$c]' "$WORK/spec.json") || could_not_run "no upstream folder for $c in the spec"
   [ -d "${upstream[$c]}" ] || could_not_run "no upstream folder at ${upstream[$c]} ($c)"
-  jq -er --arg c "$c" '.listed[$c][]' "$WORK/spec.json" >"$WORK/listed-$c" || could_not_run "no listed file for $c in the spec"
+  # Each listed file and its expected line 1, NUL-separated.
+  jq --raw-output0 --arg c "$c" '.listed[$c] | to_entries[] | .key, .value' "$WORK/spec.json" >"$WORK/listed0-$c" \
+    || could_not_run "no listed file for $c in the spec"
+  : >"$WORK/listed-$c"
+  while IFS= read -r -d '' f && IFS= read -r -d '' l; do
+    printf '%s\n' "$f" >>"$WORK/listed-$c"
+    want[$c:$f]=$l
+  done <"$WORK/listed0-$c"
   nlisted[$c]=$(wc -l <"$WORK/listed-$c")
 done
-# The design's fact 17: 2, 10 and 1 files.
-[ "${nlisted[ralph-loop]}/${nlisted[plugin-dev]}/${nlisted[huggingface-skills]}" = 2/10/1 ] \
-  || could_not_run "the spec lists ${nlisted[ralph-loop]}/${nlisted[plugin-dev]}/${nlisted[huggingface-skills]} files, not 2/10/1"
+# The design's decision 8, as amended on 2026-12-18: 2, 10 and 1 files.
+[ "${nlisted[ralph-loop]}/${nlisted[plugin-dev]}/${nlisted[superpowers]}" = 2/10/1 ] \
+  || could_not_run "the spec lists ${nlisted[ralph-loop]}/${nlisted[plugin-dev]}/${nlisted[superpowers]} files, not 2/10/1"
 # Each plant: its name, copy, file and planted line 1 ("" when the file is removed), NUL-separated: a line 1 may end
 # with a carriage return.
 jq --raw-output0 '.plants | to_entries[] | .key, .value.copy, .value.file, (.value.line1 // "")' "$WORK/spec.json" \
@@ -40,7 +48,10 @@ plants=()
 while IFS= read -r -d '' n && IFS= read -r -d '' c && IFS= read -r -d '' f && IFS= read -r -d '' l; do
   plants+=("$n"); plant_copy[$n]=$c; plant_file[$n]=$f; plant_line1[$n]=$l
 done <"$WORK/plants"
-[ "${#plants[@]}" -eq 11 ] || could_not_run "the spec has ${#plants[@]} plants, not 11"
+[ "${#plants[@]}" -eq 12 ] || could_not_run "the spec has ${#plants[@]} plants, not 12"
+for n in "${plants[@]}"; do
+  [ -n "${want[${plant_copy[$n]}:${plant_file[$n]}]+set}" ] || could_not_run "the plant $n names ${plant_file[$n]}, which ${plant_copy[$n]} does not list"
+done
 
 problems=0
 declare -A present
@@ -67,19 +78,44 @@ for n in "${plants[@]}"; do
     || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "the test set does not evaluate (patched.$n)"; }
 done
 
-# An empty list of files: line1-patch.nix refuses it at evaluation, with its guard's message. Only the name is read,
-# so nothing is built, even when the list is accepted.
+# nix_ok WHAT: WHAT failed without the guard's message. That is WRONG only while nix still evaluates the test set's
+# spec, which evaluated at the start; when it no longer does, nix itself fails (its store, its daemon), and the failure
+# says nothing of the patch: COULD NOT RUN.
+nix_ok() {
+  nix eval --impure --json --expr "$set_expr.spec" >/dev/null 2>"$WORK/nix_ok.log" || {
+    sed 's/^/    /' "$WORK/nix_ok.log" >&2
+    could_not_run "$1 failed without the guard's message, and nix now fails on the test set's spec too, which evaluated at the start: the failure is nix's, not the patch's"
+  }
+}
+
+# An empty set of files: line1-patch.nix refuses it at evaluation, with its guard's message. Only the name is read,
+# so nothing is built, even when the set is accepted.
 empty_ok=0
-m="planted-empty: the list of files to patch is empty; line1-patch.nix patches at least one file"
+m="planted-empty: the set of files to patch is empty; line1-patch.nix patches at least one file"
 if nix eval --impure --raw --expr "$set_expr.empty.name" >"$WORK/empty.out" 2>"$WORK/empty.log"; then
-  echo "WRONG: line1-patch.nix accepts an empty list of files (it evaluates to $(cat "$WORK/empty.out"))"
+  echo "WRONG: line1-patch.nix accepts an empty set of files (it evaluates to $(cat "$WORK/empty.out"))"
   problems=$((problems + 1))
 elif grep -qF -- "error: $m" "$WORK/empty.log"; then
-  echo "ok: an empty list of files is refused at evaluation: $m"
+  echo "ok: an empty set of files is refused at evaluation: $m"
   empty_ok=1
 else
-  echo "WRONG: an empty list of files fails to evaluate without the guard's message ($m); last lines:"
+  nix_ok "the evaluation of an empty set of files"
+  echo "WRONG: an empty set of files fails to evaluate without the guard's message ($m); last lines:"
   tail -n 20 "$WORK/empty.log" | sed 's/^/    /'
+  problems=$((problems + 1))
+fi
+other_ok=0
+m="planted-other-form: the line 1 expected for hooks/stop-hook.sh is #!/bin/zsh; line1-patch.nix rewrites only #!/bin/bash and #!/bin/sh"
+if nix eval --impure --raw --expr "$set_expr.otherForm.name" >"$WORK/other.out" 2>"$WORK/other.log"; then
+  echo "WRONG: line1-patch.nix accepts the expected line 1 #!/bin/zsh (it evaluates to $(cat "$WORK/other.out"))"
+  problems=$((problems + 1))
+elif grep -qF -- "error: $m" "$WORK/other.log"; then
+  echo "ok: another expected line 1 is refused at evaluation: $m"
+  other_ok=1
+else
+  nix_ok "the evaluation of another expected line 1"
+  echo "WRONG: another expected line 1 fails to evaluate without the guard's message ($m); last lines:"
+  tail -n 20 "$WORK/other.log" | sed 's/^/    /'
   problems=$((problems + 1))
 fi
 
@@ -132,6 +168,7 @@ real() {
     problems=$((problems + 1))
   fi
   if ! build "real.$c"; then
+    nix_ok "the build of real.$c"
     echo "WRONG: real.$c does not build; last lines:"
     tail -n 20 "$WORK/real.$c.log" | sed 's/^/    /'
     problems=$((problems + 1))
@@ -163,7 +200,7 @@ refused() {
   if [ -z "${plant_line1[$n]}" ]; then
     m="$c: $f is missing from $(cat "$WORK/plants.$n.out")"
   else
-    m="$c: line 1 of $f is not exactly #!/bin/bash (it is: $(printf '%q' "${plant_line1[$n]}"))"
+    m="$c: line 1 of $f is not exactly ${want[$c:$f]} (it is: $(printf '%q' "${plant_line1[$n]}"))"
   fi
   if build "$a"; then
     echo "WRONG: $a built; the patch did not refuse it"
@@ -173,6 +210,7 @@ refused() {
     refused_ok=$((refused_ok + 1))
     refused+=("$n")
   else
+    nix_ok "the build of $a"
     echo "WRONG: $a failed without the guard's message ($m); last lines:"
     tail -n 20 "$WORK/$a.log" | sed 's/^/    /'
     problems=$((problems + 1))
@@ -183,8 +221,8 @@ for n in "${plants[@]}"; do
 done
 
 if [ "$problems" -eq 0 ]; then
-  [ "$copies_ok" -eq 3 ] && [ "$refused_ok" -eq 11 ] && [ "$empty_ok" -eq 1 ] \
-    || could_not_run "no problem found, yet $copies_ok of 3 copies, $refused_ok of 11 plants and $empty_ok of 1 empty list were checked"
-  pass "the 3 copies (${copies[*]}) are patched at exactly line 1 of their 13 listed files, and the 11 planted defects are refused (${refused[*]})"
+  [ "$copies_ok" -eq 3 ] && [ "$refused_ok" -eq 12 ] && [ "$empty_ok" -eq 1 ] && [ "$other_ok" -eq 1 ] \
+    || could_not_run "no problem found, yet $copies_ok of 3 copies, $refused_ok of 12 plants, $empty_ok of 1 empty set and $other_ok of 1 other line 1 were checked"
+  pass "the 3 copies (${copies[*]}) are patched at exactly line 1 of their 13 listed files, and the 12 planted defects are refused (${refused[*]}), as are an empty set of files and another expected line 1"
 fi
 fail "$problems problem(s) with the line-1 patch of the three copies"
