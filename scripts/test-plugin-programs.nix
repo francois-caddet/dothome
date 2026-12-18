@@ -3,8 +3,8 @@
 # through the same files as the module, never through a copy of them: claude-code/plugins.nix, the sources (which
 # calls the files claude-code/NAME.nix), and claude-code/check-plugin-programs.nix, called with pkgs.callPackage.
 #   plugins.NAME     the plugins as the module declares them, each through decision 8's check
-#   plants.PLANT     a copy of one of them (its host) with one planted defect (two for the last); its builder checks
-#                    that the copy holds what it plants, and fails otherwise
+#   plants.PLANT     a copy of one of them (its host) with one planted defect (two for i8-two-refusals); its builder
+#                    checks that the copy holds what it plants, and fails otherwise
 #   checked.PLANT    that copy through decision 8's check, which must refuse it
 #   index            the names, derivations and outputs of all of these, and what each plant's log must hold:
 #                    `breaks` and `notHandled`, each line given by the start of its WHERE and texts it must hold
@@ -388,6 +388,42 @@ let
       files.".lsp.json" = json { };
       breaks = [ { where = "PLANTED-two.sh"; needles = [ "#!/bin/sh" ]; } ];
       notHandled = [ { where = ".lsp.json"; needles = [ ]; } ];
+    };
+    # 9. A command hook's shell key (the user's decisions of 2026-12-18; the check's rule 6): a path is a break;
+    # powershell, a string that is not a shell's name, and a value that is not a string, are cases not handled;
+    # another shell's name passes, so beside another refusal it adds neither a break nor a case not handled (a plant
+    # must be refused, and the test reports a line of a kind only when the plant expects none of that kind). The real
+    # superpowers, whose SessionStart hook has "shell": "bash" and a powershell key, passes; test-plugin-programs.sh
+    # checks that it still has them.
+    i9-shell-path = {
+      host = "code-simplifier";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = "/bin/bash"; };
+      breaks = [ { where = "hooks/hooks.json"; needles = [ "key shell" "/bin/bash" ]; } ];
+    };
+    i9-shell-not-name = {
+      host = "commit-commands";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = "bash -e"; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "key shell" "bash -e" ]; } ];
+    };
+    i9-shell-not-string = {
+      host = "pr-review-toolkit";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = [ "bash" ]; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "key shell" "not a string" ]; } ];
+    };
+    i9-shell-name-and-break = {
+      host = "code-review";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" (shHook // { shell = "zsh"; });
+      breaks = [ { where = "hooks/hooks.json"; needles = [ "/bin/sh" ]; } ];
+    };
+    i9-shell-name-and-key = {
+      host = "claude-code-setup";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = "pwsh"; plantedKey = 1; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "plantedKey" ]; } ];
+    };
+    i9-shell-powershell = {
+      host = "claude-md-management";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = "powershell"; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "key shell" "PowerShell would read" ]; } ];
     };
   };
   esc = lib.escapeShellArg;

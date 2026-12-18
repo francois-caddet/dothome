@@ -6,6 +6,8 @@
 #   equals the tree it checks (compare-plugins.sh tree); the derivation is named claude-plugin-NAME. huggingface-skills
 #   is the control of two readings: its .mcp.json (one server, a url, under mcpServers) is read and counted, and its
 #   .github/workflows/, which must hold a file (COULD NOT RUN otherwise), is not a case.
+#   superpowers is the control of a command hook's shell and powershell keys (the check's rule 6): its command hook
+#   with "shell": "bash" and a powershell key, which must be there (COULD NOT RUN otherwise), passes.
 # - Each plant fails its build, and the build's log names it with the right kind of line. A finding line is
 #   a line of the build's log that starts with "HOST: ", the plant's plugin name; the log is read with nix log, which
 #   prints the builder's lines without the prefix that nix build -L puts before them. A finding line is a not-handled
@@ -27,7 +29,7 @@ make_workdir
 set_expr="(import $REPO_ROOT/scripts/test-plugin-programs.nix { repo = \"$REPO_ROOT\"; })"
 IDX=$WORK/index.json
 # The test set's sizes: the plugins that dothome declares, and the plants. The guards and messages below use them.
-expected_plugins=15 expected_plants=59
+expected_plugins=15 expected_plants=65
 
 # Everything evaluates first, in one evaluation: an evaluation error is COULD NOT RUN, never a build failure read as a
 # verdict.
@@ -117,6 +119,13 @@ for n in "${plugins[@]}"; do
         *" 1 MCP server(s) (0 with a command),"*) ;;
         *) issues+=("its PASS line does not count its one MCP server, a url (\" 1 MCP server(s) (0 with a command),\")") ;;
       esac
+    fi
+    if [ "$n" = superpowers ]; then
+      # The case of rule 6 and of the powershell key that passes: without it, nothing tests that case.
+      sp_keys='[.hooks[]?[]?.hooks[]? | select(type == "object" and .type == "command" and .shell == "bash" and has("powershell"))] | length > 0'
+      jq -e "$sp_keys" "$output/hooks/hooks.json" >/dev/null 2>&1 \
+        || could_not_run "superpowers' hooks/hooks.json has no command hook with \"shell\": \"bash\" and a powershell key: it no longer tests the case of these keys that passes"
+      echo "    control: superpowers has a command hook with \"shell\": \"bash\" and a powershell key"
     fi
     status=0
     "$REPO_ROOT/scripts/compare-plugins.sh" tree "$output" "$source" >"$WORK/compare-$n" 2>&1 || status=$?
