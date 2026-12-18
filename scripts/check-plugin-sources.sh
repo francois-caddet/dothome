@@ -69,7 +69,7 @@ count() { COUNT=$(awk 'END { print NR }' "$1") || could_not_run "cannot count $2
 # makes both COULD NOT RUN when the check has another sha256, until those places are read again against it and the pin
 # is moved. Phase 2 changed it once, at its Task 9.2 (a command hook's shell and powershell keys, and the pin of
 # hooks/run-hook.cmd), which none of these places reads; phase 3 changes it.
-CHECK_SHA256=4bfc63da442652cfe3b50652aaf92e170ea0c97393838833461e1dedee28b9a3
+CHECK_SHA256=68f2815be96cfdff77688ff3b6588421ae9747c58cd24fa4b5e4c91f8570aa4a
 check_unchanged() {
   local file=$REPO_ROOT/claude-code/check-plugin-programs.sh got
   got=$(sha256sum -- "$file" 2>"$WORK/err") \

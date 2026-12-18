@@ -62,9 +62,9 @@
 #    (bash/zsh/sh); 'powershell' uses pwsh."): a shell's name passes, whatever the name (a word of ASCII letters,
 #    digits, ., _, + and - that starts with a letter or a digit), except powershell; a value that holds a / is a
 #    break (a shell named by a path); powershell, any other string, and a value that is not a string, are cases not
-#    handled. The command is read as bash reads it (rule 2): on Linux, Claude Code 2.1.337 runs it through
-#    /bin/sh -c, bash here, for every value but powershell (for a hook given without args, a key rule 5 does not
-#    know), under which PowerShell would read it, so this check cannot tell what would run (the user's decision of
+#    handled. The command is read as bash reads it (rule 2): on Linux, Claude Code 2.1.337 runs a hook given without
+#    args (a key rule 5 does not know) through /bin/sh -c, bash here, for every value but powershell. Under
+#    powershell, PowerShell would read the command, so this check cannot tell what would run (the user's decision of
 #    2026-12-18). Its powershell key, the command for Windows, is accepted whatever it holds: Claude Code 2.1.337
 #    drops it unread (the user's decisions of 2026-12-18).
 # Not breaks: a store path inside a script, a program run by its name, and examples or mentions in markdown outside
@@ -142,7 +142,8 @@ shown() {
 
 # The files, at any depth, following links: FILES, their paths relative to DIR. A link that leads nowhere, an entry
 # that is neither a file nor a folder, a folder that cannot be read and a loop of links are COULD NOT RUN.
-shopt -s dotglob nullglob
+# globasciiranges keeps rule 6's ranges ([A-Za-z0-9] in check_shell) ASCII in any locale, whatever bash's default.
+shopt -s dotglob nullglob globasciiranges
 FILES=() ancestors=()
 walk() {
   local abs=$1 rel=$2 real a e name
