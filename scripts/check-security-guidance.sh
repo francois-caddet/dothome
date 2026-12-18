@@ -14,10 +14,12 @@
 #     a whole number of seconds above 0, as Task 8 records it: digits 0 to 9, no leading 0; else COULD NOT RUN).
 #   check-security-guidance.sh hooks PLUGIN PYTHON_ENV CLAUDE
 #     Every hook command of PLUGIN's hooks/hooks.json, run as Claude Code runs it, reaches PYTHON_ENV's python3 with
-#     ENABLE_STOP_REVIEW=0, SG_AGENTIC_CLI_PATH=CLAUDE and no PYTHONPATH, and claude_agent_sdk imports there, although
-#     PATH starts with planted python3.13 ... python3 and python, and PYTHONPATH holds a planted claude_agent_sdk.
-#     The commands run PLUGIN's launcher on a probe that stands in for each hook script. Positive control: PYTHON_ENV's
-#     python3 itself, with that PYTHONPATH, must fail with the planted error; otherwise COULD NOT RUN.
+#     ENABLE_STOP_REVIEW=0, SG_AGENTIC_CLI_PATH=CLAUDE, no PYTHONPATH and no .pth run from NIX_PYTHONPATH, and
+#     claude_agent_sdk imports there, although PATH starts with planted python3.13 ... python3 and python, PYTHONPATH
+#     holds a planted claude_agent_sdk, and NIX_PYTHONPATH a folder whose .pth leaves a mark (nixpkgs' Pythons add each
+#     NIX_PYTHONPATH folder as a site folder, so its .pth files run). The commands run PLUGIN's launcher on a probe that
+#     stands in for each hook script. Positive controls: PYTHON_ENV's python3 itself, with that PYTHONPATH, must fail
+#     with the planted error, and with that NIX_PYTHONPATH must show the mark; otherwise COULD NOT RUN.
 #   check-security-guidance.sh sdk-noop PLUGIN
 #     hooks/ensure_agent_sdk.py, run through PLUGIN's launcher with a scratch data folder and no network, reports
 #     outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install) and leaves no agent-sdk-* entry in its scratch folder
@@ -138,7 +140,8 @@ cmd_hooks() {
   real_py=$(PATH="$BASE_PATH" command -v python3) || could_not_run "no python3 on $BASE_PATH to plant in front of"
   need_jq
   make_workdir
-  mkdir -p "$WORK/plant-bin" "$WORK/plant-py/claude_agent_sdk" "$WORK/home" "$WORK/state" "$WORK/probe/hooks"
+  mkdir -p "$WORK/plant-bin" "$WORK/plant-py/claude_agent_sdk" "$WORK/plant-nix" "$WORK/home" "$WORK/state" \
+    "$WORK/probe/hooks"
   # Planted interpreters, first on PATH: each marks that it ran, then runs the base PATH's python3.
   for p in python3.13 python3.12 python3.11 python3.10 python3 python; do
     printf '#!/usr/bin/env bash\nexport SG_PROBE_PLANTED=%s\nexec %q "$@"\n' "$p" "$real_py" >"$WORK/plant-bin/$p"
@@ -153,6 +156,17 @@ cmd_hooks() {
     could_not_run "control: $pyenv/bin/python3 with the planted PYTHONPATH did not fail with the planted error, so this check cannot see a PYTHONPATH that wins"
   fi
   echo "control: $pyenv/bin/python3 with the planted PYTHONPATH fails with the planted error"
+  # The same for NIX_PYTHONPATH: its folder's .pth, run, leaves its mark in the environment of the Python that ran it.
+  echo 'import os; os.environ["SG_PROBE_NIX_PTH"] = "ran"' >"$WORK/plant-nix/sg-probe.pth"
+  st=0
+  env -i PATH="$BASE_PATH" NIX_PYTHONPATH="$WORK/plant-nix" "$pyenv/bin/python3" \
+    -c 'import os; print("nixpth=" + os.environ.get("SG_PROBE_NIX_PTH", "<not run>"))' \
+    >"$WORK/control-nix.out" 2>&1 || st=$?
+  if [ "$st" -ne 0 ] || ! grep -q -x -F 'nixpth=ran' "$WORK/control-nix.out"; then
+    show "    " <"$WORK/control-nix.out"
+    could_not_run "control: $pyenv/bin/python3 with the planted NIX_PYTHONPATH did not run the planted .pth, so this check cannot see a NIX_PYTHONPATH that wins"
+  fi
+  echo "control: $pyenv/bin/python3 with the planted NIX_PYTHONPATH runs the planted .pth"
   want_prefix=$(env -i PATH="$BASE_PATH" "$pyenv/bin/python3" -c 'import sys; print(sys.prefix)') \
     || could_not_run "cannot run $pyenv/bin/python3"
   if env -i PATH="$BASE_PATH" "$pyenv/bin/python3" -c 'import claude_agent_sdk' >"$WORK/sdk.out" 2>&1; then
@@ -172,6 +186,7 @@ print("planted=" + os.environ.get("SG_PROBE_PLANTED", ""))
 print("stop=" + os.environ.get("ENABLE_STOP_REVIEW", "<unset>"))
 print("cli=" + os.environ.get("SG_AGENTIC_CLI_PATH", "<unset>"))
 print("pythonpath=" + os.environ.get("PYTHONPATH", "<unset>"))
+print("nixpth=" + os.environ.get("SG_PROBE_NIX_PTH", "<not run>"))
 try:
     import claude_agent_sdk
     print("sdk=" + importlib.metadata.version("claude-agent-sdk"))
@@ -183,14 +198,14 @@ EOF
   grep -o -E '/hooks/[A-Za-z0-9_]+\.py' "$WORK/commands" | LC_ALL=C sort -u >"$WORK/scripts" || true
   [ -s "$WORK/scripts" ] || could_not_run "no hooks/<script>.py in the hook commands of $pl"
   while IFS= read -r p; do cp -- "$WORK/probe.py" "$WORK/probe$p"; done <"$WORK/scripts"
-  want=$(printf 'prefix=%s\nplanted=\nstop=0\ncli=%s\npythonpath=<unset>' "$want_prefix" "$claude")
+  want=$(printf 'prefix=%s\nplanted=\nstop=0\ncli=%s\npythonpath=<unset>\nnixpth=<not run>' "$want_prefix" "$claude")
   while IFS= read -r cmd; do
     i=$((i + 1))
     st=0
     env -i PATH="$WORK/plant-bin:$BASE_PATH" HOME="$WORK/home" SECURITY_WARNINGS_STATE_DIR="$WORK/state" \
-      PYTHONPATH="$WORK/plant-py" CLAUDE_PLUGIN_ROOT="$WORK/probe" bash -c "$cmd" \
+      PYTHONPATH="$WORK/plant-py" NIX_PYTHONPATH="$WORK/plant-nix" CLAUDE_PLUGIN_ROOT="$WORK/probe" bash -c "$cmd" \
       </dev/null >"$WORK/out-$i" 2>"$WORK/err-$i" || st=$?
-    if [ "$st" -eq 0 ] && [ "$(head -n 5 "$WORK/out-$i")" = "$want" ] && grep -q '^sdk=[0-9]' "$WORK/out-$i"; then
+    if [ "$st" -eq 0 ] && [ "$(head -n 6 "$WORK/out-$i")" = "$want" ] && grep -q '^sdk=[0-9]' "$WORK/out-$i"; then
       ok "hook $i: $want_prefix/bin/python3, stop review off, claude $claude, $(grep '^sdk=' "$WORK/out-$i")"
     else
       bad "hook $i (status $st): $(one "$cmd")"
