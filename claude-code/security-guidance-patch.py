@@ -17,11 +17,12 @@ Usage: security-guidance-patch.py PLUGIN PYTHON CLAUDE CHOICE
 Every check runs before anything is written. A text not there exactly once in its source form (as whole lines, with
 the line ends of the three Python files as they are: a Python file with CRLF line ends is refused, never converted), a
 guarded line not there exactly once, a hooks.json of another shape, a "hooks" key in .claude-plugin/plugin.json (hooks
-declared outside hooks/hooks.json), or an old text in any other file under hooks/ stops the build with a
-"security-guidance: ..." message (exit 1), so an upstream change cannot leave an old instruction, another Python or
-the end-of-turn review in place. Outside the rewritten blocks, the three Python files keep upstream's bytes;
-hooks.json is read as JSON and written again by json.dumps (CRLF line ends there are not refused, and are not kept),
-and sg-python.sh is replaced whole.
+declared outside hooks/hooks.json), an old text in any other file under hooks/, one of the five files the patch writes
+being a link, or patched texts that still hold an old text or whose rewakeMessage values are not 6 times the new text
+stop the build with a "security-guidance: ..." message (exit 1), so an upstream change cannot leave an old
+instruction, another Python or the end-of-turn review in place. Outside the rewritten blocks, the three Python files
+keep upstream's bytes; hooks.json is read as JSON and written again by json.dumps (CRLF line ends there are not
+refused, and are not kept), and sg-python.sh is replaced whole. The written files are read back and checked again.
 Tested by scripts/test-security-guidance-patch.sh.
 """
 import json
@@ -168,6 +169,19 @@ def check_other_files(hooks, written):
                      % (rel, ", ".join(repr(o) for o in left)))
 
 
+def check_patched(texts):
+    """No old text left in the patched texts, and the rewakeMessage values 6 times the new text: run on the texts
+    before they are written, and again on the files read back after."""
+    for name, text in texts.items():
+        left = [o for o in OLD_FRAGMENTS if o in text]
+        if left:
+            stop("hooks/%s still holds %s after the patch" % (name, ", ".join(repr(o) for o in left)))
+    data = json.loads(texts["hooks.json"])
+    if [h["rewakeMessage"] for groups in data["hooks"].values() for g in groups for h in g["hooks"]
+            if "rewakeMessage" in h] != [NEW] * 6:
+        stop("hooks/hooks.json: after the patch, the rewakeMessage values are not 6 times the new text")
+
+
 def main():
     if len(sys.argv) != 5:
         stop("usage: security-guidance-patch.py PLUGIN PYTHON CLAUDE CHOICE")
@@ -178,6 +192,9 @@ def main():
             stop("a path holds a single quote, which the launcher cannot hold: " + value)
     texts = {}
     for name in ("llm.py", "review_api.py", "security_reminder_hook.py", "hooks.json", "sg-python.sh"):
+        # The five are written in place: through a link, the patch would write another file, or fail halfway.
+        if os.path.islink(os.path.join(hooks, name)):
+            stop("hooks/%s is a link, which the patch does not write through" % name)
         try:
             with open(os.path.join(hooks, name), encoding="utf-8", newline="") as f:  # line ends as they are
                 texts[name] = f.read()
@@ -239,7 +256,7 @@ def main():
     # An old text in a file under hooks/ that the patch does not write would be left in place.
     check_other_files(hooks, texts)
 
-    # Then the writes.
+    # Then the patched texts, made and checked in memory.
     for name, what, old, new in EDITS:
         texts[name] = rewrite(texts[name], old, new)
     for h in entries:
@@ -251,22 +268,17 @@ def main():
         prompt[0]["hooks"][0]["timeout"] = int(choice)
     texts["hooks.json"] = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     texts["sg-python.sh"] = LAUNCHER.replace("@CLAUDE@", claude).replace("@PYTHON@", python)
+    check_patched(texts)
+
+    # The writes, and a last look at what was written.
     for name, text in texts.items():
         with open(os.path.join(hooks, name), "w", encoding="utf-8", newline="") as f:
             f.write(text)
-
-    # And a last look at what was written.
+    written = {}
     for name in texts:
         with open(os.path.join(hooks, name), encoding="utf-8", newline="") as f:
-            written = f.read()
-        left = [o for o in OLD_FRAGMENTS if o in written]
-        if left:
-            stop("hooks/%s still holds %s after the patch" % (name, ", ".join(repr(o) for o in left)))
-    with open(os.path.join(hooks, "hooks.json"), encoding="utf-8", newline="") as f:
-        written = json.load(f)
-    if [h["rewakeMessage"] for groups in written["hooks"].values() for g in groups for h in g["hooks"]
-            if "rewakeMessage" in h] != [NEW] * 6:
-        stop("hooks/hooks.json: after the patch, the rewakeMessage values are not 6 times the new text")
+            written[name] = f.read()
+    check_patched(written)
     print("security-guidance: patched %s (prompt hook: %s)" % (plugin, choice))
 
 
