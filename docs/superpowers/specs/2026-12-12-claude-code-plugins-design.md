@@ -293,15 +293,16 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
      shell, `$BASH`, else `bash`, `zsh` or `sh` by name, else `/bin/sh` by its path, and runs the named script
      through it. The user decided on 2026-12-18 to have its new body reviewed against this decision and to pin it
      again; if the review finds a break, the user decides before the pin. The review, the same day, found a break by
-     the letter: Claude Code 2.1.337 runs every hook command on Linux through `/bin/sh -c`, `/bin/sh` here being bash,
-     so the file's first branch takes `$BASH`, which is `/bin/sh`, and starts `/bin/sh` again by that path to run the
-     script; its last branch names `/bin/sh` by its path too, and cannot be reached here. The user accepted it the
-     same day, since NixOS always provides `/bin/sh` (`environment.binsh`, linked at each activation), the program
-     Claude Code itself runs the hook with: the file is pinned with this body, unpatched, and the pin stops the build
-     if upstream changes it. A Claude Code that starts hooks otherwise is read when Claude Code itself is updated.
+     the letter: Claude Code 2.1.337 runs every hook command given without `args` on Linux through `/bin/sh -c`,
+     `/bin/sh` here being bash, so the file's first branch takes `$BASH`, which is `/bin/sh`, and starts `/bin/sh`
+     again by that path to run the script, the same program Claude Code itself runs the hook with; its last branch
+     names `/bin/sh` by its path too, and cannot be reached here. NixOS provides `/bin/sh` while its shell environment
+     is on, the default (`environment.shell.enable`; `environment.binsh`, linked at each activation; the bashless
+     profile turns it off), and it is on here. The user accepted it the same day ("If this path exists, we don't have
+     to patch it"): the file is pinned with this body, unpatched, and the pin stops the build if upstream changes it.
    - A command hook's `shell` key, which Claude Code 2.1.337 knows, must name a shell by its name, not by a path. On
-     Linux, Claude Code 2.1.337 uses it only to choose between PowerShell (`powershell`) and the rest, which it runs
-     through `/bin/sh -c` whatever the value (read in the program on 2026-12-18). Its `powershell` key, the same
+     Linux, Claude Code 2.1.337 uses it only to choose between PowerShell (`powershell`) and the rest, which, if given
+     without `args`, it runs through `/bin/sh -c` whatever the value (read in the program on 2026-12-18). Its `powershell` key, the same
      command for Windows, is not in Claude Code 2.1.337's schema, which drops it unread (read on 2026-12-18): it is
      accepted as a key that never runs here, as the user decided it would be if Claude Code ignores it. Both keys
      came with superpowers' SessionStart hook at the revision locked on 2026-12-18 (`"shell": "bash"`); decided by
@@ -318,8 +319,9 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
      update brings. The message names the file, and the user decides.
    - The rule is about how a plugin's files and commands start. A Nix store path inside a script, such as the Python
      that security-guidance's launcher runs (decision 12), is allowed, and so are programs that Nix builds and a
-     plugin runs by name, such as serena's wrapper (step 3), whose own line 1 is a store path. Examples and mentions
-     in markdown that Claude Code does not run are text, and are left as they are.
+     plugin runs by name, such as serena's wrapper (step 3), whose own line 1 is a store path, and superpowers'
+     `hooks/run-hook.cmd` starting `/bin/sh` through `$BASH`, accepted by the user on 2026-12-18 (above). Examples and
+     mentions in markdown that Claude Code does not run are text, and are left as they are.
    - **Known limits, and the rule that comes with them.** The user decided on 2026-12-15 that they stay known
      limits for the 14 plugins.
      - What the check reads: one program per command text. Its lists of keys, events and places come from Claude
@@ -844,5 +846,7 @@ step, and the output goes to the user. Nothing is retried until it turns green.
 - Switching the standalone setups on their machines (decision 11).
 - Updating Claude Code itself (`nix flake update claude-code` can be done at any time, separately). Decision 13's
   keys are read again in the new version before it is installed, and decision 8's version limit applies from then on.
+  So is how it starts a hook command, on which the acceptance of superpowers' `hooks/run-hook.cmd` rests (decision 8;
+  proposed by the lead on 2026-12-18, for the user's approval with this amendment).
 - Claude Code's managed settings (decision 14).
 - The marketplace registration (`extraKnownMarketplaces`, `known_marketplaces.json`) stays as it is.
