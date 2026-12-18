@@ -33,8 +33,8 @@ and pinned again, and the hook keys `shell` and `powershell`; and in step 2 item
 Approved by the user that day (`e6f1385`). Amended again the same day, after the plan's revision for it read three
 more places that start the SDK install at `03ee161f`: fact 15 lists them. Approved by the user that day (`7f9834e`).
 Amended a third time the same day, after the review of `hooks/run-hook.cmd`: decision 8 records what it found, the
-user's decision to accept it, and how Claude Code 2.1.337 uses a hook's `shell` and `powershell` keys. Awaiting the
-user's approval.
+user's decision to accept it, and how Claude Code 2.1.337 uses a hook's `shell` and `powershell` keys. Approved by
+the user that day (`0e26a89`).
 
 ## Problem
 
