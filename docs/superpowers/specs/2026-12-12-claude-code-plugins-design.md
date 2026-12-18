@@ -302,11 +302,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
      to patch it"): the file is pinned with this body, unpatched, and the pin stops the build if upstream changes it.
    - A command hook's `shell` key, which Claude Code 2.1.337 knows, must name a shell by its name, not by a path. On
      Linux, Claude Code 2.1.337 uses it only to choose between PowerShell (`powershell`) and the rest, which, if given
-     without `args`, it runs through `/bin/sh -c` whatever the value (read in the program on 2026-12-18). Its `powershell` key, the same
-     command for Windows, is not in Claude Code 2.1.337's schema, which drops it unread (read on 2026-12-18): it is
-     accepted as a key that never runs here, as the user decided it would be if Claude Code ignores it. Both keys
-     came with superpowers' SessionStart hook at the revision locked on 2026-12-18 (`"shell": "bash"`); decided by
-     the user on 2026-12-18.
+     without `args`, it runs through `/bin/sh -c` whatever the value (read in the program on 2026-12-18). Its
+     `powershell` key, the same command for Windows, is not in Claude Code 2.1.337's schema, which drops it unread
+     (read on 2026-12-18): it is accepted as a key that never runs here, as the user decided it would be if Claude
+     Code ignores it. Both keys came with superpowers' SessionStart hook at the revision locked on 2026-12-18
+     (`"shell": "bash"`); decided by the user on 2026-12-18.
    - Where upstream breaks the rule, a derivation rewrites line 1 of the files it names from exactly `#!/bin/bash` to
      `#!/usr/bin/env bash`, or from exactly `#!/bin/sh` to `#!/usr/bin/env sh`. Each named file has one expected
      line 1, named with it, and only that line is rewritten. At phase 1's revisions these were
