@@ -38,7 +38,8 @@
 #    or a server that is not an object, a command that is not a string...) are cases not handled.
 # 3. A ${CLAUDE_PLUGIN_ROOT}/RELPATH word: that file exists and has a #!/usr/bin/env line 1 (rule 1's form), or it is
 #    a named file. A file that does not exist or has another line 1 is a break. The one named file is superpowers'
-#    hooks/run-hook.cmd, pinned by its sha256; another sha256 is a case not handled (its body is not read).
+#    hooks/run-hook.cmd, pinned by its sha256 (at superpowers' 522986da, accepted by the user after its review of
+#    2026-12-18); another sha256 is a case not handled (its body is not read).
 # 4. Not read, so a case not handled whatever it holds: .lsp.json, monitors/monitors.json, a file under workflows/,
 #    settings.json (subagentStatusLine) and plugin.json, each at the plugin's root only; the manifest's lspServers,
 #    monitors, experimental.monitors, workflows, commands, agents and skills; a hooks, mcpServers or shell key in the
@@ -55,7 +56,17 @@
 #    markdown file the check reads: Claude Code's YAML parser reads it as a line break.
 # 5. Known keys: any key outside these lists (Claude Code 2.1.337's schemas) is a case not handled, one line per key:
 #    the manifest's, an MCP server's, a hooks file's top level, the event names, a matcher's, and each hook type's
-#    (see the jq lists below; an unknown hook type is one case not handled, its keys unread).
+#    (see the jq lists below; an unknown hook type is one case not handled, its keys unread). A command hook's shell
+#    and powershell keys are known (rule 6).
+# 6. A command hook's shell key (Claude Code 2.1.337's schema: "Shell interpreter. 'bash' uses your $SHELL
+#    (bash/zsh/sh); 'powershell' uses pwsh."): a shell's name passes, whatever the name (a word of ASCII letters,
+#    digits, ., _, + and - that starts with a letter or a digit), except powershell; a value that holds a / is a
+#    break (a shell named by a path); powershell, any other string, and a value that is not a string, are cases not
+#    handled. The command is read as bash reads it (rule 2): on Linux, Claude Code 2.1.337 runs it through
+#    /bin/sh -c, bash here, for every value but powershell (for a hook given without args, a key rule 5 does not
+#    know), under which PowerShell would read it, so this check cannot tell what would run (the user's decision of
+#    2026-12-18). Its powershell key, the command for Windows, is accepted whatever it holds: Claude Code 2.1.337
+#    drops it unread (the user's decisions of 2026-12-18).
 # Not breaks: a store path inside a script, a program run by its name, and examples or mentions in markdown outside
 # !`...` and ```! blocks. Not read: files for other tools (hooks/hooks-cursor.json, .cursor-plugin/,
 # gemini-extension.json).
@@ -199,8 +210,8 @@ fi
 
 # The JSON and markdown readings, in jq. Each emits records of three fields, each ended by a NUL: a kind, a WHERE and
 # a text. Kinds: nh (a case not handled; the text is why), hook (a command hook's command), mcp (an MCP server's
-# command), mcp0 (an MCP server with no command), md (a markdown command), hooksfile and mcpfile (a file that the
-# manifest names; the text is its path).
+# command), mcp0 (an MCP server with no command), md (a markdown command), shell (a command hook's shell key; the text
+# is its value), hooksfile and mcpfile (a file that the manifest names; the text is its path).
 read -r -d '' LIB <<'JQ' || true
 def z: tostring | split("\u0000") | join("\\0");
 def rec($kind; $where; $text): $kind + "\u0000" + ($where | z) + "\u0000" + ($text | z) + "\u0000";
@@ -220,8 +231,8 @@ def events: ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch",
   "DirectoryAdded", "MessageDisplay", "PreSkillShellCommand"];
 def matcher_keys: ["matcher", "hooks"];
 def hook_keys: {
-  command: ["type", "command", "if", "timeout", "onFailure", "statusMessage", "once", "async", "asyncRewake",
-    "holdsTools", "rewakeMessage", "rewakeSummary", "cloud"],
+  command: ["type", "command", "if", "shell", "powershell", "timeout", "onFailure", "statusMessage", "once", "async",
+    "asyncRewake", "holdsTools", "rewakeMessage", "rewakeSummary", "cloud"],
   prompt: ["type", "prompt", "if", "timeout", "model", "continueOnBlock", "statusMessage", "once"],
   agent: ["type", "prompt", "if", "timeout", "model", "statusMessage", "once"],
   http: ["type", "url", "if", "timeout", "onFailure", "headers", "allowedEnvVars", "statusMessage", "once", "cloud"],
@@ -250,7 +261,10 @@ def hooks_object($where):
                   else ($hook | unknown_keys(hook_keys[$hook.type]; $hw; "a " + $hook.type + " hook")),
                     (if $hook.type != "command" then empty
                      elif ($hook.command | type) == "string" then rec("hook"; $hw; $hook.command)
-                     else nh($hw; "a command hook whose command is not a string, a shape this check does not read") end)
+                     else nh($hw; "a command hook whose command is not a string, a shape this check does not read") end),
+                    (if $hook.type != "command" or ($hook | has("shell") | not) then empty
+                     elif ($hook.shell | type) == "string" then rec("shell"; $hw; $hook.shell)
+                     else nh($hw + ": key shell"; "a shell key that is not a string, a shape this check does not read") end)
                   end
               end)
            end
@@ -376,10 +390,12 @@ first_word() {
   done
 }
 
-# The named files of rule 3: NAME:RELPATH and the sha256 each is pinned to (superpowers' at 8ea39819, 2026-12-15).
+# The named files of rule 3: NAME:RELPATH and the sha256 each is pinned to (superpowers' at 522986da, reviewed on
+# 2026-12-18 against decision 8, a break by the letter that the user accepted unpatched: design, decision 8, and
+# the review saved as ~/.local/state/claude-code-plugins-migration/reference/phase-2/run-hook-precheck-1218.md).
 pinned() {
   case $NAME:$1 in
-    superpowers:hooks/run-hook.cmd) echo d3d9c6199678dab2858e60509dde5e7414f13c2a2b5e48a38b1d368b6e1d6abb ;;
+    superpowers:hooks/run-hook.cmd) echo 3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4 ;;
   esac
 }
 
@@ -482,6 +498,18 @@ follow() {
   records "$work/followed"
 }
 
+# Rule 6: check_shell WHERE VALUE, the shell key of a command hook. A path is a break; powershell is a case not
+# handled (the user's decision of 2026-12-18); another shell's name passes; any other string is a case not handled.
+check_shell() {
+  case $2 in
+    */*) brk "$1: key shell" "its shell key $(shown "$2") names a shell by a path, not by its name"; return 0 ;;
+    powershell) not_handled "$1: key shell" "its shell key is powershell: PowerShell would read the command, and this check reads commands as bash does"; return 0 ;;
+    '' | [!A-Za-z0-9]* | *[!A-Za-z0-9._+-]*) ;;
+    *) return 0 ;; # a shell's name
+  esac
+  not_handled "$1: key shell" "its shell key is \"$(shown "$2")\", not a shell's name: a word of ASCII letters, digits, ., _, + and - that starts with a letter or a digit"
+}
+
 # records FILE: the records in FILE.
 records() {
   local kind where text
@@ -489,6 +517,7 @@ records() {
     case $kind in
       nh) not_handled "$where" "$text" ;;
       hook) n_hook=$((n_hook + 1)) && check_command "$where" "$text" ;;
+      shell) check_shell "$where" "$text" ;;
       mcp) n_server=$((n_server + 1)) n_server_cmd=$((n_server_cmd + 1)) && check_command "$where" "$text" ;;
       mcp0) n_server=$((n_server + 1)) ;;
       md) n_md=$((n_md + 1)) && check_command "$where" "$text" ;;

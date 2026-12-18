@@ -67,8 +67,9 @@ count() { COUNT=$(awk 'END { print NR }' "$1") || could_not_run "cannot count $2
 # reads a front matter as the check does (cmd_engines), and unseen reads what the check reads (unseen_read): a copy of
 # its markdown reading (UNSEEN_MD_JQ), and the same JSON files, markdown files and #!/usr/bin/env lines. check_unchanged
 # makes both COULD NOT RUN when the check has another sha256, until those places are read again against it and the pin
-# is moved. Phase 2 keeps the check as it is; phase 3 changes it.
-CHECK_SHA256=a00ebea15b18abde17b38d3e558b552fd8f4e439304908892b1a04f94648201f
+# is moved. Phase 2 changed it once, at its Task 9.2 (a command hook's shell and powershell keys, and the pin of
+# hooks/run-hook.cmd), which none of these places reads; phase 3 changes it.
+CHECK_SHA256=4bfc63da442652cfe3b50652aaf92e170ea0c97393838833461e1dedee28b9a3
 check_unchanged() {
   local file=$REPO_ROOT/claude-code/check-plugin-programs.sh got
   got=$(sha256sum -- "$file" 2>"$WORK/err") \
