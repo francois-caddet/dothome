@@ -30,7 +30,8 @@ as security-guidance starts it, is expected to load none of the linked plugins. 
 15 and 16 as read at the revisions locked on 2026-12-18; in decision 8, the files its derivation patches (huggingface-
 skills' file is gone; superpowers' `hooks/session-start` now starts with `#!/bin/sh`), `hooks/run-hook.cmd` reviewed
 and pinned again, and the hook keys `shell` and `powershell`; and in step 2 item 3, the prompt hook's time limit.
-Approved by the user that day (`e6f1385`).
+Approved by the user that day (`e6f1385`). Amended again the same day, after the plan's revision for it read three
+more places that start the SDK install at `03ee161f`: fact 15 lists them. Awaiting the user's approval.
 
 ## Problem
 
@@ -150,18 +151,22 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
       no review can run (no credential, cloud provider or gateway sign-in) and no SDK is installed yet, unless the
       PostToolUse hook started it for a session known to be able to run a review, which passes `--review-can-run`
       (`SKIP_NO_CREDENTIALS`, `ensure_agent_sdk.py` lines 113 and 1140; `security_reminder_hook.py` lines 3882 and
-      3940). Otherwise it creates a virtualenv and installs
-      the latest SDK there with pip. The virtualenv goes in the plugin's data folder when Claude Code gives one
-      (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`), otherwise in
-      `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the `@skills-dir` copy a
-      data folder is not verified. Two hooks start it:
+      3940). Otherwise it creates a virtualenv and installs the latest SDK there with pip. The virtualenv goes in the
+      plugin's data folder when Claude Code gives one (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with
+      "@" as "-">/`), otherwise in `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code
+      gives the `@skills-dir` copy a data folder is not verified. These start it:
       - the SessionStart hook, in the background of the session;
       - every PostToolUse hook, through `_maybe_bootstrap_agent_sdk_async` (`security_reminder_hook.py` lines
         3839-3887, called at line 3940). When the SDK does not import, this starts it detached, in a session of its
         own: at most once every 5 minutes when the session is known to be able to run a review, once per session
         when that is not known yet, and never when it is known that no review can run (`llm.known_to_review`,
         lines 3937-3940). At `c976f697` it ran at most once every 5 minutes, whatever the credentials. It is not
-        limited to remote setups.
+        limited to remote setups;
+      - at `03ee161f` (not at `c976f697`), the commit review, the push review and the Stop hook, through
+        `_llm_review_off` (line 516), which each of them calls (lines 2237, 2781 and 3366): when model reviews are on
+        and a review can run, it calls `_maybe_bootstrap_agent_sdk_async` without a session (line 525), so at most
+        once every 5 minutes. The Stop hook calls it before its own switch (`ENABLE_STOP_REVIEW`, lines 3378-3381),
+        so also when the end-of-turn review is off. Read on 2026-12-18, at the revision of the phase 2 plan.
     - `ENABLE_STOP_REVIEW=0` alone does not stop that install: only turning off all model reviews does
       (`llm_reviews_switched_off` in `hooks/_base.py`).
     - The UserPromptSubmit hook is marked `"holdsTools": true`. Upstream, that lets the prompt go to the model without
