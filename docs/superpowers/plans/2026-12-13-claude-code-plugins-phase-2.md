@@ -8069,12 +8069,12 @@ rm "$E" && echo "removed $E"
 ```
 Expected: "removed …/work/p2-eval-system.err", then, each ending in PASS:
 1. `changed`: five `ok:` lines, one per file the patch writes.
-2. `texts`: ten `ok:` lines, then `sg-texts: verdict PASS`.
+2. `texts`: the control line "control: each of the 9 old texts is in …/hooks", ten `ok:` lines, then `sg-texts: verdict PASS`.
 3. `hooks`: the control line, `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, since the user kept the prompt hook (2026-12-18).
 4. `sdk-noop`: outcome 0, and no `agent-sdk-*` entry left.
 5. `stop-gate`: skip reason 50, and no SDK install started.
 
-The control after them ends otherwise: nine `ok:` lines and one WRONG, "…hooks.json equals upstream's with the new texts and the prompt hook choice 30", then `sg-texts: verdict FAIL`, FAIL, and `as expected`. So `texts` reads the limit the built plugin has, not only that it has one.
+The control after them ends otherwise: the same control line, nine `ok:` lines and one WRONG, "…hooks.json equals upstream's with the new texts and the prompt hook choice 30", then `sg-texts: verdict FAIL`, FAIL, and `as expected`. So `texts` reads the limit the built plugin has, not only that it has one.
 
 The hook Python these checks use is the one the system configures (`$A.hookPython`, read by evaluation). It is not taken from the same place as the test's of Task 9b (dothome's locked `nixpkgs.legacyPackages`) or as `p2-hook-python` (dothome's own home configuration); the three are probably the same store path, and nothing here relies on that. Checking the configured one is enough: `hooks` shows that every hook of the built plugin runs under it and imports claude-agent-sdk 0.2.180 from it, `sdk-noop` that ensure_agent_sdk.py finds the SDK there and installs nothing, and `stop-gate` that the Stop hook stops at its switch under it. The test of Task 9b checks the patch, which writes this Python's path into the launcher and does not otherwise depend on it.
 
