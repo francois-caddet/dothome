@@ -3,9 +3,10 @@
 # (.in_use, __pycache__) ignored.
 #
 #   compare-plugins.sh tree LINKED REFERENCE [--patched RELPATH UPSTREAM_FILE]...
-#     One plugin. A --patched file is not compared with REFERENCE's copy: line 1 of LINKED's copy must be exactly
-#     "#!/usr/bin/env bash", line 1 of UPSTREAM_FILE exactly "#!/bin/bash", every later line identical, and the
-#     executable bit of LINKED's copy equal to UPSTREAM_FILE's (huggingface-skills' patched file is not executable).
+#     One plugin. A --patched file is not compared with REFERENCE's copy: line 1 of UPSTREAM_FILE must be exactly
+#     "#!/bin/bash" or "#!/bin/sh" (any other line 1 is COULD NOT RUN), and line 1 of LINKED's copy exactly
+#     "#!/usr/bin/env bash" or "#!/usr/bin/env sh" respectively; every later line identical, and the executable bit of
+#     LINKED's copy equal to UPSTREAM_FILE's (phase 1's huggingface-skills copy patched a file that is not executable).
 #
 #   compare-plugins.sh linked --linked-root DIR --cache-root DIR [--exclude-cache NAME]...
 #                             [--patched NAME RELPATH UPSTREAM_FILE]... NAME|@FILE...
@@ -54,7 +55,7 @@ cmd_tree() {
   LC_ALL=C comm -13 "$WORK/linked" "$WORK/ref" >"$WORK/only-ref"
   LC_ALL=C comm -12 "$WORK/linked" "$WORK/ref" >"$WORK/both"
   list_broken_links "$linked" >"$WORK/broken"
-  local diffs=0 compared=0 p up first
+  local diffs=0 compared=0 p up upfirst want first
   while IFS= read -r p; do echo "only in linked: $p"; diffs=$((diffs + 1)); done <"$WORK/only-linked"
   while IFS= read -r p; do echo "only in reference: $p"; diffs=$((diffs + 1)); done <"$WORK/only-ref"
   while IFS= read -r p; do echo "broken link in linked: $p"; diffs=$((diffs + 1)); done <"$WORK/broken"
@@ -70,15 +71,20 @@ cmd_tree() {
   for p in "${!patched[@]}"; do
     up=${patched[$p]}
     [ -r "$up" ] || could_not_run "cannot read the upstream file $up"
-    [ "$(head -n 1 "$up")" = '#!/bin/bash' ] || could_not_run "line 1 of the upstream file $up is not exactly #!/bin/bash"
+    upfirst=$(head -n 1 "$up")
+    case $upfirst in
+      '#!/bin/bash') want='#!/usr/bin/env bash' ;;
+      '#!/bin/sh') want='#!/usr/bin/env sh' ;;
+      *) could_not_run "line 1 of the upstream file $up is neither #!/bin/bash nor #!/bin/sh (it is: $(printf '%q' "$upfirst"))" ;;
+    esac
     if [ ! -f "$linked/$p" ]; then echo "patched file missing in linked: $p"; diffs=$((diffs + 1)); continue; fi
     [ -r "$linked/$p" ] || could_not_run "cannot read the linked file $linked/$p"
     compared=$((compared + 1))
     # head is assigned before its test: set -e stops the script when head fails, while inside the test a failed head
     # would give an empty line 1, read as a difference.
     first=$(head -n 1 "$linked/$p")
-    if [ "$first" != '#!/usr/bin/env bash' ]; then
-      echo "line 1 of $p is not exactly #!/usr/bin/env bash"
+    if [ "$first" != "$want" ]; then
+      echo "line 1 of $p is not exactly $want"
       diffs=$((diffs + 1))
     fi
     # Each tail writes to a file with its own status check, so a tail that fails is COULD NOT RUN, never "differs".
