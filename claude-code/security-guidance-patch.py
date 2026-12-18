@@ -22,7 +22,9 @@ being a link, or patched texts that still hold an old text or whose rewakeMessag
 stop the build with a "security-guidance: ..." message (exit 1), so an upstream change cannot leave an old
 instruction, another Python or the end-of-turn review in place. Outside the rewritten blocks, the three Python files
 keep upstream's bytes; hooks.json is read as JSON and written again by json.dumps (CRLF line ends there are not
-refused, and are not kept), and sg-python.sh is replaced whole. The written files are read back and checked again.
+refused, and are not kept), and sg-python.sh is replaced whole. Once all five are written, each is read back and must
+hold, byte for byte, the text written for it (a write that landed on another of the five, through a hard link, is
+refused, after the writes).
 Tested by scripts/test-security-guidance-patch.sh.
 """
 import json
@@ -171,7 +173,7 @@ def check_other_files(hooks, written):
 
 def check_patched(texts):
     """No old text left in the patched texts, and the rewakeMessage values 6 times the new text: run on the texts
-    before they are written, and again on the files read back after."""
+    before they are written."""
     for name, text in texts.items():
         left = [o for o in OLD_FRAGMENTS if o in text]
         if left:
@@ -270,15 +272,15 @@ def main():
     texts["sg-python.sh"] = LAUNCHER.replace("@CLAUDE@", claude).replace("@PYTHON@", python)
     check_patched(texts)
 
-    # The writes, and a last look at what was written.
+    # The writes, then each file read back once all five are written, so that a write that landed on another of the
+    # five (a hard link) is seen: every file must hold, byte for byte, the text written for it.
     for name, text in texts.items():
         with open(os.path.join(hooks, name), "w", encoding="utf-8", newline="") as f:
             f.write(text)
-    written = {}
-    for name in texts:
-        with open(os.path.join(hooks, name), encoding="utf-8", newline="") as f:
-            written[name] = f.read()
-    check_patched(written)
+    for name, text in texts.items():
+        with open(os.path.join(hooks, name), "rb") as f:
+            if f.read() != text.encode("utf-8"):
+                stop("hooks/%s does not hold what was written" % name)
     print("security-guidance: patched %s (prompt hook: %s)" % (plugin, choice))
 
 
