@@ -26,7 +26,11 @@ left to the lead of this work ("I let you decide") marked as such; and what foll
 the plan's check against it: step 2 item 5 records plugin-guard from the commit session's debug log, since the inner
 reviewer's transcript cannot show it (the user's decision), and says what trials showed that day: the inner reviewer,
 as security-guidance starts it, is expected to load none of the linked plugins. Approved by the user on 2026-12-17
-(`66d6da5`).
+(`66d6da5`). Amended on 2026-12-18, at the report of the phase 2 plan's Task 8, as the user decided that day: facts
+15 and 16 as read at the revisions locked on 2026-12-18; in decision 8, the files its derivation patches (huggingface-
+skills' file is gone; superpowers' `hooks/session-start` now starts with `#!/bin/sh`), `hooks/run-hook.cmd` reviewed
+and pinned again, and the hook keys `shell` and `powershell`; and in step 2 item 3, the prompt hook's time limit.
+Awaiting the user's approval.
 
 ## Problem
 
@@ -127,8 +131,9 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
 13. home-manager's settings merge keeps no lasting backup: its snapshot is deleted when the merge ends
     (`modules/lib/generators.nix`, `mkImpureConfigMerger`).
 14. nixpkgs `c555305` has Claude Code 2.1.332; the sadjow flake has 2.1.337.
-15. security-guidance at `claude-plugins-official` `c976f697` (the head on 2026-12-13; read 2026-12-13, from its
-    `README.md` and `hooks/`):
+15. security-guidance at `claude-plugins-official` `03ee161f` (the revision locked on 2026-12-18), from its
+    `README.md` and `hooks/`. First read at `c976f697` (the head on 2026-12-13) on 2026-12-13, read again at
+    `03ee161f` on 2026-12-18; the line numbers below are those of `03ee161f`:
     - It has four checks:
       - pattern warnings when Claude edits or writes a file;
       - a model review of the diff each time Claude finishes a turn (the Stop hook);
@@ -140,15 +145,19 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - Every hook starts through `hooks/sg-python.sh`, which runs the first working interpreter among `python3.13` down
       to `python3.10`, then `python3`.
     - `ensure_agent_sdk.py` installs the SDK. It does nothing when `claude_agent_sdk` imports in that interpreter
-      (`_sdk_on_syspath`, checked before any install). Otherwise it creates a virtualenv and installs the latest SDK
-      there with pip. The virtualenv goes in the plugin's data folder when Claude Code gives one
-      (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`), otherwise in
-      `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the `@skills-dir` copy a
-      data folder is not verified. Two hooks start it:
+      (`_sdk_on_syspath`, checked before any install), and, since `03ee161f`, when no review can run: no credential,
+      cloud provider or gateway sign-in (`SKIP_NO_CREDENTIALS`, `ensure_agent_sdk.py` line 113). Otherwise it
+      creates a virtualenv and installs the latest SDK there with pip. The virtualenv goes in the plugin's data
+      folder when Claude Code gives one (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`),
+      otherwise in `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the
+      `@skills-dir` copy a data folder is not verified. Two hooks start it:
       - the SessionStart hook, in the background of the session;
       - every PostToolUse hook, through `_maybe_bootstrap_agent_sdk_async` (`security_reminder_hook.py` lines
-        3832-3871, called at line 3924). When the SDK does not import, this starts it detached, in a session of its
-        own, at most once every 5 minutes. It is not limited to remote setups.
+        3839-3887, called at line 3940). When the SDK does not import, this starts it detached, in a session of its
+        own: at most once every 5 minutes when the session is known to be able to run a review, once per session
+        when that is not known yet, and never when it is known that no review can run (`llm.known_to_review`,
+        lines 3937-3940). At `c976f697` it ran at most once every 5 minutes, whatever the credentials. It is not
+        limited to remote setups.
     - `ENABLE_STOP_REVIEW=0` alone does not stop that install: only turning off all model reviews does
       (`llm_reviews_switched_off` in `hooks/_base.py`).
     - The UserPromptSubmit hook is marked `"holdsTools": true`. Upstream, that lets the prompt go to the model without
@@ -157,13 +166,17 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       official set, which does not include `skills-dir`. This was read in the program, not run. In the copy
       home-manager links, the hook would therefore make each prompt wait:
       - It starts Python and takes a git snapshot of the repository (`handle_user_prompt_submit`,
-        `security_reminder_hook.py` lines 907-940). With `ENABLE_STOP_REVIEW=0`, only the turn baseline is taken.
-      - The baseline is also read by the pattern warnings on Write, to skip patterns a file held before the turn
-        (lines 4029-4043).
-      - The plugin's own comment puts a worktree walk at 2-5 s in a very large repository. Not measured here.
+        `security_reminder_hook.py` lines 914-947). With `ENABLE_STOP_REVIEW=0`, only the turn baseline is taken.
+      - The baseline is also read by the pattern warnings on Write, to skip patterns a file held before the turn,
+        except `github_actions_workflow`, which is warned about every time (lines 4045-4059; at `c976f697`, every
+        path rule was excepted instead).
+      - The plugin's own comment puts a worktree walk at 2-5 s in a very large repository (line 952). Measured on
+        2026-12-18 on copies of the user's three largest work trees (the phase 2 plan's Task 7a): about 0.19 to
+        0.25 s a prompt once git's index is refreshed, 0.63 s in a fresh copy of nixpkgs before that, and 1.5 s
+        once.
       - The background wake-up (`asyncRewake`) has no such plugin gate.
     - The commit reviewer's `claude`: the plugin first tries `SG_AGENTIC_CLI_PATH`, `CLAUDE_CODE_EXECPATH` and fixed
-      paths such as `~/.local/bin/claude` (`_user_cli_path`, `llm.py` lines 1012-1036). Only then does the SDK search
+      paths such as `~/.local/bin/claude` (`_user_cli_path`, `llm.py` lines 1012-1038). Only then does the SDK search
       `PATH`.
     - The plugin writes a debug log to `~/.claude/security/log.txt`. Its hooks report usage numbers in their output,
       which Claude Code may add to its telemetry.
@@ -173,25 +186,27 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
         - the `rewakeMessage` of its hooks in `hooks/hooks.json`: "address or acknowledge the findings below, then
           continue". It appears five times for commit, push and `gt`, and once for Stop;
         - the findings preamble, "Address each, or briefly note why it doesn't apply", in `_format_vulns_guidance` in
-          `hooks/llm.py` (line 1795). Both review paths and the hook's commit and push paths use it;
+          `hooks/llm.py` (line 1820). Both review paths and the hook's commit and push paths use it;
         - `CONTINUATION_SUFFIX` (`security_reminder_hook.py` lines 228-233): "After addressing or acknowledging this
           finding, continue with the user's original request". It is appended to every commit and push finding.
         - Others are reached only by the end-of-turn review: `NO_EDIT_RECORD_NOTE` (lines 241-249) and the Stop
           `rewakeMessage`.
-        - `format_findings` in `hooks/review_api.py` (lines 387-393) holds the same preamble, but no hook calls it.
+        - `format_findings` in `hooks/review_api.py` (lines 389-395) holds the same preamble, but no hook calls it.
       - The per-finding suggestions:
-        - a "Suggested fix" line under each finding, written by the reviewer model itself (`llm.py` line 1803);
+        - a "Suggested fix" line under each finding, written by the reviewer model itself (`llm.py` line 1829);
         - for live keys, the plugin's own fix texts (`key_scan.py` lines 335-345). If the commit is not pushed, they
           say to amend it, or to take the key out with a fixup commit and a rebase.
-      - About 48 pattern-warning reminders, sent while Claude edits a file, for example "Use AES-256-GCM.".
+      - About 48 pattern-warning reminders, sent while Claude edits a file, for example "Use AES-256-GCM." (counted
+        at `c976f697`, not counted again).
     - A commit review races a single-request review that starts after 180 s (`security_reminder_hook.py` lines
-      1696-1790).
+      1703-1797).
 16. nixpkgs `c555305` has `python3Packages.claude-agent-sdk` 0.2.180:
     - It is there for Python 3.12 to 3.15; 3.11 refuses it. `python3` there is 3.14.10, so `python3Packages` means
       3.14.
     - It is built from Anthropic's source tag. The 3.13 and 3.14 builds are in cache.nixos.org; the 3.12 and 3.15
       builds are not.
-    - Upstream's latest is 0.2.192; nixpkgs master on 2026-12-13 also has 0.2.180.
+    - Upstream's latest was 0.2.192 on 2026-12-13 and is 0.2.199 on 2026-12-18; nixpkgs master on 2026-12-13 also
+      had 0.2.180.
     - Built from source, it has no bundled `claude` (its `_bundled` folder holds only a `.gitignore`). When the plugin
       passes no path (fact 15), the SDK runs the `claude` found on `PATH` (`_find_cli` in `subprocess_cli.py`).
     - Every name the plugin imports from the SDK exists in 0.2.180. This was read, not run.
@@ -258,9 +273,22 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    - When a command's first word, quotes aside, is a file of the plugin, that file must have a `#!/usr/bin/env`
      line 1, or be named as one without a `#!` line. Today only superpowers' `hooks/run-hook.cmd` (fact 17) is named,
      exempted by name and pinned by its sha256: if upstream changes it, the build fails and the user decides, as for
-     the 13 files' line 1. The check does not parse its body.
+     the 13 files' line 1. The check does not parse its body. It changed at the revision locked on 2026-12-18 (its
+     sha256 is now `3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4`): its Unix part now picks a
+     shell, `$BASH`, else `bash`, `zsh` or `sh` by name, else `/bin/sh` by its path, and runs the named script
+     through it. The user decided on 2026-12-18 to have its new body reviewed against this decision and to pin it
+     again.
+   - A command hook's `shell` key, which Claude Code 2.1.337 knows and which picks the shell that runs the command,
+     must name a shell by its name, not by a path. Its `powershell` key, the same command for Windows, is not in
+     Claude Code 2.1.337's schema: it is accepted as a key that never runs here only if Claude Code 2.1.337 ignores
+     it, which the phase 2 plan reads in the program first; otherwise the user decides again. Both keys came with
+     superpowers' SessionStart hook at the revision locked on 2026-12-18 (`"shell": "bash"`); decided by the user on
+     2026-12-18.
    - Where upstream breaks the rule, a derivation rewrites line 1 of the files it names from exactly `#!/bin/bash` to
-     `#!/usr/bin/env bash`; today these are fact 17's 13 files.
+     `#!/usr/bin/env bash`, or from exactly `#!/bin/sh` to `#!/usr/bin/env sh`. At phase 1's revisions these were
+     fact 17's 13 files. From the revisions locked on 2026-12-18 (the user's decisions of that day): ralph-loop's 2
+     and plugin-dev's 10, unchanged, and superpowers' `hooks/session-start`, whose line 1 is now `#!/bin/sh` (it was
+     `#!/usr/bin/env bash`). huggingface-skills' file is gone with its skill, so huggingface-skills has none.
    - The home configuration does not build if a declared plugin breaks the rule: a named file whose line 1 is not
      exactly `#!/bin/bash`, or any other file or command that breaks it, such as a new script an update brings. The
      message names the file, and the user decides.
@@ -636,7 +664,8 @@ everything built after it are checked under them.
      found exactly as expected, matched in its source form: the `review_api.py` preamble and `CONTINUATION_SUFFIX`
      are each split over adjacent string literals. In `hooks/hooks.json`, every `rewakeMessage` must equal the new
      text after the patch.
-   - The UserPromptSubmit hook is kept, dropped or given a time limit, as the user chose at item 2.
+   - The UserPromptSubmit hook is kept, dropped or given a time limit, as the user chose at item 2. The user chose on
+     2026-12-18 to keep it with a time limit of 5 seconds.
    - The derivation fails if the upstream files no longer have the shape the patch expects, so an upstream change
      cannot leave a hook running another Python, the end-of-turn review back on, or an old instruction in place.
    - How the patch reaches every hook is settled in the plan.
