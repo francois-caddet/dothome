@@ -142,12 +142,17 @@ def hook_list(data):
 
 def check_other_files(hooks, written):
     """Stop when a file under HOOKS other than the WRITTEN ones holds one of OLD_FRAGMENTS. Each is read as bytes, so
-    none can fail to decode; a folder that cannot be listed, or a file that cannot be read, stops too, never skipped.
-    Only hooks/ is read: tests/, which no hook loads, holds an old text as a test fixture."""
+    none can fail to decode; a folder that cannot be listed, a file that cannot be read, or a link to a folder (which
+    os.walk does not enter, and Python imports through) stops too, never skipped. Only hooks/ is read: tests/, which no
+    hook loads, holds an old text as a test fixture."""
     def unlisted(e):
         stop("hooks/%s cannot be listed (%s)" % (os.path.relpath(e.filename, hooks), e.strerror))
     for root, dirs, files in os.walk(hooks, onerror=unlisted):
         dirs.sort()
+        for d in dirs:
+            if os.path.islink(os.path.join(root, d)):
+                stop("hooks/%s is a link to a folder, which the patch does not read"
+                     % os.path.relpath(os.path.join(root, d), hooks))
         for f in sorted(files):
             rel = os.path.relpath(os.path.join(root, f), hooks)
             if rel in written:
@@ -178,6 +183,8 @@ def main():
                 texts[name] = f.read()
         except OSError as e:
             stop("hooks/%s cannot be read (%s)" % (name, e.strerror))
+        except ValueError as e:  # UnicodeDecodeError
+            stop("hooks/%s is not UTF-8 text (%s)" % (name, e))
 
     # Every check first: nothing is written until all have passed.
     for name, what, old, new in EDITS:
