@@ -10,7 +10,8 @@
 #     target, .cache, .direnv, .cargo, .rustup, .local, .npm and .claude are left out: build outputs, caches and tools'
 #     own clones. Skipped, each with a line that says why: a .git that is not the top of a work tree; a work tree git
 #     cannot list, cannot size at HEAD (a partial clone that lacks blobs, for one) or whose origin it cannot read; a
-#     folder whose name holds a control character, which a line of OUT cannot carry. When find cannot read a folder,
+#     folder whose name holds a control character (a UTF-8 C1 one too, whatever the locale), which a line of OUT
+#     cannot carry. When find cannot read a folder,
 #     a note gives find's own lines. OUT must not exist.
 #   time-prompt-hook.sh copy SOURCE DEST [--factor N]
 #     DEST becomes a copy of the work tree SOURCE as the hook sees it: a clone that holds its own copy of SOURCE's
@@ -56,8 +57,12 @@ INDEX_SETTINGS=(core.fsmonitor core.untrackedCache feature.manyFiles core.splitI
 # that no program a repository's configuration names is run.
 git_src() { git -c core.fsmonitor=false "$@"; }
 
+# has_ctrl TEXT: TEXT holds a control character: an ASCII one, or a UTF-8 C1 one (c2 80 to c2 9f), which [[:cntrl:]]
+# does not see in the C locale.
+has_ctrl() { [[ $1 == *[[:cntrl:]]* ]] || [[ $1 == *$'\302'[$'\200'-$'\237']* ]]; }
+
 # q TEXT: TEXT, or, when it holds a control character, TEXT as bash quotes it ($'...'), so none is printed raw.
-q() { if [[ $1 == *[[:cntrl:]]* ]]; then printf '%q' "$1"; else printf '%s' "$1"; fi; }
+q() { if has_ctrl "$1"; then printf '%q' "$1"; else printf '%s' "$1"; fi; }
 
 # show: the lines of stdin, indented, each control character written "?", a UTF-8 C1 control (c2 80 to c2 9f) too.
 show() { LC_ALL=C sed -e 's/[[:cntrl:]]/?/g' -e 's/\xc2[\x80-\x9f]/?/g' -e 's/^/    /'; }
@@ -121,7 +126,7 @@ cmd_census() {
   while IFS= read -r -d '' g; do
     top=${g%/.git}
     why=""
-    if [[ $top == *[[:cntrl:]]* ]]; then
+    if has_ctrl "$top"; then
       why="its name holds a control character, which a line of the record cannot carry"
     elif ! real=$(git_src -C "$top" rev-parse --show-toplevel 2>/dev/null); then
       why="git could not list it"
