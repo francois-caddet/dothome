@@ -148,8 +148,9 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
     - `ensure_agent_sdk.py` installs the SDK. It does nothing when `claude_agent_sdk` imports in that interpreter
       (`_sdk_on_syspath`, checked before any install). At `03ee161f` (not at `c976f697`) it also does nothing when
       no review can run (no credential, cloud provider or gateway sign-in) and no SDK is installed yet, unless the
-      PostToolUse hook started it, which passes `--review-can-run` (`SKIP_NO_CREDENTIALS`, `ensure_agent_sdk.py`
-      lines 113 and 1140; `security_reminder_hook.py` line 3882). Otherwise it creates a virtualenv and installs
+      PostToolUse hook started it for a session known to be able to run a review, which passes `--review-can-run`
+      (`SKIP_NO_CREDENTIALS`, `ensure_agent_sdk.py` lines 113 and 1140; `security_reminder_hook.py` lines 3882 and
+      3940). Otherwise it creates a virtualenv and installs
       the latest SDK there with pip. The virtualenv goes in the plugin's data folder when Claude Code gives one
       (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`), otherwise in
       `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the `@skills-dir` copy a
@@ -173,8 +174,8 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
       - The baseline is also read by the pattern warnings on Write, to skip patterns a file held before the turn,
         except `github_actions_workflow`, which the baseline never excuses (lines 4045-4059). At `c976f697` the same
         rule was excepted, as the only path rule: it then matched any edit of a workflow file by its path; at
-        `03ee161f` it matches only workflow text an outsider can set (`patterns.py` lines 125-128, and the new
-        `workflow_patterns.py`).
+        `03ee161f` it matches only workflow text that puts an outsider's text or code to use (`patterns.py` lines
+        125-128, and the new `workflow_patterns.py`).
       - The plugin's own comment puts a worktree walk at 2-5 s in a very large repository (line 952). Measured on
         2026-12-18 on copies of the user's three largest work trees (the phase 2 plan's Task 7a; the third a full
         checkout of a tree the user keeps sparse; the file cache's state not measured): about 0.19 to 0.25 s a
