@@ -153,13 +153,24 @@ let
     # Its stand-in ignores TERM, as Claude Code may, and prints the clean list after 5 s: only timeout's KILL, 1 s after
     # the limit of 1 s, ends it before that (status 137). A hook that does not give claude its own limit (a fixed 8 s,
     # or none) gets the clean list and prints nothing. 5 s lies between the KILL's 2 s, which a loaded machine may send
-    # late, and the declared limit, 8 s, which a hook that ignores its own limit gives claude.
-    slow = {
-      body = "trap '' TERM; ${pkgs.coreutils}/bin/sleep 5; exec ${pkgs.coreutils}/bin/cat ${listFile "slow" clean}";
-      limit = 1;
-      message = cannot + "`claude plugin list --json` ended with status 137 (124 or 137 when it took over 1 s)" + noCheck;
-      steady = null;
-    };
+    # late, and plugin-guard's declared limit (8 s), which a hook that ignores its own limit gives claude. The assert
+    # keeps it there: under a declared limit of 5 s or less, such a hook would end the stand-in itself, and with a
+    # status the case cannot tell from a right hook's (measured with 3 s), so the case would stop catching it.
+    slow =
+      let
+        limit = 1;
+        sleep = 5;
+      in
+      assert lib.assertMsg (sleep > limit + 1 && sleep < guard.limit) (
+        "slow: its stand-in sleeps ${toString sleep} s, which must be over ${toString (limit + 1)} s (its limit and "
+        + "timeout's 1 s before the KILL) and under ${toString guard.limit} s (plugin-guard's limit)"
+      );
+      {
+        body = "trap '' TERM; ${pkgs.coreutils}/bin/sleep ${toString sleep}; exec ${pkgs.coreutils}/bin/cat ${listFile "slow" clean}";
+        inherit limit;
+        message = cannot + "`claude plugin list --json` ended with status 137 (124 or 137 when it took over ${toString limit} s)" + noCheck;
+        steady = null;
+      };
     # One blank name, which passes the Nix assert (names != [ ]): the hook reads no name, says so, and runs no claude.
     blankNames = {
       names = [ "" ];

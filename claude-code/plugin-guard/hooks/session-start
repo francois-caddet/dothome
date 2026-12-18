@@ -12,7 +12,8 @@
 # (Claude Code installs TERM handlers), and the limit and that second stay below the hooks.json timeout (8 + 1 < 10),
 # so that the hook can say it ran out of time. timeout signals claude's process group, so a process claude starts in a
 # group of its own (setsid) is not ended, and if it keeps claude's output open, the $(...) below waits for it: 15 s
-# with `setsid sleep 15 &` in a stand-in (2026-12-17). With Claude Code 2.1.337 the hook took 0.13 s (Task 5b, step 10).
+# with `setsid sleep 15 &` in a stand-in (Task 5b, step 11's code quality review, 2026-12-17). With Claude Code
+# 2.1.337 the hook took 0.13 s (Task 5b, step 10).
 claude=@claude@ jq=@jq@ timeout=@timeout@ limit=@limit@
 here=${BASH_SOURCE[0]%/*}
 exec 2>/dev/null
