@@ -32,6 +32,9 @@ skills' file is gone; superpowers' `hooks/session-start` now starts with `#!/bin
 and pinned again, and the hook keys `shell` and `powershell`; and in step 2 item 3, the prompt hook's time limit.
 Approved by the user that day (`e6f1385`). Amended again the same day, after the plan's revision for it read three
 more places that start the SDK install at `03ee161f`: fact 15 lists them. Approved by the user that day (`7f9834e`).
+Amended a third time the same day, after the review of `hooks/run-hook.cmd`: decision 8 records what it found, the
+user's decision to accept it, and how Claude Code 2.1.337 uses a hook's `shell` and `powershell` keys. Awaiting the
+user's approval.
 
 ## Problem
 
@@ -289,13 +292,20 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
      sha256 is now `3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4`): its Unix part now picks a
      shell, `$BASH`, else `bash`, `zsh` or `sh` by name, else `/bin/sh` by its path, and runs the named script
      through it. The user decided on 2026-12-18 to have its new body reviewed against this decision and to pin it
-     again; if the review finds a break, the user decides before the pin.
-   - A command hook's `shell` key, which Claude Code 2.1.337 knows and which picks the shell that runs the command,
-     must name a shell by its name, not by a path. Its `powershell` key, the same command for Windows, is not in
-     Claude Code 2.1.337's schema: it is accepted as a key that never runs here only if Claude Code 2.1.337 ignores
-     it, which the phase 2 plan reads in the program first; otherwise the user decides again. Both keys came with
-     superpowers' SessionStart hook at the revision locked on 2026-12-18 (`"shell": "bash"`); decided by the user on
-     2026-12-18.
+     again; if the review finds a break, the user decides before the pin. The review, the same day, found a break by
+     the letter: Claude Code 2.1.337 runs every hook command on Linux through `/bin/sh -c`, `/bin/sh` here being bash,
+     so the file's first branch takes `$BASH`, which is `/bin/sh`, and starts `/bin/sh` again by that path to run the
+     script; its last branch names `/bin/sh` by its path too, and cannot be reached here. The user accepted it the
+     same day, since NixOS always provides `/bin/sh` (`environment.binsh`, linked at each activation), the program
+     Claude Code itself runs the hook with: the file is pinned with this body, unpatched, and the pin stops the build
+     if upstream changes it. A Claude Code that starts hooks otherwise is read when Claude Code itself is updated.
+   - A command hook's `shell` key, which Claude Code 2.1.337 knows, must name a shell by its name, not by a path. On
+     Linux, Claude Code 2.1.337 uses it only to choose between PowerShell (`powershell`) and the rest, which it runs
+     through `/bin/sh -c` whatever the value (read in the program on 2026-12-18). Its `powershell` key, the same
+     command for Windows, is not in Claude Code 2.1.337's schema, which drops it unread (read on 2026-12-18): it is
+     accepted as a key that never runs here, as the user decided it would be if Claude Code ignores it. Both keys
+     came with superpowers' SessionStart hook at the revision locked on 2026-12-18 (`"shell": "bash"`); decided by
+     the user on 2026-12-18.
    - Where upstream breaks the rule, a derivation rewrites line 1 of the files it names from exactly `#!/bin/bash` to
      `#!/usr/bin/env bash`, or from exactly `#!/bin/sh` to `#!/usr/bin/env sh`. Each named file has one expected
      line 1, named with it, and only that line is rewritten. At phase 1's revisions these were
