@@ -14,11 +14,11 @@
 **Goal:** The three plugin inputs, `superpowers`, `claude-plugins-official` and `huggingface-skills`, move to their upstream heads, and Claude Code stays at `1d5632bc` (2.1.337). What changes is read and reported to the user before anything is built, with the time security-guidance's prompt hook takes and the plugins' new or changed texts that contradict the user's `CLAUDE.md`. security-guidance becomes a patched derivation (design decision 12): no end-of-turn review, the SDK from Nix, and findings reported to the user, never fixed without the user's say. Before the update, dothome gets its own plugin, plugin-guard, whose SessionStart hook warns the user when Claude Code lists a plugin outside decision 8's check, and `scripts/check-plugin-list.sh steady` applies the same rule from a terminal (the user's decisions of 2026-12-16). At the end, a new session shows every skill, command and agent of the 14 upstream plugins under its name, and one commit review, started by the user, shows the patched plugin at work.
 
 **Architecture:**
-- In dothome, `flake.lock` changes, by one `nix flake update` of the three inputs, `claude-code.nix` changes, and so does `claude-code/plugins.nix`, the file of the plugins it declares. First, Task 5a adds home-manager assertions to `claude-code.nix`: the build refuses anything declared through `programs.claude-code` that Claude Code would load or run outside decision 8's check, a plugin, an MCP or LSP server, a skill, a hook, an agent, a command, an output style, a rule, a marketplace, or a key of its settings that runs a command (the user's decisions of 2026-12-16), and an undo of this phase keeps them. Then Task 5b adds dothome's own plugin, plugin-guard, the 15th of `claude-code/plugins.nix`: its SessionStart hook warns, at each session start, when Claude Code lists a plugin outside decision 8's check, or when one of dothome's plugins is not loaded (the user's decisions of 2026-12-16), and an undo of this phase keeps it too (the lead of this work's decision of 2026-12-16, under the user's delegation). Then security-guidance becomes a derivation, `claude-code/security-guidance.nix`, a copy of the upstream folder patched by `claude-code/security-guidance-patch.py` (design decision 12), which Task 9c puts in `claude-code/plugins.nix`. Like every other plugin since phase 1's Task 7b, it goes through decision 8's check, and three plugins are copies whose listed files get line 1 `#!/usr/bin/env bash` (spec fact 17). Task 7 reads line 1 of those 13 files, and runs that check, on the new revisions. A break fails the build by design (spec step 2 item 2), so Task 8 asks the user about each one, and Task 9 then waits until this plan is revised for the user's decisions.
+- In dothome, `flake.lock` changes, by one `nix flake update` of the three inputs, `claude-code.nix` changes, and so does `claude-code/plugins.nix`, the file of the plugins it declares. First, Task 5a adds home-manager assertions to `claude-code.nix`: the build refuses anything declared through `programs.claude-code` that Claude Code would load or run outside decision 8's check, a plugin, an MCP or LSP server, a skill, a hook, an agent, a command, an output style, a rule, a marketplace, or a key of its settings that runs a command (the user's decisions of 2026-12-16), and an undo of this phase keeps them. Then Task 5b adds dothome's own plugin, plugin-guard, the 15th of `claude-code/plugins.nix`: its SessionStart hook warns, at each session start, when Claude Code lists a plugin outside decision 8's check, or when one of dothome's plugins is not loaded (the user's decisions of 2026-12-16), and an undo of this phase keeps it too (the lead of this work's decision of 2026-12-16, under the user's delegation). Then security-guidance becomes a derivation, `claude-code/security-guidance.nix`, a copy of the upstream folder patched by `claude-code/security-guidance-patch.py` (design decision 12), which Task 9c puts in `claude-code/plugins.nix`. Like every other plugin since phase 1's Task 7b, it goes through decision 8's check. Phase 1 made three of the plugins copies whose listed files get line 1 `#!/usr/bin/env bash` (spec fact 17). Task 7 read line 1 of those 13 files, and ran that check, on the new revisions; it found breaks (fact 5), which fail the build by design (spec step 2 item 2), so Task 8 asked the user, and this plan was revised for the user's decisions of 2026-12-18 (the spec amendment of that day). Task 9 puts Task 6's saved lock back, has superpowers' changed `hooks/run-hook.cmd` reviewed against decision 8, and commits the lock. Task 9.1 names each patched file with its own line 1, makes superpowers a copy whose `hooks/session-start` gets `#!/usr/bin/env sh`, and takes huggingface-skills as it is (its listed file is gone). Task 9.2 teaches decision 8's check a command hook's `shell` and `powershell` keys, and pins the reviewed `hooks/run-hook.cmd` again.
 - The plugin folders before and after are fetched by revision with `builtins.fetchTree`, and their NAR hash is checked against the lock. They are listed in "map" files, one `NAME FOLDER` line per plugin. Every reading and comparison works from a map. None uses the marketplace cache, which phase 1 uninstalled.
 - There are three new check scripts and three extensions of phase 1 scripts for the update. security-guidance adds a timing script, two check scripts with two helpers, and the derivation's test. Task 5a adds the test of the module's assertions, and Task 5b plugin-guard's test and the mode `steady` of `scripts/check-plugin-list.sh`. Each check has three outcomes, and each is run red, or against a planted defect, before anything relies on it.
 - `/etc/nixos/flake.lock` gets `nix flake update home-fcaddet` after a backup, in one pkexec prompt. The user switches.
-- Model calls: the session that runs this plan calls the model through its own subagents, the three readers of Task 7, step 9 (the user's choice) and rule 12's reviewers after each task. No other model session is started, except three: the new session before the update, in Task 5, step 3 (one short request: "Reply with the single word OK."); the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers); and the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
+- Model calls: the session that runs this plan calls the model through its own subagents, the three readers of Task 7, step 9 (the user's choice), rule 12's reviewers after each task, and the reviewer of superpowers' `hooks/run-hook.cmd` in Task 9, step 2 (the user's decision of 2026-12-18). No other model session is started, except three: the new session before the update, in Task 5, step 3 (one short request: "Reply with the single word OK."); the first new session after the switch, in Task 14, step 3 (two short requests: it writes one file in a scratch folder, then answers); and the session the user starts in Task 14, step 5, after being asked, which runs the one paid commit review.
 
 **Tech stack:**
 - Nix 2.36: `builtins.fetchTree` (through `nix eval --impure`), `nix flake update`, and `runCommand` for the security-guidance derivation.
@@ -30,6 +30,7 @@
 
 Spec: `docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md` at `9b7928c`, section "Step 2: the latest plugin versions", with facts 15 to 17, decisions 8 and 12 to 14, and step 2 item 2's report of the texts that contradict the user's `CLAUDE.md`. `bc30d5f` holds the amendment the user approved on 2026-12-14: in step 2 item 2, which rules the texts are compared with, what is read whole and who reads; in step 2 item 5, the debug log entries where the commit review's metrics are read. `d1ff7ba` records the amendment the user approved on 2026-12-15 (`c455c09`): decision 8 covers every declared plugin (fact 17), and step 2 item 2's report also says whether the 13 files of fact 17 still start with `#!/bin/bash`, and lists every file or command of the new revisions that breaks decision 8 ("The build fails on either, by design; the report lists them, and the user decides"). The amendment approved between the two (`8cb21bf`) changed nothing in step 2. `4056866` holds the amendment of 2026-12-16 (`31d3c45`, with the review fixes and rewraps of `d36665d`, `51d39ec`, `6cc5dcd` and `4056866`), which the user approved that day: decision 8's known limits and the rule that comes with them; decision 13, the build's refusal of whatever `programs.claude-code` would add outside decision 8's check; decision 14, plugin-guard, and no managed settings; step 2's preamble, which puts the assertions and plugin-guard before item 1, the known limits listed in item 2's report, `check-plugin-list.sh steady` and plugin-guard's hook timed in the user's home in item 4, and the 15 linked plugins of item 5; step 3 item 2's two decisions that stand in serena's way (decision 8's rule and decision 13), and serena's plugin in plugin-guard's names; an undo that keeps the assertions and plugin-guard; and, out of scope, Claude Code's managed settings, with decision 13's keys read again before a Claude Code update. `9b7928c` records the amendment the user approved on 2026-12-17 (`66d6da5`): step 2 item 5, amended on 2026-12-16 by the user's decision after this plan's check against `4056866` (`b0ae4d1`, with the spec review fixes of `70a8b1d`, `496683c` and `514f2e3`; `f62cef0`, which says what trials showed that day; and `66d6da5`, the spec review fixes of `f62cef0`). security-guidance starts the inner reviewer with no setting sources and only the tools Read, Grep and Glob. In trials with Claude Code 2.1.337, a session started that way loaded none of the plugins in `~/.claude/skills`, and with those tools alone the plugins loaded but the transcript held no skill or agent listing. So the inner reviewer is expected to load none of the 15 linked plugins, and its transcript could name none by their skills, commands or agents even if they loaded. What its transcripts show is recorded all the same: the plugins their listings name (`PLUGIN:NAME`), and the command of each SessionStart hook entry, each "none" when there is none; the debug log, which could tell, is not written for the inner reviewer. plugin-guard is recorded from the commit session itself, which loads it as a normal session does: that session's own debug log has the message "Hooks: SessionStart:startup [COMMAND] (plugin ID) END" for each hook that ends, whatever the END (fact 11; an END other than "finished with status N" is read in the program, not run), and so says that the session loaded it, and how each start of its hook ended. Task 5a comes from decision 13, the user's decisions of 2026-12-16: home-manager assertions in `claude-code.nix` make the build enforce the rule the module stated only as a comment, no plugin, MCP server, LSP server or skill through `programs.claude-code` beyond the plugins through decision 8's check, extended to every option of `programs.claude-code` that links or starts something and to the keys of its settings that run a command; and an undo keeps them, the user's decision too. Task 5b comes from decision 14, the user's decisions of 2026-12-16 too: a 15th plugin, plugin-guard, and the mode `steady`; there is no change of `/etc/nixos`. Two parts are the lead of this work's decision of 2026-12-16, under the user's delegation ("I let you decide"), and the spec marks them as such: plugin-guard is the one exception to the rule of 2026-12-15 (decision 8's rule and decision 14), and an undo keeps it (the spec's undo). "Spec conflicts" says how the amendment settles the two conflicts this plan named before it.
 Phase 1 plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins.md`, with the edits of "Phase 1 revision 34" and its addendum, of "Phase 1 revision 35" and its addendum, of "Phase 1 revision 36", of "Phase 1 revision 37" and its addendum, of "Phase 1 revision 38", of "Phase 1 revision 39", of "Phase 1 revision 40", of "Phase 1 revision 41" and its addendum, of "Phase 1 revision 42", of "Phase 1 revision 43", of "Phase 1 revision 44", of "Phase 1 revision 45", and of "Phase 1 revision 46" (2026-12-15). Its Task 7b gives what this plan runs again on the new revisions: the line-1 patch of the 13 files of spec fact 17, with its test `scripts/test-plugin-patch.sh`; decision 8's check, `claude-code/check-plugin-programs.sh NAME DIR`, with its test `scripts/test-plugin-programs.sh`; and the rule of `compare-plugins.sh` that a patched file keeps its upstream executable bit. Its Task 9 gives `$M/reference/patched-files.txt`, the 13 files as `NAME RELPATH` lines, and `scripts/test-plugin-script.sh`. The check has two kinds of finding lines: a break of decision 8, and a case it does not read, worded `not handled by this check yet` and "not a defect of the plugin" (phase 1, Task 7b; the user's decision of 2026-12-15).
+Spec amendment of 2026-12-18: at Task 8's report, the user decided on what Task 7 found at the new revisions. The spec records it in `e89a51a`, revised in `d7e44cb`, `f595dce` and `e6f1385`, which the user approved that day (`e6f1385`; the approval is recorded at `32a6acd`). It amends facts 15 and 16 (security-guidance at `03ee161f`); decision 8 (the files the derivations patch, each with its expected line 1: ralph-loop's 2 and plugin-dev's 10 with `#!/bin/bash`, superpowers' `hooks/session-start` with `#!/bin/sh`, huggingface-skills with none; `hooks/run-hook.cmd` reviewed, then pinned again; a command hook's `shell` key names a shell by its name, not by a path; its `powershell` key accepted only if Claude Code 2.1.337 ignores it); step 2 item 3 (the prompt hook kept, with a time limit of 5 seconds); and step 2 item 4 (the superpowers copy's refusals, and the `shell` rule, seen failing). From Task 9 on, this plan follows the spec at `32a6acd`; Tasks 0 to 8 are the record of what was done before it.
 Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code-plugins-phase-2.md`.
 
 ---
@@ -48,7 +49,9 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 | 2. The prompt hook's time, on copies of the largest repositories | 7a |
 | 2. The report, and the user's choice for the prompt hook | 8 (GATE) |
 | 3. security-guidance as a derivation | 9a, 9b, 9c |
-| 4. The same build checks | 9, 10 |
+| 4. The same build checks | 9, 9.1, 9.2, 10 |
+| 4. At the revisions locked on 2026-12-18: the copies ralph-loop, plugin-dev and superpowers, huggingface-skills as it is, the superpowers copy's refusals seen red | 9.1 |
+| 4. Decision 8 at those revisions: `hooks/run-hook.cmd` reviewed, then pinned again; a hook's `shell` key, its rule seen failing on a planted path; the `powershell` key accepted | 9 (step 2), 9.2 |
 | 4. Push, after asking | 11 (GATE) |
 | 4. `nix flake update home-fcaddet` | 12 (GATE) |
 | 4. The user's switch | 13 (GATE) |
@@ -63,8 +66,9 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 - The check scripts are written, controlled and committed in Tasks 1 to 5, before the lock changes, so each one runs red, or against a planted defect, first.
 - Task 5a adds the module's assertions (the user's decisions of 2026-12-16) before Task 6, so that the update, and every evaluation and build after it, runs under them. They change no derivation (Task 5a, step 6), and an undo keeps them at every stage: its reverts leave out the commits that end with the line `Phase-2-undo: keep` ("Undo, by stage").
 - Task 5b adds plugin-guard (the user's decisions of 2026-12-16) after Task 5a, so that the assertions hold it, and before Task 6, so that the update, and every evaluation and build after it, hold it; Task 8 is still where the work stops for the user's choice. Its two commits carry the line `Phase-2-undo: keep`, as Task 5a's do: an undo keeps plugin-guard ("Undo, by stage").
-- Task 6 changes the lock, but Task 9 commits it, after the user's choice at Task 8. Until then, `git checkout -- flake.lock` undoes it.
+- Task 6 changes the lock, but Task 9 commits it, after the user's decisions at Task 8. Task 8, step 2b saved Task 6's lock as `$P2/dothome-flake.lock.task6`, with its sha256, and put the committed lock back while this plan was revised; Task 9, step 1 puts the saved lock back, checked against its sha256 and against `heads.txt`, and nothing is locked again. Until Task 9's commit, `git checkout -- flake.lock` undoes it.
 - Task 7a commits its timing script while the lock is still uncommitted; it stages that script's path only.
+- Tasks 9.1 and 9.2 come right after the lock commit and before Task 9a: they carry the user's decisions of 2026-12-18 on decision 8 (the spec amendment above). From the lock commit to Task 9.2's commit of decision 8's check, the configuration does not build, by design: huggingface-skills' copy refuses its missing file until Task 9.1's code commit, and decision 8's check refuses superpowers until Task 9.2's. Nothing is built from the configuration in between: Task 9.1's patch test builds the three copies alone, and Task 9.2's green, decision 8's check test, is the first build of the 15 plugins through the check at the new revisions. Their log labels start with "item 4 (copies):" and "item 4 (decision 8):", the amended spec's numbers.
 - Tasks 9a to 9c come after the lock commit, because the derivation patches the locked upstream folder. Task 9a writes the security-guidance checks and runs them red on the upstream folder; Task 9b writes the derivation, test first; Task 9c puts it into `claude-code/plugins.nix`. Apart from Task 5a's test, which builds the two home configurations as phase 1 left them, the allowed case and 18 small plants, and Task 5b, whose tests build plugin-guard and the two configurations with it and whose step 10 builds fcaddet's generation for a scratch home, no system or home-manager configuration is built before Task 10.
 - The timing copies are deleted at Task 8, step 2, whatever the user chooses.
 - Task headers and log labels written before the spec's security-guidance amendment of 2026-12-13 (`8d41f63`, approved at `39b0285`) say "spec item 3" and "item 3:" for what the amended spec numbers item 4. They stay as they are. New labels start with "item 3 (security-guidance):" for the derivation, and with "item 5:" for its checks.
@@ -99,6 +103,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - No plugin has an LSP server, a monitor, a workflow, or `hooks`, `mcpServers` or `shell` in the front matter of a skill, an agent or a command.
    - Decision 8's check has known limits (phase 1, Task 7b; the user's decision of 2026-12-15): it does not see a later command after `&&`, `||`, `|`, `;`, a lone `&` or a line break, or inside `$(…)`, `<(…)`, `>(…)` or backticks, the later lines of a ```` ```! ```` block, a command in a group, after a negation or after a shell keyword (`if`, `while`, `until`, `case`, `for`, `select`, `function` or `[[`), the program after a wrapper, the program run by `eval`, `source`, `.`, `builtin` or `coproc`, code given inline to an interpreter, a `#!/usr/bin/env` program word that holds a `/`, or a `#!/usr/bin/env` line whose program comes after an assignment, a variable or an option's argument (`-S A=1 /bin/sh`, `-S -u NAME /bin/sh`, `-S ${VAR}`). It has one more: the lists of keys, event names and places that run commands come from Claude Code 2.1.337's schemas; another Claude Code version may run commands from a key or a place these lists do not have, and the check would not see it. This is a real gap, recorded as a known limit (the user's decision of 2026-12-15), to be fixed when there is time or when it becomes an issue, for example at a Claude Code update; in the user's words: "what I means is that we keep in memory that it will have to be fixed at some point if we have the time and if we encounter a situation in which it's an issue. But I never said that it's not an issue." This plan keeps Claude Code at 2.1.337 (Task 6's lock checks), and the `unseen` lister cannot list this limit, which no command text shows. At these heads none of the 14 hides a program that holds a `/` in one of these ways (the plan review's census of 2026-12-15). Five command texts have one of these forms, all of them already at phase 1's revisions: `!` lines of plugin-dev's `skills/command-development/SKILL.md` (lines 811, 828, 848, 849 and 863) with `|`, `&&` or `||`, whose later commands are `grep` and `echo`, by name. Task 7, step 5 lists them for the user (`check-plugin-sources.sh unseen`; the user's decision of 2026-12-15, to have such a listing). The lister's rules come from the plan review of 2026-12-15 (its shell keywords from the spec review of phase 1's Task 7b, the same day), not from a decision of the user: it lists a text that holds one of these operators; a ```` ```! ```` block of more than one non-blank line, read whole as Claude Code 2.1.337 reads it; a text that has a word after the first, quotes aside, that starts with `/`; and a text that starts with a wrapper, exactly `env`, `/usr/bin/env`, `exec`, `nohup`, `xargs`, `timeout`, `nice`, `command`, `sudo`, `doas`, `setsid`, `stdbuf` and `time`, with `(`, `{`, `!`, `eval`, `source`, `.`, `builtin`, `coproc` or one of those shell keywords, with a shell given `-c`, or with `python`, `python3`, `node`, `perl` or `ruby` given `-c`, `-e` or `--eval`. It also lists a `#!/usr/bin/env` line whose program word holds a `/` or a `$`: the first word after `/usr/bin/env`, or the rest of a word `-S…`, that is not an option, an option's argument (of `-u`, `-C`, `-a`, `--unset`, `--chdir`, `--argv0` or `--env0-from`, the options of GNU env 9.12 that take one, `-S` aside) or an assignment `NAME=VALUE` (the lead's decision of 2026-12-15, for the class that phase 1's quality review of Task 7b named). A wrapper, a shell or an interpreter outside these lists is not listed. Nor is a GNU env form that the lister does not parse, although GNU env 9.12 runs the program in each (measured 2026-12-15): `--split-string=/bin/sh`, an option cluster such as `-iS/bin/sh` or `-S -iu NAME /bin/sh`, and an abbreviated long option such as `--uns` or `--arg` (`-S --uns NAME /bin/sh`) (the lead's decision of 2026-12-15, on the plan review of phase 1's revision 43 and phase 2's revision 48: the parser is not widened, since phase 3 replaces the lister). At either revision, no command of the 14 starts with one of these words, none has a later word that starts with `/`, and their only ```` ```! ```` block, ralph-loop's `commands/ralph-loop.md` at line 12, holds one line. huggingface-skills' eight `#!/usr/bin/env -S uv run` lines (five at phase 1's revision) pass the check and are not listed.
    - So the new revisions would not build, by design: huggingface-skills' copy refuses, and decision 8's check fails on superpowers. Task 7, step 5 reads all of this again on the revisions Task 6 locks, and the report (Task 8) lists it for the user's decision.
+   - The user's decisions of 2026-12-18 on these findings (the spec amendment above): huggingface-skills is taken as it is, the root of its input, with no copy; ralph-loop's 2 and plugin-dev's 10 files are still patched from `#!/bin/bash`; superpowers becomes a copy whose `hooks/session-start` is patched from `#!/bin/sh` to `#!/usr/bin/env sh`, each patched file named with its expected line 1; `hooks/run-hook.cmd` (`3facdb14…`) is reviewed against decision 8, then pinned again, and the user decides first if the review finds a break; a command hook's `shell` key passes when it names a shell by its name, not by a path; and the `powershell` key is accepted, since Claude Code 2.1.337 ignores it (fact 11). Tasks 9 to 9.2 carry them.
 6. **What changed, plugin by plugin.** The component names are read from the files, as `plugin-tree.sh` reads them.
    - Same component names (8): claude-code-setup, claude-md-management, code-review, code-simplifier, commit-commands, plugin-dev, pr-review-toolkit and skill-creator.
    - Six of these still have changed files, counted with `diff -rq` between the two store trees: claude-code-setup 3, code-review 3, commit-commands 2, plugin-dev 11, pr-review-toolkit 5 and skill-creator 3. Among them are skill, agent and command texts. claude-md-management and code-simplifier are the same, file for file.
@@ -132,6 +137,8 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - `SG_AGENTIC_NO_RACE=1` turns off the race (`security_reminder_hook.py` line 1730); `SG_AGENTIC_DEBUG_DIR` names the folder of the investigation dumps (`llm.py` line 2772); `SECURITY_GUIDANCE_PERSIST_SESSIONS=1` keeps the inner reviewer's transcripts (`llm.py` lines 2273-2284).
    - `ENABLE_SECURITY_REMINDER=0` turns the whole plugin off (`security_reminder_hook.py` lines 199-206, `_base.py` line 100). The README does not name it.
    - One hook run in ten cleans old files in the state folder (`cleanup_old_state_files`, `session_state.py` line 78), so every hook this plan runs gets a scratch `HOME` and state folder.
+   - At `03ee161f`, the revision Task 6 locked (spec fact 15, read again on 2026-12-18), some of these lines moved: `ENABLE_STOP_REVIEW` is still read at line 196, and the Stop hook checks it at lines 3378 to 3381 (skip reason 50), after the test of lines 3366 to 3371, whose skip reason 3 covers no credentials (`_llm_review_off`, line 516); skip reason 9 (an empty review set) is at lines 3521 and 3522; `ensure_anthropic_reachable()` is at `llm.py` line 582, and `_user_cli_path` reads `SG_AGENTIC_CLI_PATH` at `llm.py` lines 1012 and 1015, as before. `ensure_agent_sdk.py` has one more outcome, `SKIP_NO_CREDENTIALS` (11, line 113).
+   - At `03ee161f` the Stop hook can start an SDK install too, a path spec fact 15 does not list (read on 2026-12-18). Before its switch, it calls `_llm_review_off` (line 3366), which, when the reviews are on and credentials are there, calls `_maybe_bootstrap_agent_sdk_async()` with no session (line 525; the commit and push reviews call it too, lines 2237 and 2781). When the hook's Python does not find `claude_agent_sdk` (`importlib.util.find_spec`, line 3861), the reviews are not switched off and the SDK folder holds no install, that function writes `.sdk_bootstrap_spawned` in the SDK folder (the state folder when `SECURITY_WARNINGS_STATE_DIR` is set, `_base.py` lines 77 to 87) and starts `ensure_agent_sdk.py --review-can-run` detached, in a session of its own, at most once every 5 minutes (`security_reminder_hook.py` lines 3839 to 3887). The planner ran upstream's Stop hook on 2026-12-18 as Task 9a's `stop-gate` runs it, on a copy whose `ensure_agent_sdk.py` was a stub that only wrote a mark (a trial its brief did not allow, reported to the lead): it reported skip reason 9, wrote `.sdk_bootstrap_spawned` and started the stub with `--review-can-run`; with a stand-in `claude_agent_sdk` on `PYTHONPATH` (an empty package), it reported skip reason 9 and started nothing. So `stop-gate` gives the hook that stand-in, and fails when the file appears (Task 9a). The patched launcher unsets every `PYTHON*` variable and runs the hook Python, where the SDK is found, so for the patched plugin the function returns at its first test.
 11. **Claude Code 2.1.337, read in the program (not run):**
    - `--debug-file FILE` writes the debug log to FILE, one entry per line, `<time> [<LEVEL>] <message>` (the file writer, at byte 347769413 of `bin/.claude-unwrapped`). A message that spans several lines is stored as one JSON string: `JSON.stringify`, then a few invisible characters escaped as `\uXXXX` (byte 347679466). A reader decodes it before it looks for anything else.
    - Each command hook's result is logged when the hook ends, whether it ran in the foreground, in the background, or in the background with a wake-up (`asyncRewake`), as the message "Hook <name> (<event>) <outcome>:" (byte 358807694). When the outcome is "error" and the exit code is known, " status code N" follows the colon. When there is output, a newline and the output follow: the hook's stdout alone when the outcome is "success" and stderr is empty; otherwise a "stdout:" part and a "stderr:" part, each label on its own line, each part only when not empty. The level is ERROR for the outcome "error", DEBUG otherwise. No such message is logged for a success with no output, and an output over 4,000,000 characters is replaced by "output not logged: it has N characters".
@@ -143,6 +150,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - At the end of a print run, Claude Code waits at most about 30 s (`zYi=30000`, byte 365306642) for pending PostToolUse hook results and wake-up hooks. A hook that put itself in the background by its first output line, as `ensure_agent_sdk.py` does, is not among them (it is left running, `atExit: "leave"`), so its entry is written only if it ends before the session does.
    - Not traced: a limit the logger may apply before writing (`emitWithin`, whose definition is not in the program's text), and whether the redaction function the file writer calls is the one read at byte 347713768 (the program reuses short names).
    - `--session-id UUID` names the session; its transcript is then `<UUID>.jsonl`, in a folder under `~/.claude/projects/`.
+   - The hook keys `shell` and `powershell` (read on 2026-12-18, for the spec amendment's decision 8). The command hook's schema (`function mc()`, byte 348241352) has `shell:B(rr).optional()` (byte 348241926), `rr` being `["bash","powershell"]` (byte 348240547), described as "Shell interpreter. 'bash' uses your $SHELL (bash/zsh/sh); 'powershell' uses pwsh. Defaults to bash (powershell on Windows without Git Bash)."; its `timeout` is described as "Timeout in seconds for this specific command" (byte 348242146), and the hook runner multiplies it by 1000 (byte 365323552). The schema has no `powershell` key. It is built with `u(…)` (byte 347837255), an object type without a rule for other keys (`class hIe`, byte 347833164), whose parse keeps only the keys it declares; the strict form, `Le(…)` (byte 347837298), which reports unknown keys, is not the one used here. Of the places the program text holds `.powershell`, `["powershell"]` or `powershell:`, none reads it from a hook. So Claude Code 2.1.337 ignores a hook's `powershell` key, and the user's decision of 2026-12-18 to accept it holds. The runner reads `shell` at byte 365320087 (`un=e.shell??J4()`, `J4()` giving "bash" except on Windows without Git Bash), and runs the command through PowerShell only when it is "powershell"; otherwise it starts it through the function at byte 365317109 (called at byte 365328908).
 12. **The SDK:** home-manager's `pkgs` (nixpkgs `c555305`) gives `python3` 3.14.10 with `claude-agent-sdk` 0.2.180, `/nix/store/lbsgzb9jk398gx40q2aibvw9j4ihbjbl-python3.14-claude-agent-sdk-0.2.180`, which is in cache.nixos.org. Upstream's latest tag is v0.2.192.
 13. **For the launcher:**
    - In a `python3.withPackages` environment, a `PYTHONPATH` entry comes before the environment's own packages, so a planted module wins. Task 9a's positive control shows it again.
@@ -175,7 +183,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
    - **Findings are reported, not fixed.** The commit and push review wakes Claude with its findings, and Claude Code treats hook output as feedback from the user. Upstream's fixed texts tell Claude to address them. The patched copy replaces them with decision 12's text: report each finding to the user (its file, line, claim, and Claude's reading of it), change no code and no commit unless the user asks, then go on. The per-finding suggestions ("Suggested fix", the live-key fix texts) stay, as suggestions to report. Task 7, step 6 lists every line of the hooks that carries such a text; a text outside the known list goes to the user before the choice of Task 8.
    - **The reviewer's Claude Code.** The commit reviewer runs the `claude` that `SG_AGENTIC_CLI_PATH` names before any other (`llm.py` lines 1012-1036). The patched copy sets it to the Claude Code home-manager installs (2.1.337).
    - **Its switches.** The README's switch table (lines 83-88) leaves out `ENABLE_SECURITY_REMINDER=0`, which turns the whole plugin off (fact 10).
-2. **At the new revisions, decision 8 breaks, so they would not build** (fact 5; spec step 2 item 2). huggingface-skills' patched file is gone, and superpowers has a `#!/bin/sh` line (a break), and a changed `run-hook.cmd` and two hook keys the check does not know (cases not handled, which fail the build too). ralph-loop's 2 and plugin-dev's 10 patched files still start with `#!/bin/bash`, and the patch still applies to them. Task 7, step 5 reads this again on the revisions Task 6 locks; the report lists every break and every case not handled, the user decides about each one, and Task 9 waits until this plan is revised for those decisions (Task 8).
+2. **At the new revisions, decision 8 breaks, so they would not build** (fact 5; spec step 2 item 2). huggingface-skills' patched file is gone, and superpowers has a `#!/bin/sh` line (a break), and a changed `run-hook.cmd` and two hook keys the check does not know (cases not handled, which fail the build too). ralph-loop's 2 and plugin-dev's 10 patched files still start with `#!/bin/bash`, and the patch still applies to them. Task 7, step 5 reads this again on the revisions Task 6 locks; the report lists every break and every case not handled, the user decides about each one, and Task 9 waits until this plan is revised for those decisions (Task 8). The user decided on 2026-12-18 (the spec amendment above), and Tasks 9 to 9.2 carry those decisions (choices 15 to 28).
 
 ## Spec conflicts
 
@@ -199,7 +207,10 @@ These are additions, and none changes a decision:
 - the 13 line-1 checks and decision 8's check on the new revisions do not stop the work at Task 7, step 5 (an exception to rule 3): their outcomes are findings of the report, as spec step 2 item 2 asks, and Task 8 asks the user about each break before anything is built;
 - Task 7, step 7's red comparison runs without `--patched`, so that its outcome does not hang on the patched files' state at the new revisions;
 - decision 8's check also runs alone on each built plugin link (Task 10, step 2), as phase 1 does (its Task 10, step 3b);
-- after the switch, plugin-dev's `parse-frontmatter.sh` and ralph-loop's `setup-ralph-loop.sh --help` are run by their linked paths, as phase 1 does (spec step 1's checks after the switch), with the new revision's upstream files as positive controls (Task 14, step 1).
+- after the switch, plugin-dev's `parse-frontmatter.sh` and ralph-loop's `setup-ralph-loop.sh --help` are run by their linked paths, as phase 1 does (spec step 1's checks after the switch), with the new revision's upstream files as positive controls (Task 14, step 1);
+- `stop-gate` gives the hook a stand-in `claude_agent_sdk`, and fails when the Stop hook starts an SDK install, which spec fact 15 does not list (fact 10; choice 23);
+- Task 10, step 2 runs `texts` once more with the limit 30, which must fail, so that it reads the built plugin's limit and not only that it has one (choice 27);
+- a command hook's `shell` key passes only as `bash`: another name is a case not handled, which fails the build for the user to decide (choice 21), where the spec's words say only that it must not be a path.
 
 A reading, for the reviewers: the spec's "a first new session that edits a file, so that the SessionStart and the PostToolUse install paths both run" is the session of Task 14, step 3. It writes one file in a scratch folder with the Write tool (`probe-session-skills.sh --write`), so security-guidance's SessionStart hook and its PostToolUse hook for that Write both run in it, and `check-security-guidance.sh first-session` checks that both ran. The item is met whatever the user answers about the commit review of step 5. The `installs` check runs before that session and after it, and again after the session of step 5 if the user runs it.
 
@@ -210,7 +221,7 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
    - Not from the built generation: that is what is being checked.
    - `upstream.sh trees` writes a map, and the map is the reference for every later reading and comparison.
 2. **Component names are read from the files** (`plugin-tree.sh`), the way Claude Code finds them in a folder whose manifest sets no component paths. The reader refuses a manifest that does set them. A new session (Task 14) then checks the names against what Claude Code itself shows.
-3. **`compare-plugins.sh` gains `mapped`.** This is the reference mode that choice 5 of the phase 1 plan foresaw. Each linked plugin is compared with its folder in the map, and the 13 files of phase 1's `patched-files.txt` (spec fact 17) are compared as patched, each with the map folder's own copy as its upstream file, executable bit included (phase 1, Task 7b).
+3. **`compare-plugins.sh` gains `mapped`.** This is the reference mode that choice 5 of the phase 1 plan foresaw. Each linked plugin is compared with its folder in the map, and the 13 files of phase 1's `patched-files.txt` (spec fact 17) are compared as patched, each with the map folder's own copy as its upstream file, executable bit included (phase 1, Task 7b). From Task 10 on, the list is `$P2/patched-files.txt` (Task 9.1, step 1; choice 19), whose superpowers line is paired `#!/bin/sh` with `#!/usr/bin/env sh` (choice 20); the undo's stage 5, which compares with phase 1's folders, keeps phase 1's list.
 4. **`probe-session-skills.sh` gains `--require FILE`, `--write` and `--debug-file FILE`.** With `--require`, the session must show every name that `plugin-tree.sh session-names` lists, not just one per plugin. With `--write`, it also writes one file in its scratch folder with the Write tool, and the stream must show that Write done; `--debug-file` keeps the session's debug log. Task 14, step 3 uses the three, so that the first session after the switch also runs the PostToolUse hooks, within the one short session the spec accepts.
 5. **Task 12 has one pkexec prompt** for both the backup and the update, joined by `&&`, so the update never runs without the backup.
 6. **How the patch reaches every hook** (the spec leaves it to the plan): every hook command runs `hooks/sg-python.sh` (Task 7, step 6 checks it), so the patch replaces that file with a launcher. The launcher unsets every `PYTHON*` and `NIX_PYTHON*` variable, sets `ENABLE_STOP_REVIEW=0` and `SG_AGENTIC_CLI_PATH`, and runs the Nix Python. The commands in `hooks.json` stay as upstream wrote them.
@@ -230,6 +241,20 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
    - It would not catch a second plugin of `claude-plugins-official` itself, which plugin-guard does.
    - It would cut off every other marketplace (none is in use: `known_marketplaces.json` holds only `claude-plugins-official`, read on 2026-12-16), and it is a system change outside dothome, which every undo would have to name.
    - It would make this machine one with managed settings, whose effects in Claude Code were not mapped (a built-in plugin that places itself first, policy locks shown by `/plugin`).
+15. **Tasks 9.1 and 9.2 are numbered after Task 9 and before Task 9a,** so that the letters 9a to 9c and every reference to them keep their meaning.
+16. **`hooks/run-hook.cmd` is reviewed in Task 9, step 2, before the lock commit, by a fresh subagent** that the session dispatches with a brief of its own, not by the session: the user asked for a review, and a reviewer that has not read this plan's view of the file reads it on its own. Nothing depends on the pin then: the lock is not committed, and Task 9.2 writes the pin. A "break" or "cannot tell" stops there for the user, the tree back to the committed lock and the saved lock kept.
+17. **`claude-code/line1-patch.nix` takes `files` as a set, RELPATH to its expected line 1,** `#!/bin/bash` or `#!/bin/sh`, rewritten to `#!/usr/bin/env bash` or `#!/usr/bin/env sh` (spec decision 8: "Each named file has one expected line 1, named with it"). Another expected line is refused at evaluation, as an empty set is, so that a copy cannot name a line the patch does not rewrite; a file whose line 1 is the other accepted form is refused at build, as any other line is.
+18. **superpowers gets its copy file, `claude-code/superpowers.nix`, and `claude-code/huggingface-skills.nix` is deleted,** so that `claude-code/plugins.nix` gives huggingface-skills as the root of its input, as it gives superpowers today. The undo brings the deleted file back with its revert.
+19. **`$P2/patched-files.txt` has a third column, the expected line 1** (`NAME RELPATH LINE1`). Tasks 10, 12 and 14 pass only the first two to `compare-plugins.sh`, and refuse a line without the third, so that phase 1's list cannot be read in its place.
+20. **`compare-plugins.sh` takes the pair from the upstream file's line 1:** `#!/bin/bash` wants `#!/usr/bin/env bash`, `#!/bin/sh` wants `#!/usr/bin/env sh`, and any other line is COULD NOT RUN. It gets no new option, so its callers keep their arguments; the upstream file is the one the patch reads too.
+21. **The `shell` rule of decision 8's check:** a command hook's `shell` that is exactly `bash` passes; a value with a `/` is a break (a shell named by a path); any other string, `powershell` included, and a value that is not a string, are cases not handled. Claude Code 2.1.337 accepts only `bash` and `powershell` (fact 11); the check reads a command as bash reads it (rule 2), and none of the 15 plugins asks for PowerShell, so the check fails closed on what it cannot judge, as for an unknown key (rule 5). This is narrower than the spec's words, "must name a shell by its name, not by a path", which say what the value may not be: a name other than `bash` fails the build, and the user decides, as for any case not handled. Recording another value as a known limit instead was left out: the known limits are the user's (the user's decision of 2026-12-15).
+22. **The `powershell` key is accepted on a command hook, whatever it holds:** Claude Code 2.1.337 drops it unread (fact 11), so nothing in it runs here (the user's decision of 2026-12-18). On another type of hook it stays a key the check does not know (rule 5).
+23. **`stop-gate` gives the hook a stand-in `claude_agent_sdk`,** an empty package on `PYTHONPATH`, and fails when `.sdk_bootstrap_spawned` appears in the state folder (fact 10). The stand-in keeps upstream's red run of Task 9a, step 6 from starting an install; the patched launcher unsets it and finds the real SDK, so for the built plugin it changes nothing. The new FAIL is seen on a stand-in plugin whose Stop hook writes that file (Task 9a, step 7).
+24. **Task 10's control against phase 1's folders runs without `--patched`:** at phase 1's revision superpowers' `hooks/session-start` starts with `#!/usr/bin/env bash`, which `compare-plugins.sh` does not pair, so with the new list that control would end in COULD NOT RUN, not in the FAIL it shows.
+25. **Decision 8's check test gets three plants of the `shell` key** (group 9): a path (a break), `powershell` (a case not handled, naming the value) and a value that is not a string. The case that passes is the real superpowers, whose SessionStart hook has `"shell": "bash"` and a `powershell` key. Two TEMPORARY mutations show the test sees the path rule and the accepted `powershell` key (Task 9.2, step 7).
+26. **The undo's selection names the three test scripts,** `scripts/test-security-guidance-patch.sh`, `scripts/test-plugin-patch.sh` and `scripts/test-plugin-programs.sh`, so that a fix of one alone is reverted with its test commit (measured, "The reverts"). Task 9.1's commit of `scripts/compare-plugins.sh` is not selected: nothing built uses it, and it compares phase 1's pairs as before, which stage 5 needs.
+27. **The prompt hook's limit of 5 seconds** (the user's decision of 2026-12-18) is set as `promptHook = 5;` in `claude-code/plugins.nix` (Task 9c, edit 3); the patch writes it as `"timeout": 5` on the UserPromptSubmit hook (Task 9b), and Claude Code 2.1.337 reads that key in seconds (fact 11). What shows it: first red, `texts` on the upstream folder with the recorded choice (Task 9a, step 6, run 2: upstream's hook has no `timeout`); then `configured` reads `promptHook` as 5 in both configurations (Task 9c, step 3); `texts` passes on the built plugin with the recorded choice and fails with 30 (Task 10, step 2); and Task 9b's test shows that the patch writes the number chosen (`real-limit`, with 7).
+28. **`scripts/check-plugin-sources.sh` moves its pin of decision 8's check in Task 9.2's commit of the check** (`CHECK_SHA256`): its `engines` and `unseen` say COULD NOT RUN when the check changes, until the places its comment names are read again against it. Task 9.2's change reads a hook's key and no other file, so they still read as the check reads. In the same commit, an undo that reverts the check puts the pin back with it.
 
 ## File structure (dothome)
 
@@ -239,7 +264,7 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 | `scripts/plugin-tree.sh` | Create. A plugin folder's components; what changed between two maps; the names a session should show; whether cited `PLUGIN:NAME`s exist; the texts (skills with their other files, agent prompts, commands) new or changed between two maps, and how each is read; the word search over listed texts; whether the contradiction report covers a list of texts and every line the search finds in them. |
 | `scripts/check-plugin-sources.sh` | Create. Layout (self-contained, named as configured, marketplace entry); minimum Claude Code version; the first line of a file; the commands that decision 8's check cannot see into, listed for the user (its known limits). |
 | `scripts/lib/common.sh` | Modify: add `read_map`. |
-| `scripts/compare-plugins.sh` | Modify: add `mapped`. |
+| `scripts/compare-plugins.sh` | Modify: add `mapped` (Task 4); its tree mode pairs `#!/bin/sh` with `#!/usr/bin/env sh` (Task 9.1). |
 | `scripts/probe-session-skills.sh` | Modify: add `--require`, `--write` and `--debug-file`. |
 | `scripts/time-prompt-hook.sh` | Create. The git work trees under a folder, by tracked file count; a copy of one as security-guidance's prompt hook sees it; the hook's time there, without a model call. |
 | `scripts/check-security-guidance.sh` | Create. The checks of the patched security-guidance: the files that differ from upstream, the findings texts, the Python every hook reaches, no install, the Stop hook's own switch, no `agent-sdk-*` entry, the configured derivation, and the two install paths of the first session after the switch. |
@@ -257,17 +282,26 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 | `scripts/test-plugin-guard.nix` | Create (Task 5b). The test set: plugin-guard as fcaddet declares it, and twenty-three cases, each with a stand-in for claude. |
 | `scripts/test-plugin-guard.sh` | Create (Task 5b). Checks plugin-guard's declaration, and in each case its hook's output and `check-plugin-list.sh steady`. |
 | `claude-code.nix` | Modify: the assertions (Task 5a); two comments (Task 5b). |
-| `claude-code/plugins.nix` | Modify: plugin-guard, the 15th plugin (Task 5b); then security-guidance becomes the derivation (Task 9c). |
+| `claude-code/plugins.nix` | Modify: plugin-guard, the 15th plugin (Task 5b); superpowers through its copy, huggingface-skills as the root of its input (Task 9.1); then security-guidance becomes the derivation (Task 9c). |
 | `scripts/check-plugin-list.sh` | Modify: the mode `steady`, plugin-guard's rule from a terminal (Task 5b). |
-| `scripts/test-plugin-programs.sh` | Modify: 15 plugins (Task 5b). |
+| `scripts/test-plugin-programs.sh` | Modify: 15 plugins (Task 5b); the plants of a hook's `shell` key (Task 9.2). |
 | `flake.lock` | Modify: the three inputs move. |
+| `claude-code/line1-patch.nix` | Modify (Task 9.1): each listed file named with its expected line 1, `#!/bin/bash` or `#!/bin/sh`. |
+| `claude-code/ralph-loop.nix`, `claude-code/plugin-dev.nix` | Modify (Task 9.1): their files named with `#!/bin/bash`. |
+| `claude-code/superpowers.nix` | Create (Task 9.1): superpowers' copy, its `hooks/session-start` from `#!/bin/sh` to `#!/usr/bin/env sh`. |
+| `claude-code/huggingface-skills.nix` | Delete (Task 9.1): huggingface-skills is the root of its input. |
+| `scripts/test-plugin-patch.nix`, `scripts/test-plugin-patch.sh` | Modify (Task 9.1): the copies ralph-loop, plugin-dev and superpowers, each file with its line 1; superpowers' plants. |
+| `claude-code/check-plugin-programs.sh` | Modify (Task 9.2): a command hook's `shell` and `powershell` keys; `hooks/run-hook.cmd` pinned again. |
+| `scripts/test-plugin-programs.nix` | Modify: the comments (Task 5b); the plants of a hook's `shell` key (Task 9.2). |
+| `scripts/check-plugin-sources.sh` | Modify (Task 9.2): its pin of decision 8's check follows the check. |
 
-Unchanged: `flake.nix`; phase 1's line-1 patch (`claude-code/ralph-loop.nix` and the Nix files of its Task 7b); decision 8's check (`claude-code/check-plugin-programs.sh`, whose comment Task 5b leaves as it is, and the Nix file that runs it); and every other phase 1 script, but `scripts/check-plugin-list.sh`, `scripts/test-plugin-programs.sh` and the comments of `scripts/test-plugin-programs.nix` (Task 5b). A break of decision 8, or a case its check does not handle yet, at the new revisions (Task 7, step 5) may change some of them after the user's decision; this plan is then revised first (Task 8).
+Unchanged: `flake.nix`; the Nix file that runs decision 8's check (`claude-code/check-plugin-programs.nix`); and every other phase 1 script, but those above. Phase 1's line-1 patch and decision 8's check change only in Tasks 9.1 and 9.2, for the user's decisions of 2026-12-18 (fact 5; Task 5b leaves the check's comment as it is), and the undo reverts those changes with the rest ("Undo, by stage").
 
 Outside dothome, in Task 12 only: `/etc/nixos/flake.lock`, backed up as `flake.lock.bak-claude2`.
 
 Records, in `$M/reference/phase-2/`. No script overwrites one: each refuses an output that exists.
 - `dothome-flake.lock.before` and `etc-flake.lock.before`;
+- `dothome-flake.lock.task6` and `dothome-flake.lock.task6.sha256`, Task 6's lock saved at Task 8, step 2b, and put back at Task 9, step 1;
 - `heads.txt`;
 - `trees-old.map`, `trees-new.map` and `trees-built.map`;
 - `session-names-old.txt`, `session-names-new.txt` and `plan-headers.txt`; `session-names-synced.txt`, the claude.ai skills the session before the update showed (Task 14, step 3a);
@@ -276,11 +310,13 @@ Records, in `$M/reference/phase-2/`. No script overwrites one: each refuses an o
 - `texts-changed.txt` and `texts-hooks.txt`; the readers' lists `reader-superpowers.txt`, `reader-huggingface-skills.txt` and `reader-others.txt`; their section files `sections-superpowers.md`, `sections-huggingface-skills.md` and `sections-others.md`; and `contradiction-report.md`;
 - `repo-census.txt`, `prompt-hook-copies.txt` and `prompt-hook-timing/`;
 - `prompt-hook-choice.txt`;
+- `run-hook-review.md`, the review of superpowers' `hooks/run-hook.cmd` against decision 8 (Task 9, step 2);
+- `patched-files.txt`, the files the copies patch at the new revisions, each with its expected line 1 (Task 9.1, step 1); phase 1's list, `$M/reference/patched-files.txt`, stays for stage 5 of the undo;
 - `declared-plugins.txt`, the names of the 15 plugins dothome declares from Task 5b on (Task 5b, step 7), and `guard-cost.txt`, the times of plugin-guard's hook, its first line in a scratch home (Task 5b, step 10), its second in the user's home after the switch (Task 14, step 1);
 - `first-session/`: the start mark, the debug log and the plugin's log of the first session after the switch (Task 14, step 3);
 - `paid-review/`: the commit review's scratch repository and its evidence.
 
-Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log is `$M/phase-2.log`; plants and other throwaway files go in `$M/work/p2-*`. Among them: the hook Python's link `p2-hook-python`, the timing copies `p2-timing/` (deleted at Task 8), the one-off scripts `p2-time-all.sh`, `p2-make-review-repo.sh`, `p2-review-fixture.sh`, `p2-mutate-sg.sh` and `p2-mutate-assertions.sh` (with its copies `p2-mutate-assertions.committed` and `.mutated`, deleted at Task 5a, step 9), `p2-system-assertions.err` (Task 5a, step 8a, deleted there), `p2-guard-names-fcaddet.txt` and `p2-guard-names-f_caddet.txt` (Task 5b, step 7), `p2-mutate-guard.sh` with its copies `p2-mutate-guard.committed` and `.mutated` (deleted at Task 5b, step 9), and `p2-guard-runtime.sh` with its scratch home `p2-guard-home/` (deleted at Task 5b, step 10).
+Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log is `$M/phase-2.log`; plants and other throwaway files go in `$M/work/p2-*`. Among them: the hook Python's link `p2-hook-python`, the timing copies `p2-timing/` (deleted at Task 8), the one-off scripts `p2-time-all.sh`, `p2-make-review-repo.sh`, `p2-review-fixture.sh`, `p2-mutate-sg.sh`, `p2-mutate-line1.sh` (Task 9.1, step 11), `p2-mutate-check.sh` (Task 9.2, step 7) and `p2-mutate-assertions.sh` (with its copies `p2-mutate-assertions.committed` and `.mutated`, deleted at Task 5a, step 9), `p2-system-assertions.err` (Task 5a, step 8a, deleted there), `p2-guard-names-fcaddet.txt` and `p2-guard-names-f_caddet.txt` (Task 5b, step 7), `p2-mutate-guard.sh` with its copies `p2-mutate-guard.committed` and `.mutated` (deleted at Task 5b, step 9), and `p2-guard-runtime.sh` with its scratch home `p2-guard-home/` (deleted at Task 5b, step 10). Tasks 9 to 9.2 add the reviewer's folder `p2-run-hook-review/` (Task 9, step 2), the trees `p2-compare-sh/` (Task 9.1, steps 2 and 3, deleted there), the copies `p2-line1-patch.nix.committed` and `.mutated` (Task 9.1, step 11), `p2-check-plugin-programs.sh.committed` and `.mutated` (Task 9.2, step 7), and the stand-in plugin `p2-fake-stop/` (Task 9a, step 7, deleted there).
 
 ## Rules for every task
 
@@ -342,7 +378,7 @@ Builds go to `$M/builds/phase-2-local` and `$M/builds/phase-2-system`; the log i
      - with superpowers:subagent-driven-development, that skill's own review after each task, spec compliance and then code quality (5.0.5: "two-stage review after each: spec compliance review first, then code quality review"; 7.1.0: "a task review (spec compliance + code quality) after each");
      - with superpowers:executing-plans, which has no review per task (5.0.5: "Load plan, review critically, execute all tasks, report when complete."; 7.1.0: "no reviewer per task"), one fresh reviewer subagent that the executor dispatches after each task, with the template `code-reviewer.md` of superpowers:requesting-code-review (5.0.5 dispatches it as `superpowers:code-reviewer`; 7.1.0, which has no agents, as `general-purpose`).
    - superpowers 7.1.0's requesting-code-review says, for a plan run by either skill, "don't add a review of your own after each task". This review is the user's rule, and the user's rules come first (the header).
-   - The reviewer gets the task's text in this plan, the task's block of `$L`, and the task's commits (`git show` of each), or "no commit". It checks that each step was done as written and that each outcome is the one this plan expects, and it reviews the code of each commit. A task with two commits is reviewed after each one, each review on the steps that led to its commit (Task 9b, steps 4a and 10). From Task 13 on, the reviewer's brief carries rule 10's first bullet.
+   - The reviewer gets the task's text in this plan, the task's block of `$L`, and the task's commits (`git show` of each), or "no commit". It checks that each step was done as written and that each outcome is the one this plan expects, and it reviews the code of each commit. A task with two commits or more is reviewed after each one, each review on the steps that led to its commit (Task 9b, steps 4a and 10; Tasks 9.1 and 9.2). From Task 13 on, the reviewer's brief carries rule 10's first bullet.
    - A finding with one clear fix that changes no approved decision is fixed, the fix's checks are run, and the work is reviewed again: at most three rounds for each review. The number is superpowers:writing-plans's, for its own review loop (5.0.5, `writing-plans/SKILL.md` line 124: "If loop exceeds 3 iterations, surface to human for guidance"; 7.1.0's gives no number). From Task 13 on, a finding whose fix needs a commit stops the work instead (rule 10).
    - Then the task's report goes to the user, and the next task starts without waiting, unless one of these holds; then the work stops and waits for the user's decision:
      1. the user has questioned something: stop at once, answer, and wait;
@@ -4978,14 +5014,81 @@ echo "Phase 2 stopped at the report gate $(date -Is)" >> "$L"
 ```
 Expected: "the lock is back", then nothing between the porcelain command and `porcelain-end`. The timing script's commit (Task 7a) stays: nothing is built from it.
 
-### Task 9: Commit the lock; evaluation, the patch test and decision 8's check test (spec item 3)
+### Task 9: Put the saved lock back, have `hooks/run-hook.cmd` reviewed, and commit the lock (spec items 1 and 4)
 
-Only after the user's choice at Task 8 is recorded in `$P2/prompt-hook-choice.txt`, and only if Task 7, step 5 found line 1 `#!/bin/bash` in each of the 13 files and decision 8's check passing on the 14 new folders. Otherwise, only once this plan is revised for the user's decisions on those findings (Task 8).
+Only after the user's decisions of 2026-12-18 at Task 8 (the prompt hook choice in `$P2/prompt-hook-choice.txt`, the others in the spec amendment of that day) and this plan's revision for them. At this task's commit the configuration does not build, by design: Tasks 9.1 and 9.2 carry the user's decisions on decision 8 (order note), and nothing builds it before them.
 
 **Files:**
-- Modify: `flake.lock` (commit)
+- Modify: `flake.lock` (Task 6's lock, saved at Task 8, step 2b, put back and committed)
+- Record: `$P2/run-hook-review.md`
+- Throwaway: `$M/work/p2-run-hook-review/` (step 2)
 
-- [ ] **Step 1: Commit the lock**
+- [ ] **Step 1: Put Task 6's saved lock back, and check it**
+
+Task 8, step 2b saved Task 6's lock with its sha256 and put the committed lock back. This step puts the saved lock back, after `sha256sum -c`, and checks it with Task 6's lock check against `$P2/heads.txt`. Nothing is locked again, so rule 8 does not apply.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+[ -z "$(git -C "$R" status --porcelain)" ] || { echo "COULD NOT RUN: the working tree of $R is not clean"; git -C "$R" status --porcelain; exit 2; }
+cmp -s "$P2/dothome-flake.lock.before" "$R/flake.lock" || { echo "COULD NOT RUN: $R/flake.lock is not the lock from before Task 6"; exit 2; }
+(cd "$P2" && sha256sum -c dothome-flake.lock.task6.sha256) || { echo "COULD NOT RUN: the saved lock does not match its sha256"; exit 2; }
+cp "$P2/dothome-flake.lock.task6" "$R/flake.lock" || { echo "COULD NOT RUN: cannot copy the saved lock"; exit 2; }
+cmp "$P2/dothome-flake.lock.task6" "$R/flake.lock" && echo "the saved lock is back"
+revs=(); while IFS= read -r l; do revs+=(--rev "$l"); done < "$P2/heads.txt"
+echo "${#revs[@]} arguments: ${revs[*]}"
+"$R/scripts/run-check.sh" "$L" "item 1: the saved lock put back, at the upstream heads, Claude Code unchanged" -- "$R/scripts/check-lock-pins.sh" "$R/flake.lock" "${revs[@]}" --rev claude-code=1d5632bc351b8adf13b8f04ca828da77ca5a9011 --unpinned superpowers --unpinned claude-plugins-official --unpinned huggingface-skills --not-flake superpowers --not-flake claude-plugins-official --not-flake huggingface-skills --same claude-code/nixpkgs=nixpkgs --unchanged-since "$P2/dothome-flake.lock.before" --except superpowers --except claude-plugins-official --except huggingface-skills
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. `dothome-flake.lock.task6: OK`, then "the saved lock is back".
+2. `6 arguments: --rev superpowers=522986da… --rev claude-plugins-official=03ee161f… --rev huggingface-skills=a3699594…`.
+3. PASS, with 12 expectations, as at Task 6, step 5.
+4. ` M flake.lock` only, then `porcelain-end`.
+
+On a FAIL or a COULD NOT RUN (rule 3), `git -C "$R" checkout -- flake.lock` puts the committed lock back; the saved lock stays.
+
+- [ ] **Step 2: The review of superpowers' `hooks/run-hook.cmd` against decision 8 (one subagent; the user's decision of 2026-12-18)**
+
+The spec (decision 8, as amended): "The user decided on 2026-12-18 to have its new body reviewed against this decision and to pin it again; if the review finds a break, the user decides before the pin." The review comes here, before the lock commit, and nothing depends on the pin yet: Task 9.2 writes it (choice 16). It is done by a fresh `general-purpose` subagent that the session dispatches with the brief below, in the foreground; the session itself only prepares it, saves the report and reads its last line. First:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; P2=$M/reference/phase-2; W=$M/work/p2-run-hook-review
+SP=$(awk '$1 == "superpowers" { print $2 }' "$P2/trees-new.map"); [ -d "$SP" ] || { echo "COULD NOT RUN: no superpowers folder in $P2/trees-new.map"; exit 2; }
+echo "superpowers at the new revision: $SP"
+if [ -e "$P2/run-hook-review.md" ]; then echo "STOP: $P2/run-hook-review.md exists"; exit 2; fi
+if [ -e "$W" ]; then echo "STOP: $W exists"; exit 2; fi
+sha=$(sha256sum "$SP/hooks/run-hook.cmd") || { echo "COULD NOT RUN: cannot read $SP/hooks/run-hook.cmd"; exit 2; }
+if [ "${sha%% *}" = 3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4 ]; then echo "run-hook.cmd is the file the user decided on"; else echo "STOP: $SP/hooks/run-hook.cmd has sha256 ${sha%% *}, not the one the user decided on"; exit 2; fi
+mkdir "$W" && echo "made $W"
+echo "login shell: $(getent passwd "$(id -un)" | cut -d: -f7)"
+```
+Expected: the folder, "run-hook.cmd is the file the user decided on", "made …/work/p2-run-hook-review", and the login shell (`/run/current-system/sw/bin/zsh` on 2026-12-18).
+
+Then the brief, with SP and the login shell filled in from that output. It gives the file, the rule and where to read Claude Code, and no conclusion:
+
+> Review one file against one rule; read only. The file: superpowers' `hooks/run-hook.cmd`, at SP`/hooks/run-hook.cmd` (sha256 `3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4`). The plugin's hook that runs it: SP`/hooks/hooks.json`. The rule: decision 8 of dothome's design, `git -C /home/francois/Devel/nix/dothome show 32a6acd:docs/superpowers/specs/2026-12-12-claude-code-plugins-design.md | sed -n '266,336p'`. Claude Code 2.1.337 runs the hook; its program is `/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337/bin/.claude-unwrapped`. Read it at these byte offsets, counted from 0, with `tail -c +$((N+1)) FILE | head -c 1500`: 348241352 (the command hook's schema), 348241926 (its `shell` key), 365320087 (where the hook runner reads `shell`), 365317109 (the function that starts a hook's command) and 365328908 (its call). The user's login shell is LOGIN SHELL.
+> Answer, citing the file's lines and the byte offsets you read:
+> 1. Which programs can lines 1 to 4 of the file start, and is each one named by its name or by its path?
+> 2. How does Claude Code 2.1.337 start this hook's command, whose `shell` key is `bash`, and so which program first reads the file?
+> 3. Which branch of line 3 runs on this machine, and what does `$BASH` hold then? You may try it, only on a copy of the file in `/home/francois/.local/state/claude-code-plugins-migration/work/p2-run-hook-review/`, with a stand-in script in place of `session-start`. Never run the plugin's own hook, Claude Code, or anything that uses the network.
+> 4. For each program of question 1, does it break decision 8? Quote the sentence of the decision you rely on.
+> 5. End your report with one line, alone and last: `verdict: no break`, `verdict: break` or `verdict: cannot tell`.
+> Write no file outside that folder; change nothing in git; run no `nix build`, no `claude`, no `sudo`; install nothing. Your final message is the report, in plain sentences and lists (the user reads it with a screen reader).
+
+The session saves the subagent's final message unchanged as `$P2/run-hook-review.md` with the Write tool, then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; P2=$M/reference/phase-2; W=$M/work/p2-run-hook-review
+[ -s "$P2/run-hook-review.md" ] || { echo "COULD NOT RUN: no review in $P2/run-hook-review.md"; exit 2; }
+v=$(tail -n 1 "$P2/run-hook-review.md"); echo "last line: $v"
+case $v in
+  'verdict: no break') echo "the review finds no break: go on to step 3" ;;
+  *) echo "STOP: the review's last line is not 'verdict: no break'; the user decides before the pin (spec, decision 8)"
+     git -C "$R" checkout -- flake.lock && cmp "$P2/dothome-flake.lock.before" "$R/flake.lock" && echo "the committed lock is back; the saved lock stays"
+     exit 2 ;;
+esac
+rm -r "$W" && echo "removed $W"
+```
+Expected: "last line: verdict: no break", "the review finds no break: go on to step 3", "removed …/work/p2-run-hook-review". A STOP goes to the user with the whole review (rule 3); the folder stays, with the reviewer's trials. After the user's decision, this task starts again at step 1.
+
+- [ ] **Step 3: Commit the lock**
 
 If Task 6 found other heads or tags, correct the sentence about the tag before committing.
 ```bash
@@ -5000,10 +5103,12 @@ git -C "$R" commit -m "flake.lock: superpowers, claude-plugins-official and hugg
 Claude Code stays at 1d5632bc (2.1.337). The new revisions:
 $heads
 
-superpowers is its tag v7.1.0. What changed was read and reported before this commit, and the user chose how
-security-guidance's prompt hook is set (phase 2 plan, Tasks 7, 7a and 8). At this commit security-guidance is
-still linked as upstream wrote it; Task 9c of that plan makes it the patched derivation before any
-configuration is built.
+superpowers is its tag v7.1.0. What changed was read and reported before this commit, and on 2026-12-18
+the user kept security-guidance's prompt hook with a limit of 5 seconds and decided how decision 8 applies
+at these revisions (phase 2 plan, Tasks 7, 7a and 8; the spec amendment of that day). superpowers'
+hooks/run-hook.cmd was reviewed against decision 8 before this commit (Task 9, step 2). At this commit the
+configuration does not build, by design: Tasks 9.1 and 9.2 of that plan carry the decisions on decision 8,
+and Task 9c makes security-guidance the patched derivation, before any configuration is built.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
@@ -5016,9 +5121,9 @@ Expected:
 3. The message, with the three `INPUT REV` lines.
 4. Nothing between the porcelain command after the commit and `porcelain-end`.
 
-- [ ] **Step 2: Both standalone configurations evaluate, with the same 15 plugins**
+- [ ] **Step 4: Both standalone configurations evaluate, with the same 15 plugins**
 
-Both evaluations name the commit step 1 made (`?rev=` of `HEAD`, read once), so they read the committed lock whatever the working tree holds.
+Both evaluations name the commit step 3 made (`?rev=` of `HEAD`, read once), so they read the committed lock whatever the working tree holds. Evaluation builds nothing, so the copies' refusals (huggingface-skills' missing file) and decision 8's check do not run here.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
@@ -5029,22 +5134,750 @@ cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-fcaddet.txt" && cmp "$P2/dec
 ```
 Expected: PASS, PASS, then "the same 15 names": phase 1's 14 and plugin-guard (`$P2/declared-plugins.txt`, Task 5b, step 7).
 
-- [ ] **Step 3: The line-1 patch test and decision 8's check test, on the new revision (heavy, in the background)**
+- [ ] **Step 5: Review (rule 12), report to the user, and go on to Task 9.1**
 
-Both tests read the lock from the working tree (getFlake with no `?rev=`, phase 1 Task 7b). Step 1 committed it and left the tree clean, so that is the committed lock: the patch test patches the new revision's listed files, and the check test builds the 15 plugins as `claude-code/plugins.nix` gives them, the file the module reads, then its plants: the 14 at the new revisions, security-guidance among them still as upstream wrote it (Task 9c gives it its patched derivation), and plugin-guard (Task 5b). Task 9c, step 3b shows that the patched security-guidance goes through decision 8's check.
+The report gives the review of step 2 whole (`$P2/run-hook-review.md`).
+
+---
+
+### Task 9.1: Each patched file named with its line 1; superpowers a copy, huggingface-skills as it is (spec item 4)
+
+Only after Task 9's commit, with the review's verdict `no break`. The user's decisions of 2026-12-18 (spec, decision 8, as amended): ralph-loop's 2 and plugin-dev's 10 files are still patched from `#!/bin/bash`; superpowers becomes a copy whose `hooks/session-start` is patched from `#!/bin/sh` to `#!/usr/bin/env sh`; "Each named file has one expected line 1, named with it"; huggingface-skills is the root of its input, with no copy. Three commits: `scripts/compare-plugins.sh`, then the test, then the code, each reviewed before the next step (rule 12). As from Task 5 on, the code below is the plan's draft: the implementer owns the code, and the checks, with their expected outcomes, are what must hold. Until the code commit the configuration does not build (order note); nothing here builds it, only the test set.
+
+**Files:**
+- Record: `$P2/patched-files.txt`
+- Modify: `scripts/compare-plugins.sh` (its tree mode)
+- Modify: `scripts/test-plugin-patch.nix`, `scripts/test-plugin-patch.sh`
+- Modify: `claude-code/line1-patch.nix`, `claude-code/ralph-loop.nix`, `claude-code/plugin-dev.nix`, `claude-code/plugins.nix`
+- Create: `claude-code/superpowers.nix`
+- Delete: `claude-code/huggingface-skills.nix`
+- Throwaway: `$M/work/p2-compare-sh/` (steps 2 and 3, deleted there); `$M/work/p2-mutate-line1.sh`, with its copies `$M/work/p2-line1-patch.nix.committed` and `.mutated` (step 11)
+
+- [ ] **Step 1: The list of the files the copies patch, each with its line 1**
+
+Phase 1's `$M/reference/patched-files.txt` stays as it is, for stage 5 of the undo. The new list has a third column, the expected line 1 (choice 19): ralph-loop's and plugin-dev's lines of phase 1's list with `#!/bin/bash`, and superpowers' `hooks/session-start` with `#!/bin/sh`.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; S=$R/scripts/check-plugin-sources.sh; F=$P2/patched-files.txt
+if [ -e "$F" ]; then echo "STOP: $F exists"; exit 2; fi
+{ awk '$1 == "ralph-loop" || $1 == "plugin-dev" { print $1, $2, "#!/bin/bash" }' "$M/reference/patched-files.txt"; printf '%s\n' 'superpowers hooks/session-start #!/bin/sh'; } >"$F"
+c=$(awk 'NF == 3 { n[$1]++ } END { print n["ralph-loop"] + 0 "/" n["plugin-dev"] + 0 "/" n["superpowers"] + 0 "/" NR }' "$F")
+[ "$c" = 2/10/1/13 ] || { echo "COULD NOT RUN: $F gives $c files (ralph-loop/plugin-dev/superpowers/lines), not 2/10/1/13"; exit 2; }
+while read -r n p e; do d=$(awk -v n="$n" '$1 == n { print $2 }' "$P2/trees-new.map"); if [ -n "$d" ]; then "$R/scripts/run-check.sh" "$L" "item 4 (copies): line 1 of $n's $p at the new revision is $e" -- "$S" first-line "$d/$p" "$e" </dev/null; else echo "COULD NOT RUN: $n is not in $P2/trees-new.map"; fi; done <"$F"
+cat "$F"
+```
+Expected: 13 PASS: "line 1 of … is exactly #!/bin/bash" for ralph-loop's 2 and plugin-dev's 10, and "line 1 of …/hooks/session-start is exactly #!/bin/sh". Then the 13 lines of the list.
+
+- [ ] **Step 2: Red: `compare-plugins.sh` refuses a patched `#!/bin/sh` file**
+
+`compare-plugins.sh tree` compares a `--patched` file as phase 1's pair only: upstream `#!/bin/bash`, linked `#!/usr/bin/env bash`. Tasks 10, 12 and 14 compare superpowers' patched `hooks/session-start` with it, so it learns the `#!/bin/sh` pair first (choice 20). Four small trees, each with `s.sh` and `b.sh`, executable: `up` as upstream (`#!/bin/sh`, `#!/bin/bash`), `good` as patched, `wrong` with `s.sh` patched to `#!/usr/bin/env bash`, and `zsh-up`, an upstream whose `s.sh` starts with `#!/bin/zsh`.
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; W=$M/work/p2-compare-sh
+if [ -e "$W" ]; then echo "STOP: $W exists"; exit 2; fi
+mkdir -p "$W/up" "$W/good" "$W/wrong" "$W/zsh-up"
+printf '%s\n' '#!/bin/sh' 'echo s' >"$W/up/s.sh"; printf '%s\n' '#!/bin/bash' 'echo b' >"$W/up/b.sh"
+printf '%s\n' '#!/usr/bin/env sh' 'echo s' >"$W/good/s.sh"; printf '%s\n' '#!/usr/bin/env bash' 'echo b' >"$W/good/b.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'echo s' >"$W/wrong/s.sh"; cp "$W/good/b.sh" "$W/wrong/b.sh"
+printf '%s\n' '#!/bin/zsh' 'echo s' >"$W/zsh-up/s.sh"; cp "$W/up/b.sh" "$W/zsh-up/b.sh"
+chmod 755 "$W/up/s.sh" "$W/up/b.sh" "$W/good/s.sh" "$W/good/b.sh" "$W/wrong/s.sh" "$W/wrong/b.sh" "$W/zsh-up/s.sh" "$W/zsh-up/b.sh"
+"$R/scripts/run-check.sh" "$L" "red: compare-plugins.sh refuses a patched #!/bin/sh file" --expect 2 --expect-text "is not exactly #!/bin/bash" -- "$R/scripts/compare-plugins.sh" tree "$W/good" "$W/up" --patched s.sh "$W/up/s.sh" --patched b.sh "$W/up/b.sh"
+```
+Expected: COULD NOT RUN "line 1 of the upstream file …/p2-compare-sh/up/s.sh is not exactly #!/bin/bash", then `as expected`.
+
+- [ ] **Step 3: `compare-plugins.sh` takes the pair from the upstream line 1; green, two controls and a regression**
+
+In `scripts/compare-plugins.sh`, the head comment of tree mode:
+```
+#     One plugin. A --patched file is not compared with REFERENCE's copy: line 1 of UPSTREAM_FILE must be exactly
+#     "#!/bin/bash" or "#!/bin/sh", and line 1 of LINKED's copy exactly "#!/usr/bin/env bash" or "#!/usr/bin/env sh"
+#     respectively; every later line identical, and the executable bit of LINKED's copy equal to UPSTREAM_FILE's
+#     (phase 1's huggingface-skills copy patched a file that is not executable).
+```
+in place of its three lines from "One plugin." to "(huggingface-skills' patched file is not executable)."; in `cmd_tree`, `local diffs=0 compared=0 p up first` becomes `local diffs=0 compared=0 p up upfirst want first`; the upstream line's test becomes:
+```bash
+    upfirst=$(head -n 1 "$up")
+    case $upfirst in
+      '#!/bin/bash') want='#!/usr/bin/env bash' ;;
+      '#!/bin/sh') want='#!/usr/bin/env sh' ;;
+      *) could_not_run "line 1 of the upstream file $up is neither #!/bin/bash nor #!/bin/sh (it is: $(printf '%q' "$upfirst"))" ;;
+    esac
+```
+and the linked line's test:
+```bash
+    if [ "$first" != "$want" ]; then
+      echo "line 1 of $p is not exactly $want"
+```
+Nothing else changes: the callers keep their arguments. Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt; P=$R/scripts/compare-plugins.sh; W=$M/work/p2-compare-sh
+bash -n "$P" && echo "syntax ok"
+"$R/scripts/run-check.sh" "$L" "item 4 (copies): compare-plugins.sh pairs #!/bin/sh with #!/usr/bin/env sh" -- "$P" tree "$W/good" "$W/up" --patched s.sh "$W/up/s.sh" --patched b.sh "$W/up/b.sh"
+"$R/scripts/run-check.sh" "$L" "control: a #!/bin/sh file patched to #!/usr/bin/env bash differs" --expect 1 --expect-text "line 1 of s.sh is not exactly #!/usr/bin/env sh" -- "$P" tree "$W/wrong" "$W/up" --patched s.sh "$W/up/s.sh" --patched b.sh "$W/up/b.sh"
+"$R/scripts/run-check.sh" "$L" "control: an upstream line 1 that is neither form is refused" --expect 2 --expect-text "is neither #!/bin/bash nor #!/bin/sh" -- "$P" tree "$W/good" "$W/zsh-up" --patched s.sh "$W/zsh-up/s.sh" --patched b.sh "$W/zsh-up/b.sh"
+pat=(); while read -r n p; do pat+=(--patched "$n" "$p"); done <"$M/reference/patched-files.txt"
+[ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
+"$R/scripts/run-check.sh" "$L" "regression: the live plugin links still equal phase 1's folders, phase 1's 13 files patched" -- "$P" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-old.map" "${pat[@]}" "@$D"
+rm -r "$W" && echo "removed $W"
+```
+Expected:
+1. `syntax ok`.
+2. PASS "…/good matches …/up (2 files compared)".
+3. "line 1 of s.sh is not exactly #!/usr/bin/env sh", FAIL "1 difference(s) between …", then `as expected`.
+4. COULD NOT RUN "line 1 of the upstream file …/zsh-up/s.sh is neither #!/bin/bash nor #!/bin/sh (it is: \#\!/bin/zsh)", then `as expected`.
+5. The result of Task 4, step 3, Expected 1: each plugin's tree-mode output, then PASS "14 plugins match the folders of …/trees-old.map" (the user's home still links phase 1's build until Task 13).
+6. "removed …/work/p2-compare-sh".
+
+The planner ran this draft on 2026-12-18 on copies of these trees, and the regression on the live links: the same outcomes.
+
+- [ ] **Step 4: Commit `scripts/compare-plugins.sh`**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add scripts/compare-plugins.sh
+git -C "$R" diff --cached --stat; git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: compare-plugins.sh pairs #!/bin/sh with #!/usr/bin/env sh in a patched file
+
+The user's decisions of 2026-12-18: superpowers' hooks/session-start, line 1 #!/bin/sh upstream, is patched
+to #!/usr/bin/env sh. tree mode now takes the pair from the upstream file's line 1, #!/bin/bash or #!/bin/sh,
+and any other line 1 is COULD NOT RUN; phase 1's #!/bin/bash files compare as before (phase 2 plan,
+Task 9.1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: ` M scripts/compare-plugins.sh` only; the stat names it only; no `--summary` line (no mode change); nothing between the last porcelain command and `porcelain-end`.
+
+- [ ] **Step 4a: Review (rule 12) of steps 1 to 4 and their commit, before step 5**
+
+- [ ] **Step 5: The test: three copies, each file with its line 1; superpowers' plants; two refusals at evaluation**
+
+In `scripts/test-plugin-patch.nix`:
+1. The head comment's lines of `spec.listed` and `empty` become:
+   ```
+   #   spec.listed      the test's own list of the 13 files the copies patch, each with its expected line 1 (the design's
+   #                    decision 8, as amended on 2026-12-18), never read from the patch
+   ```
+   and
+   ```
+   #   empty            claude-code/line1-patch.nix given an empty set of files, which it must refuse at evaluation; the
+   #                    test reads only its name, so nothing is built
+   #   otherForm        claude-code/line1-patch.nix given an expected line 1 that it does not rewrite (#!/bin/zsh), which
+   #                    it must refuse at evaluation; the test reads only its name
+   ```
+2. In `upstream`, `huggingface-skills = "${dothome.inputs.huggingface-skills}";` becomes `superpowers = "${dothome.inputs.superpowers}";`.
+3. `listed` and `hfFile` become:
+   ```nix
+     # Each listed file with its expected line 1.
+     bash = files: lib.genAttrs files (_: "#!/bin/bash");
+     listed = {
+       ralph-loop = bash [
+         "hooks/stop-hook.sh"
+         "scripts/setup-ralph-loop.sh"
+       ];
+       plugin-dev = bash (
+         map (f: "skills/${f}") [
+           "agent-development/scripts/validate-agent.sh"
+           "hook-development/examples/load-context.sh"
+           "hook-development/examples/validate-bash.sh"
+           "hook-development/examples/validate-write.sh"
+           "hook-development/scripts/hook-linter.sh"
+           "hook-development/scripts/test-hook.sh"
+           "hook-development/scripts/validate-hook-schema.sh"
+           "plugin-settings/examples/read-settings-hook.sh"
+           "plugin-settings/scripts/parse-frontmatter.sh"
+           "plugin-settings/scripts/validate-settings.sh"
+         ]
+       );
+       superpowers = {
+         "hooks/session-start" = "#!/bin/sh";
+       };
+     };
+   ```
+4. The three huggingface-skills plants and their comment become superpowers' four (the user's decisions of 2026-12-18: the file missing, and a line 1 other than exactly `#!/bin/sh`, a carriage return included):
+   ```nix
+       # superpowers: its one file, missing, with a carriage return, with the other form, and already patched.
+       superpowers-missing = { copy = "superpowers"; file = "hooks/session-start"; line1 = null; };
+       superpowers-crlf = { copy = "superpowers"; file = "hooks/session-start"; line1 = "#!/bin/sh\r"; };
+       superpowers-bash = { copy = "superpowers"; file = "hooks/session-start"; line1 = "#!/bin/bash"; };
+       superpowers-env = { copy = "superpowers"; file = "hooks/session-start"; line1 = "#!/usr/bin/env sh"; };
+   ```
+5. `empty` is given `files = { };` (its comment: "Called as the copies' files call it, with an empty set."), and after it:
+   ```nix
+     # Called with an expected line 1 that line1-patch.nix does not rewrite.
+     otherForm = import (/. + "${repo}/claude-code/line1-patch.nix") { inherit (pkgs) runCommand lib; } {
+       name = "planted-other-form";
+       src = upstream.ralph-loop;
+       files = {
+         "hooks/stop-hook.sh" = "#!/bin/zsh";
+       };
+     };
+   ```
+6. `inherit plants empty;` becomes `inherit plants empty otherForm;`.
+
+In `scripts/test-plugin-patch.sh`:
+1. Its head comment, lines 2 to 13, becomes:
+   ```
+   # Test the line-1 patch of the three plugin copies (design, decision 8, as amended on 2026-12-18).
+   # claude-code/ralph-loop.nix, claude-code/plugin-dev.nix and claude-code/superpowers.nix each copy their upstream
+   # folder and rewrite line 1 of their listed files: from exactly #!/bin/bash to #!/usr/bin/env bash (ralph-loop's 2,
+   # plugin-dev's 10), and from exactly #!/bin/sh to #!/usr/bin/env sh (superpowers' hooks/session-start). Nothing else
+   # changes: no other byte, and no executable bit. Each copy's derivation is named claude-plugin-NAME. Its guard
+   # (described in claude-code/line1-patch.nix) refuses each plant, and at evaluation an empty set of files and an
+   # expected line 1 that it does not rewrite, with the message this test checks.
+   # The test set is scripts/test-plugin-patch.nix: each copy patched from the locked upstream, twelve planted defects,
+   # and line1-patch.nix given an empty set and another line 1 (only evaluated, never built). Each plant is first
+   # checked to hold its defect (COULD NOT RUN if not), so that a refusal comes from that defect. A copy whose file does
+   # not exist is a WRONG line, and its builds are not run.
+   # Usage: test-plugin-patch.sh (no argument). PASS names the 3 copies and the 12 plants refused; FAIL gives one WRONG
+   # line per problem. It builds small derivations: run it through heavy-job (--uses cpu).
+   ```
+2. `copies=(ralph-loop plugin-dev huggingface-skills)` becomes `copies=(ralph-loop plugin-dev superpowers)`.
+3. The reading of the spec, from `declare -A upstream nlisted …` to the 2/10/1 guard, becomes:
+   ```bash
+   declare -A upstream nlisted want plant_copy plant_file plant_line1
+   for c in "${copies[@]}"; do
+     upstream[$c]=$(jq -er --arg c "$c" '.upstream[$c]' "$WORK/spec.json") || could_not_run "no upstream folder for $c in the spec"
+     [ -d "${upstream[$c]}" ] || could_not_run "no upstream folder at ${upstream[$c]} ($c)"
+     # Each listed file and its expected line 1, NUL-separated.
+     jq --raw-output0 --arg c "$c" '.listed[$c] | to_entries[] | .key, .value' "$WORK/spec.json" >"$WORK/listed0-$c" \
+       || could_not_run "no listed file for $c in the spec"
+     : >"$WORK/listed-$c"
+     while IFS= read -r -d '' f && IFS= read -r -d '' l; do
+       printf '%s\n' "$f" >>"$WORK/listed-$c"
+       want[$c:$f]=$l
+     done <"$WORK/listed0-$c"
+     nlisted[$c]=$(wc -l <"$WORK/listed-$c")
+   done
+   # The design's decision 8, as amended on 2026-12-18: 2, 10 and 1 files.
+   [ "${nlisted[ralph-loop]}/${nlisted[plugin-dev]}/${nlisted[superpowers]}" = 2/10/1 ] \
+     || could_not_run "the spec lists ${nlisted[ralph-loop]}/${nlisted[plugin-dev]}/${nlisted[superpowers]} files, not 2/10/1"
+   ```
+4. After the plants are read, the guard becomes 12 plants, and each plant's file must be one its copy lists:
+   ```bash
+   [ "${#plants[@]}" -eq 12 ] || could_not_run "the spec has ${#plants[@]} plants, not 12"
+   for n in "${plants[@]}"; do
+     [ -n "${want[${plant_copy[$n]}:${plant_file[$n]}]+set}" ] || could_not_run "the plant $n names ${plant_file[$n]}, which ${plant_copy[$n]} does not list"
+   done
+   ```
+5. The empty list's block says "set": `m="planted-empty: the set of files to patch is empty; line1-patch.nix patches at least one file"`, "WRONG: line1-patch.nix accepts an empty set of files (it evaluates to …)" and "ok: an empty set of files is refused at evaluation: $m". After it, the same block for `otherForm`, with `other_ok`, `$WORK/other.out` and `$WORK/other.log`:
+   ```bash
+   other_ok=0
+   m="planted-other-form: the line 1 expected for hooks/stop-hook.sh is #!/bin/zsh; line1-patch.nix rewrites only #!/bin/bash and #!/bin/sh"
+   if nix eval --impure --raw --expr "$set_expr.otherForm.name" >"$WORK/other.out" 2>"$WORK/other.log"; then
+     echo "WRONG: line1-patch.nix accepts the expected line 1 #!/bin/zsh (it evaluates to $(cat "$WORK/other.out"))"
+     problems=$((problems + 1))
+   elif grep -qF -- "error: $m" "$WORK/other.log"; then
+     echo "ok: another expected line 1 is refused at evaluation: $m"
+     other_ok=1
+   else
+     echo "WRONG: another expected line 1 fails to evaluate without the guard's message ($m); last lines:"
+     tail -n 20 "$WORK/other.log" | sed 's/^/    /'
+     problems=$((problems + 1))
+   fi
+   ```
+6. In `refused`, the message of a planted line 1 names the file's expected line: `m="$c: line 1 of $f is not exactly ${want[$c:$f]} (it is: $(printf '%q' "${plant_line1[$n]}"))"`.
+7. The verdict:
+   ```bash
+   if [ "$problems" -eq 0 ]; then
+     [ "$copies_ok" -eq 3 ] && [ "$refused_ok" -eq 12 ] && [ "$empty_ok" -eq 1 ] && [ "$other_ok" -eq 1 ] \
+       || could_not_run "no problem found, yet $copies_ok of 3 copies, $refused_ok of 12 plants, $empty_ok of 1 empty set and $other_ok of 1 other line 1 were checked"
+     pass "the 3 copies (${copies[*]}) are patched at exactly line 1 of their 13 listed files, and the 12 planted defects are refused (${refused[*]}), as are an empty set of files and another expected line 1"
+   fi
+   ```
+Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+bash -n "$R/scripts/test-plugin-patch.sh" && echo "syntax ok"
+nix-instantiate --parse "$R/scripts/test-plugin-patch.nix" >/dev/null && echo "parses"
+```
+Expected: `syntax ok`, `parses`.
+
+- [ ] **Step 6: Red: the test on the committed line-1 patch (heavy, in the background)**
+
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
 /home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
-/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch test on the updated revision" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 3: the line-1 patch test on the updated revision" -- "$R/scripts/test-plugin-patch.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch test, red" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "red: the line-1 patch has no superpowers copy and takes a list" --expect 1 --expect-text "claude-code/superpowers.nix does not exist" -- "$R/scripts/test-plugin-patch.sh"
 ```
-Run the second command with Bash `run_in_background: true`, and wait for its notification. Then the check test, the same way:
+Run the second command with Bash `run_in_background: true`, and wait for its notification.
+
+Expected:
+1. "WRONG: …/claude-code/superpowers.nix does not exist; the builds of superpowers are not run".
+2. "WRONG: line1-patch.nix accepts an empty set of files (it evaluates to claude-plugin-planted-empty)", and "WRONG: line1-patch.nix accepts the expected line 1 #!/bin/zsh (it evaluates to claude-plugin-planted-other-form)": the committed patch asserts only that its list is not `[ ]`, and evaluating a name builds nothing (the planner evaluated the first on 2026-12-18).
+3. The 8 `planted:` lines of ralph-loop and plugin-dev; then their copies, each "ok: real.… builds, and differs from upstream only by line 1 of its N listed file(s)" (2 and 10); then 8 "ok: patched.… refused: …" lines, each naming `#!/bin/bash`.
+4. FAIL "3 problem(s) with the line-1 patch of the three copies", `as expected`, and `heavy-job: done, status 0`.
+
+- [ ] **Step 7: Commit the test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add scripts/test-plugin-patch.nix scripts/test-plugin-patch.sh
+git -C "$R" diff --cached --stat; git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: the line-1 patch test, each file with its line 1; superpowers' copy and its plants
+
+The user's decisions of 2026-12-18 (design, decision 8, as amended): the copies are ralph-loop, plugin-dev
+and superpowers, each listed file named with its expected line 1, #!/bin/bash or #!/bin/sh; huggingface-skills
+is no longer a copy, so its three plants go. superpowers' hooks/session-start is planted missing, with a
+carriage return, as #!/bin/bash and as #!/usr/bin/env sh; an empty set of files and an expected line 1 that
+the patch does not rewrite must be refused at evaluation. Red on the committed patch (phase 2 plan,
+Task 9.1, step 6).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: ` M scripts/test-plugin-patch.nix` and ` M scripts/test-plugin-patch.sh` only; the stat names those two; no `--summary` line; nothing between the last porcelain command and `porcelain-end`.
+
+- [ ] **Step 7a: Review (rule 12) of steps 5 to 7 and their commit, before step 8**
+
+- [ ] **Step 8: The code: the line-1 patch takes a set, superpowers' copy, huggingface-skills as it is**
+
+`claude-code/line1-patch.nix`, whole (choice 17):
+```nix
+# The line-1 patch shared by the plugin copies whose upstream starts files with #!/bin/bash or #!/bin/sh, a program by
+# its absolute path, which decision 8 does not allow (and NixOS has no /bin/bash): ralph-loop, plugin-dev and
+# superpowers (design, decision 8, as amended on 2026-12-18). Each copy's file gives its name and its listed files,
+# each with its expected line 1, and calls this one. The copy is named claude-plugin-NAME. It rewrites line 1 of each
+# listed file from exactly #!/bin/bash to #!/usr/bin/env bash, or from exactly #!/bin/sh to #!/usr/bin/env sh, and
+# changes nothing else: no other byte, and no mode. runCommand runs only this buildCommand, with no fixup phase, so
+# nothing else rewrites a line.
+# The guard, described here only:
+# - an empty set of files, and an expected line 1 other than #!/bin/bash and #!/bin/sh, are refused at evaluation,
+#   naming the copy, so that a copy cannot patch nothing or name a line this patch does not rewrite;
+# - the build is refused when a listed file is missing ("NAME: RELPATH is missing from SRC") or its line 1 is anything
+#   but exactly its expected line ("NAME: line 1 of RELPATH is not exactly EXPECTED (it is: LINE)", LINE escaped as
+#   bash's printf %q), so that an upstream change cannot leave a listed file silently unpatched.
+# A new file that breaks decision 8 is caught by decision 8's check (claude-code/check-plugin-programs.sh), not by this
+# guard. Tested by scripts/test-plugin-patch.sh.
+{ runCommand, lib }:
+{
+  name,
+  src,
+  files,
+}:
+let
+  # The line 1 each accepted form becomes.
+  rewrite = {
+    "#!/bin/bash" = "#!/usr/bin/env bash";
+    "#!/bin/sh" = "#!/usr/bin/env sh";
+  };
+  other = lib.filterAttrs (_: line: !(builtins.hasAttr line rewrite)) files;
+in
+assert lib.assertMsg (files != { })
+  "${name}: the set of files to patch is empty; line1-patch.nix patches at least one file";
+assert lib.assertMsg (other == { }) (
+  "${name}: "
+  + lib.concatStringsSep "; " (lib.mapAttrsToList (file: line: "the line 1 expected for ${file} is ${line}") other)
+  + "; line1-patch.nix rewrites only #!/bin/bash and #!/bin/sh"
+);
+runCommand "claude-plugin-${name}" { } ''
+  cp -r "${src}" "$out"
+  chmod -R u+w "$out"
+  # check RELPATH EXPECTED NEW: RELPATH exists and its line 1 is exactly EXPECTED; line 1 becomes NEW.
+  check() {
+    local file=$1 want=$2 new=$3 first
+    if [ ! -f "$out/$file" ]; then
+      echo ${lib.escapeShellArg name}": $file is missing from ${src}" >&2
+      exit 1
+    fi
+    first=$(head -n 1 "$out/$file")
+    if [ "$first" != "$want" ]; then
+      # %q prints the line escaped: nix's build log keeps only what follows a raw carriage return on a line, so one
+      # printed as is would drop this message.
+      printf '%s: line 1 of %s is not exactly %s (it is: %q)\n' ${lib.escapeShellArg name} "$file" "$want" "$first" >&2
+      exit 1
+    fi
+    sed -i "1s|.*|$new|" "$out/$file"
+  }
+  ${lib.concatStrings (
+    lib.mapAttrsToList (file: line: ''
+      check ${lib.escapeShellArgs [ file line rewrite.${line} ]}
+    '') files
+  )}
+''
+```
+`claude-code/superpowers.nix`, new (choice 18):
+```nix
+# superpowers' SessionStart hook runs hooks/run-hook.cmd, which runs hooks/session-start. At the revision locked on
+# 2026-12-18, line 1 of hooks/session-start is #!/bin/sh, a program by its absolute path, which decision 8 does not
+# allow (design, decision 8; the user's decisions of 2026-12-18). This copy rewrites it to #!/usr/bin/env sh through
+# claude-code/line1-patch.nix, which describes the patch and its guard. Tested by scripts/test-plugin-patch.sh.
+{
+  runCommand,
+  lib,
+  src,
+}:
+import ./line1-patch.nix { inherit runCommand lib; } {
+  name = "superpowers";
+  inherit src;
+  files = {
+    "hooks/session-start" = "#!/bin/sh";
+  };
+}
+```
+In `claude-code/ralph-loop.nix`, `files = [ … ];` becomes `files = lib.genAttrs [ "hooks/stop-hook.sh" "scripts/setup-ralph-loop.sh" ] (_: "#!/bin/bash");`, one file per line as before; in `claude-code/plugin-dev.nix`, `files = map (f: "skills/${f}") [ … ];` becomes `files = lib.genAttrs (map (f: "skills/${f}") [ … ]) (_: "#!/bin/bash");`, its ten files as they are.
+
+In `claude-code/plugins.nix`, with the Edit tool, three changes (its line 8, `#   their #!/bin/bash files rewritten …`, stays as it is: "The reverts" measured that an undo needs that unchanged line between this change and plugin-guard's comment):
+1. old_string, lines 6 and 7:
+   ```
+   # - superpowers: the root of its input;
+   # - ralph-loop and plugin-dev (plugins/NAME), and huggingface-skills (the root of its input): copies with line 1 of
+   ```
+   new_string:
+   ```
+   # - huggingface-skills: the root of its input;
+   # - superpowers (the root of its input): a copy with line 1 of hooks/session-start rewritten from #!/bin/sh to
+   #   #!/usr/bin/env sh (claude-code/superpowers.nix; the user's decisions of 2026-12-18);
+   # - ralph-loop and plugin-dev (plugins/NAME): copies with line 1 of
+   ```
+2. old_string `      superpowers = "${inputs.superpowers}";`, new_string `      superpowers = pkgs.callPackage ./superpowers.nix { src = "${inputs.superpowers}"; };`.
+3. old_string, the three lines of `huggingface-skills = pkgs.callPackage ./huggingface-skills.nix { … };`, new_string `      huggingface-skills = "${inputs.huggingface-skills}";`.
+
+Task 9c's anchors in this file, its line 5 and the `ralph-loop = …` line, stay as they are. Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+git -C "$R" rm -q claude-code/huggingface-skills.nix && echo "removed claude-code/huggingface-skills.nix"
+git -C "$R" add claude-code/superpowers.nix && echo "superpowers.nix added, so that the flake sees it"
+for f in claude-code/line1-patch.nix claude-code/superpowers.nix claude-code/ralph-loop.nix claude-code/plugin-dev.nix claude-code/plugins.nix; do nix-instantiate --parse "$R/$f" >/dev/null && echo "parses: $f"; done
+git -C "$R" status --porcelain
+```
+Expected: the two lines, five `parses:` lines, then ` M claude-code/line1-patch.nix`, ` M claude-code/plugin-dev.nix`, ` M claude-code/plugins.nix`, ` M claude-code/ralph-loop.nix`, `A  claude-code/superpowers.nix` and `D  claude-code/huggingface-skills.nix`, and nothing else. A flake `git+file://` reads only tracked files, so the new file is added before any evaluation (as in Task 5b).
+
+The planner evaluated this draft of `line1-patch.nix` on 2026-12-18 (the name for a good set; the two refusals, with the messages the test expects) and ran its build command on copies of superpowers' new folder: `#!/usr/bin/env sh` written, no other difference; the four plants refused with the messages the test expects.
+
+- [ ] **Step 9: Green: the patch test (heavy, in the background), and both configurations evaluate**
+
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
-/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check test on the updated revision (74 small builds)" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 3: decision 8's check test on the updated revision" -- "$R/scripts/test-plugin-programs.sh"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch test, green" --eta 10 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 4 (copies): the line-1 patch test on the new revisions" -- "$R/scripts/test-plugin-patch.sh"
 ```
-Expected, for each: PASS, and `heavy-job: done, status 0`. The check test's PASS names the 15 plugins passed, plugin-guard among them, and the 59 plants refused (phase 1, Task 7b). Task 9 starts only when Task 7, step 5 found no break, or once this plan is revised for the user's decisions, so both are expected to pass.
+Run the second command with Bash `run_in_background: true`, and wait for its notification. Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
+CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
+"$R/scripts/run-check.sh" "$L" "item 4 (copies): fcaddet evaluates with the copies" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.fcaddet.config" "$CC" --names-out "$M/work/p2-declared-fcaddet-copies.txt"
+"$R/scripts/run-check.sh" "$L" "item 4 (copies): f_caddet evaluates with the copies" -- "$R/scripts/check-claude-install.sh" hm-eval "git+file://$R#homeConfigurations.f_caddet.config" "$CC" --names-out "$M/work/p2-declared-f_caddet-copies.txt"
+cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-fcaddet-copies.txt" && cmp "$P2/declared-plugins.txt" "$M/work/p2-declared-f_caddet-copies.txt" && echo "the same 15 names"
+```
+Expected:
+1. The 12 `planted:` lines; the three copies' comparisons, each "ok: real.… builds, and differs from upstream only by line 1 of its N listed file(s)" (2, 10 and 1); "ok: an empty set of files is refused at evaluation: …" and "ok: another expected line 1 is refused at evaluation: …"; 12 "ok: patched.… refused: …" lines (superpowers' 4 name `#!/bin/sh`, the missing file as missing). Then PASS "the 3 copies (ralph-loop plugin-dev superpowers) are patched at exactly line 1 of their 13 listed files, and the 12 planted defects are refused (…), as are an empty set of files and another expected line 1", and `heavy-job: done, status 0`.
+2. PASS, PASS, then "the same 15 names". These evaluations read the working tree on purpose (no `?rev=`): the code is committed in step 10. Their name files are new (`-copies`), since `--names-out` refuses a file that exists and Task 9, step 4 wrote the others.
 
-- [ ] **Step 4: Review (rule 12), report to the user, and go on to Task 9a**
+- [ ] **Step 10: Commit the code**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add claude-code/line1-patch.nix claude-code/ralph-loop.nix claude-code/plugin-dev.nix claude-code/superpowers.nix claude-code/plugins.nix
+git -C "$R" diff --cached --stat; git -C "$R" diff --cached --summary
+git -C "$R" commit -m "claude-code: each patched file named with its line 1; superpowers a copy, huggingface-skills as it is
+
+The user's decisions of 2026-12-18 (design, decision 8, as amended): line1-patch.nix takes each listed file
+with its expected line 1, #!/bin/bash or #!/bin/sh, rewritten to #!/usr/bin/env bash or #!/usr/bin/env sh,
+and refuses another expected line and an empty set at evaluation. superpowers becomes a copy whose
+hooks/session-start (#!/bin/sh) is rewritten; huggingface-skills, whose one listed file is gone with its
+skill, is the root of its input. Tested by scripts/test-plugin-patch.sh (phase 2 plan, Task 9.1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. The porcelain of step 8.
+2. The stat names the five files and `claude-code/huggingface-skills.nix`; the summary shows `create mode 100644 claude-code/superpowers.nix` and `delete mode 100644 claude-code/huggingface-skills.nix`, and no `mode change`.
+3. Nothing between the last porcelain command and `porcelain-end`.
+
+- [ ] **Step 11: Two TEMPORARY mutations of the line-1 patch (heavy, in the background)**
+
+Each mutation TEMPORARILY disables one part of the committed patch, runs the test, which must FAIL, and restores the committed file in a `trap`, whatever happens; the trap checks it with `git diff`. The two anchors are whole lines of the committed `claude-code/line1-patch.nix`: where the committed code differs from the draft of step 8, the script names the committed lines, and `awk` refuses (status 3) an anchor that is not there exactly once. Write `$M/work/p2-mutate-line1.sh`:
+```bash
+#!/usr/bin/env bash
+# TEMPORARY mutations of claude-code/line1-patch.nix (phase 2 plan, Task 9.1). Each one disables one part of the patch,
+# runs the test, which must FAIL, and restores the committed file whatever happens. The production file must come back
+# byte-identical to the commit.
+#   env-bash  #!/bin/sh rewritten to #!/usr/bin/env bash instead of #!/usr/bin/env sh
+#   any-form  the comparison of line 1 with its expected line
+set -euo pipefail
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+[ $# -eq 1 ] || { echo "usage: p2-mutate-line1.sh env-bash|any-form" >&2; exit 2; }
+case $1 in
+  env-bash) old='    "#!/bin/sh" = "#!/usr/bin/env sh";'; new='    "#!/bin/sh" = "#!/usr/bin/env bash"; # TEMPORARY mutation'; want='WRONG: real.superpowers differs from upstream beyond line 1' ;;
+  any-form) old='    if [ "$first" != "$want" ]; then'; new='    if false; then # TEMPORARY mutation'; want='the patch did not refuse it' ;;
+  *) echo "usage: p2-mutate-line1.sh env-bash|any-form" >&2; exit 2 ;;
+esac
+f="$R/claude-code/line1-patch.nix"
+bak="$M/work/p2-line1-patch.nix.committed"
+cp "$f" "$bak"
+trap 'cp "$bak" "$f"; if git -C "$R" diff --quiet -- claude-code/line1-patch.nix; then echo "restored: claude-code/line1-patch.nix equals the commit"; else echo "RESTORE FAILED: claude-code/line1-patch.nix differs from the commit" >&2; fi' EXIT
+awk -v old="$old" -v new="$new" '$0 == old { print new; n++; next } { print } END { exit (n == 1 ? 0 : 3) }' "$bak" \
+  >"$M/work/p2-line1-patch.nix.mutated"
+cp "$M/work/p2-line1-patch.nix.mutated" "$f"
+echo "planted lines: $(grep -c 'TEMPORARY mutation' "$f")"
+"$R/scripts/run-check.sh" "$M/phase-2.log" "mutation $1: the line-1 patch test with a part of the patch TEMPORARILY disabled" --expect 1 --expect-text "$want" -- "$R/scripts/test-plugin-patch.sh"
+```
+Then run the two mutations one after the other, each `heavy-job run` line with Bash `run_in_background: true`, the second only after the first has ended:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/p2-mutate-line1.sh"; bash -n "$M/work/p2-mutate-line1.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch, TEMPORARY mutation env-bash" --eta 10 --uses cpu -- "$M/work/p2-mutate-line1.sh" env-bash
+```
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: line-1 patch, TEMPORARY mutation any-form" --eta 10 --uses cpu -- "$M/work/p2-mutate-line1.sh" any-form
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. `syntax ok`.
+2. `env-bash`: `planted lines: 1`; in the test's output, under superpowers' comparison, "line 1 of hooks/session-start is not exactly #!/usr/bin/env sh", then "WRONG: real.superpowers differs from upstream beyond line 1 of its 1 listed file(s)"; FAIL "1 problem(s) with the line-1 patch of the three copies", `as expected`, `restored: claude-code/line1-patch.nix equals the commit`, and `heavy-job: done, status 0`.
+3. `any-form`: `planted lines: 1`; 8 "WRONG: patched.… built; the patch did not refuse it" lines, for every plant with a wrong line 1 (`ralph-loop-stop-hook-env`, `ralph-loop-setup-sh`, `ralph-loop-stop-hook-crlf`, `plugin-dev-sh`, `plugin-dev-crlf`, `superpowers-crlf`, `superpowers-bash` and `superpowers-env`), while the four missing files are still refused; FAIL "8 problem(s) with the line-1 patch of the three copies", `as expected`, the `restored:` line, and `heavy-job: done, status 0`.
+4. Nothing between the porcelain command and `porcelain-end`.
+
+`RESTORE FAILED`, or a mutation whose test passes, stops the work and goes to the user (rule 3).
+
+- [ ] **Step 12: Review (rule 12) of steps 8 to 11 and their commit, report to the user, and go on to Task 9.2**
+
+---
+
+### Task 9.2: Decision 8's check reads a command hook's `shell` and `powershell` keys, and pins the reviewed `hooks/run-hook.cmd` (spec item 4)
+
+Only after Task 9.1. The user's decisions of 2026-12-18 (spec, decision 8, as amended): a command hook's `shell` key "must name a shell by its name, not by a path"; its `powershell` key is accepted, since Claude Code 2.1.337 ignores it (fact 11); and `hooks/run-hook.cmd`, reviewed in Task 9, step 2, is pinned again by its sha256, `3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4`. Two commits: the test, then the check, each reviewed before the next step (rule 12). As from Task 5 on, the code below is the plan's draft: the implementer owns the code, and the checks, with their expected outcomes, are what must hold. This task's green, decision 8's check test, is the first build of the 15 plugins at the new revisions, each through the check (order note).
+
+**Files:**
+- Modify: `scripts/test-plugin-programs.nix`, `scripts/test-plugin-programs.sh` (group 9's plants)
+- Modify: `claude-code/check-plugin-programs.sh` (its rule 6, the `shell` key; the `powershell` key; the pin of `hooks/run-hook.cmd`)
+- Modify: `scripts/check-plugin-sources.sh` (its pin of decision 8's check, choice 28)
+- Throwaway: `$M/work/p2-mutate-check.sh`, with its copies `$M/work/p2-check-plugin-programs.sh.committed` and `.mutated` (step 7)
+
+- [ ] **Step 1: The test: three plants of a hook's `shell` key**
+
+In `scripts/test-plugin-programs.nix`, after group 8 (choice 25):
+```nix
+    # 9. A command hook's shell key (the user's decisions of 2026-12-18): a path is a break; another name, such as
+    # powershell, and a value that is not a string are cases not handled. The case that passes is the real
+    # superpowers, whose SessionStart hook has "shell": "bash" and a powershell key.
+    i9-shell-path = {
+      host = "code-simplifier";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = "/bin/bash"; };
+      breaks = [ { where = "hooks/hooks.json"; needles = [ "key shell" "/bin/bash" ]; } ];
+    };
+    i9-shell-other = {
+      host = "commit-commands";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = "powershell"; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "key shell" "powershell" ]; } ];
+    };
+    i9-shell-not-string = {
+      host = "pr-review-toolkit";
+      files."hooks/hooks.json" = hooksFile "PreToolUse" { type = "command"; command = "true"; shell = [ "bash" ]; };
+      notHandled = [ { where = "hooks/hooks.json"; needles = [ "key shell" "not a string" ]; } ];
+    };
+```
+Its head comment's "(two for the last)" becomes "(two for i8-two-refusals)". In `scripts/test-plugin-programs.sh`, `expected_plugins=15 expected_plants=59` becomes `expected_plugins=15 expected_plants=62`. Then:
+```bash
+R=/home/francois/Devel/nix/dothome
+bash -n "$R/scripts/test-plugin-programs.sh" && echo "syntax ok"
+nix-instantiate --parse "$R/scripts/test-plugin-programs.nix" >/dev/null && echo "parses"
+```
+Expected: `syntax ok`, `parses`.
+
+- [ ] **Step 2: Red: the test on the committed check (heavy, in the background)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check test, red (77 small builds)" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "red: decision 8's check does not read a hook's shell and powershell keys yet" --expect 1 --expect-text "WRONG: plugins.superpowers" -- "$R/scripts/test-plugin-programs.sh"
+```
+Run the second command with Bash `run_in_background: true`, and wait for its notification.
+
+Expected:
+1. 14 "ok: plugins.… passes decision 8's check, and its output is the tree it checked" lines: ralph-loop and plugin-dev as Task 9.1's copies, huggingface-skills as the root of its input. Then "WRONG: plugins.superpowers: it does not build", after the check's three lines for superpowers' copy: its SessionStart hook's keys `powershell` and `shell` (keys the check does not know), and `hooks/run-hook.cmd` (the pinned file changed, now `3facdb14…`), each a case not handled.
+2. The 59 plants of groups 1 to 8 refused, each "ok: checked.… refused, named with its kind of line".
+3. WRONG for the three new plants: `checked.i9-shell-path` (no break line holds `["key shell","/bin/bash"]`, and a not-handled line), `checked.i9-shell-other` (no not-handled line holds `"powershell"`) and `checked.i9-shell-not-string` (none holds `"not a string"`): the committed check reads the key only as one it does not know.
+4. FAIL "4 problem(s) with decision 8's check", `as expected`, and `heavy-job: done, status 0`.
+
+- [ ] **Step 3: Commit the test**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add scripts/test-plugin-programs.nix scripts/test-plugin-programs.sh
+git -C "$R" diff --cached --stat; git -C "$R" diff --cached --summary
+git -C "$R" commit -m "scripts: decision 8's check test, a command hook's shell key
+
+The user's decisions of 2026-12-18 (design, decision 8, as amended): a command hook's shell key must name a
+shell by its name. Three plants: a path (a break), powershell and a value that is not a string (cases not
+handled); the real superpowers, whose SessionStart hook has \"shell\": \"bash\" and a powershell key, must
+pass. Red on the committed check (phase 2 plan, Task 9.2, step 2).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: ` M scripts/test-plugin-programs.nix` and ` M scripts/test-plugin-programs.sh` only; the stat names those two; no `--summary` line; nothing between the last porcelain command and `porcelain-end`.
+
+- [ ] **Step 3a: Review (rule 12) of steps 1 to 3 and their commit, before step 4**
+
+- [ ] **Step 4: The check: the two keys, the pin; then `check-plugin-sources.sh`'s pin of the check**
+
+In `claude-code/check-plugin-programs.sh` (choices 21 and 22):
+1. In the jq list `hook_keys`, the command hook's keys gain `"shell"` and `"powershell"`:
+   ```
+     command: ["type", "command", "if", "shell", "powershell", "timeout", "onFailure", "statusMessage", "once", "async",
+       "asyncRewake", "holdsTools", "rewakeMessage", "rewakeSummary", "cloud"],
+   ```
+2. In `hooks_object`, after the record of a command hook's command, one more record for its `shell` key (a new kind, `shell`):
+   ```
+                        else nh($hw; "a command hook whose command is not a string, a shape this check does not read") end),
+                       (if $hook.type != "command" or ($hook | has("shell") | not) then empty
+                        elif ($hook.shell | type) == "string" then rec("shell"; $hw; $hook.shell)
+                        else nh($hw + ": key shell"; "a shell key that is not a string, a shape this check does not read") end)
+   ```
+   in place of the line that ends that record (`… a shape this check does not read") end)`), and the comment above `LIB` lists the new kind: "shell (a command hook's shell key; the text is its value)".
+3. In `records`, after the `hook)` line: `      shell) check_shell "$where" "$text" ;;`, and before `records`:
+   ```bash
+   # Rule 6: check_shell WHERE VALUE, the shell key of a command hook.
+   check_shell() {
+     case $2 in
+       bash) ;;
+       */*) brk "$1: key shell" "its shell key $(shown "$2") names a shell by a path, not by its name" ;;
+       *) not_handled "$1: key shell" "its shell key is $(shown "$2"): a command this check reads as bash reads it may run under another shell" ;;
+     esac
+   }
+   ```
+4. The pin, with its comment:
+   ```bash
+   # The named files of rule 3: NAME:RELPATH and the sha256 each is pinned to (superpowers' at 522986da, reviewed on
+   # 2026-12-18 against decision 8: phase 2 plan, Task 9, step 2, and the review saved as
+   # ~/.local/state/claude-code-plugins-migration/reference/phase-2/run-hook-review.md).
+   pinned() {
+     case $NAME:$1 in
+       superpowers:hooks/run-hook.cmd) echo 3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4 ;;
+     esac
+   }
+   ```
+5. The rules in the head comment: rule 3's named file is "pinned by its sha256 (at superpowers' 522986da, after its review of 2026-12-18)"; rule 5 adds that a command hook's `shell` and `powershell` keys are known; and a new rule after rule 5:
+   ```
+   # 6. A command hook's shell key, which picks the shell that runs its command (Claude Code 2.1.337's schema: "'bash'
+   #    uses your $SHELL (bash/zsh/sh); 'powershell' uses pwsh"): exactly bash passes; a value that holds a / is a
+   #    break (a shell named by a path); any other string, and a value that is not a string, is a case not handled.
+   #    Its powershell key, the command for Windows, is accepted whatever it holds: Claude Code 2.1.337 drops it
+   #    unread (the user's decisions of 2026-12-18).
+   ```
+Then the red of `check-plugin-sources.sh`'s pin of the check (choice 28), the pin, and its green:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; S=$R/scripts/check-plugin-sources.sh
+bash -n "$R/claude-code/check-plugin-programs.sh" && echo "syntax ok"
+"$R/scripts/run-check.sh" "$L" "red: check-plugin-sources.sh was read against the check before this change" --expect 2 --expect-text "the one this script was read against" -- "$S" engines "$P2/trees-new.map" 2.1.337
+sha256sum "$R/claude-code/check-plugin-programs.sh"
+```
+Expected: `syntax ok`; COULD NOT RUN "decision 8's check, …/claude-code/check-plugin-programs.sh, has sha256 <the new one>, not a00ebea1…, the one this script was read against. Read again against it: …", then `as expected`; then the new sha256.
+
+The places that COULD NOT RUN names were read again against this change: it reads one more key of a command hook, in `hooks/hooks.json` and the other hooks the check reads, and no other file; it does not change which JSON files, which markdown files or which `#!/usr/bin/env` lines are read, nor the markdown reading, nor where a front matter starts. In `scripts/check-plugin-sources.sh`, `CHECK_SHA256` becomes that new sha256, and its comment's last sentence, "Phase 2 keeps the check as it is; phase 3 changes it.", becomes "Phase 2 changed it once, at its Task 9.2 (a command hook's shell and powershell keys, and the pin of hooks/run-hook.cmd), which none of these places reads; phase 3 changes it." Then:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; S=$R/scripts/check-plugin-sources.sh
+bash -n "$S" && echo "syntax ok"
+"$R/scripts/run-check.sh" "$L" "item 4 (decision 8): check-plugin-sources.sh pins the changed check" -- "$S" engines "$P2/trees-new.map" 2.1.337
+```
+Expected: `syntax ok`, then the output of Task 7, step 5, Expected 2: 14 "ok" lines and the two information lines, then PASS.
+
+The planner ran this draft of the check on 2026-12-18, outside the build, on superpowers' new folder (one break, `hooks/session-start`, and no case not handled), on a copy whose `hooks/session-start` was patched (PASS), and on planted hooks files: `/bin/bash` a break, `powershell` and `zsh` cases not handled, `["bash"]` the case not handled of a value that is not a string, `bash` a PASS, and a prompt hook with a `shell` key the case not handled of an unknown key.
+
+- [ ] **Step 5: Green: decision 8's check test (heavy, in the background)**
+
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check test, green (77 small builds)" --eta 15 --uses cpu -- "$R/scripts/run-check.sh" "$L" "item 4 (decision 8): decision 8's check test on the new revisions" -- "$R/scripts/test-plugin-programs.sh"
+```
+Run the second command with Bash `run_in_background: true`, and wait for its notification.
+
+Expected: the 15 plugins pass, superpowers' PASS line among them ("PASS: superpowers: decision 8 holds: …, 1 hook command(s), …"), and the 62 plants are refused. Then PASS "the 15 plugins pass decision 8's check (…), and the 62 plants are refused, each named with its kind of line (…)", and `heavy-job: done, status 0`.
+
+- [ ] **Step 6: Commit the check and its pin**
+
+```bash
+R=/home/francois/Devel/nix/dothome
+BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
+git -C "$R" status --porcelain
+git -C "$R" add claude-code/check-plugin-programs.sh scripts/check-plugin-sources.sh
+git -C "$R" diff --cached --stat; git -C "$R" diff --cached --summary
+git -C "$R" commit -m "claude-code/check-plugin-programs.sh: a command hook's shell and powershell keys; run-hook.cmd pinned again
+
+The user's decisions of 2026-12-18 (design, decision 8, as amended): a command hook's shell key passes when
+it is exactly bash, is a break when it names a shell by a path, and is a case not handled otherwise; its
+powershell key is accepted, since Claude Code 2.1.337 drops it unread; superpowers' hooks/run-hook.cmd,
+reviewed against decision 8 at 522986da, is pinned again (3facdb14). check-plugin-sources.sh's pin of the
+check moves with it (phase 2 plan, Task 9.2).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01DKA2vAbrMbdjYommaNycc5"
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected: ` M claude-code/check-plugin-programs.sh` and ` M scripts/check-plugin-sources.sh` only; the stat names those two; no `--summary` line (both stay executable); nothing between the last porcelain command and `porcelain-end`.
+
+- [ ] **Step 7: Two TEMPORARY mutations of the check (heavy, in the background)**
+
+As in Task 9.1, step 11: each mutation TEMPORARILY disables one part of the committed check, runs the test, which must FAIL, and restores the committed file in a `trap`. The anchors are whole lines of the committed `claude-code/check-plugin-programs.sh` (the script names the committed lines where they differ from the draft; `awk` refuses, status 3, an anchor that is not there exactly once). Write `$M/work/p2-mutate-check.sh`:
+```bash
+#!/usr/bin/env bash
+# TEMPORARY mutations of claude-code/check-plugin-programs.sh (phase 2 plan, Task 9.2). Each one disables one part of
+# the check, runs the test, which must FAIL, and restores the committed file whatever happens. The production file must
+# come back byte-identical to the commit.
+#   shell-path     a shell key that holds a / is no longer a break
+#   no-powershell  the powershell key is no longer a known key
+set -euo pipefail
+R=/home/francois/Devel/nix/dothome
+M=/home/francois/.local/state/claude-code-plugins-migration
+[ $# -eq 1 ] || { echo "usage: p2-mutate-check.sh shell-path|no-powershell" >&2; exit 2; }
+case $1 in
+  shell-path)
+    old='    */*) brk "$1: key shell" "its shell key $(shown "$2") names a shell by a path, not by its name" ;;'
+    new='    */*) ;; # TEMPORARY mutation'; want='checked.i9-shell-path' ;;
+  no-powershell)
+    old='  command: ["type", "command", "if", "shell", "powershell", "timeout", "onFailure", "statusMessage", "once", "async",'
+    new='  command: ["type", "command", "if", "shell", "timeout", "onFailure", "statusMessage", "once", "async", # TEMPORARY mutation'
+    want='WRONG: plugins.superpowers' ;;
+  *) echo "usage: p2-mutate-check.sh shell-path|no-powershell" >&2; exit 2 ;;
+esac
+f="$R/claude-code/check-plugin-programs.sh"
+bak="$M/work/p2-check-plugin-programs.sh.committed"
+cp "$f" "$bak"
+trap 'cp "$bak" "$f"; if git -C "$R" diff --quiet -- claude-code/check-plugin-programs.sh; then echo "restored: claude-code/check-plugin-programs.sh equals the commit"; else echo "RESTORE FAILED: claude-code/check-plugin-programs.sh differs from the commit" >&2; fi' EXIT
+awk -v old="$old" -v new="$new" '$0 == old { print new; n++; next } { print } END { exit (n == 1 ? 0 : 3) }' "$bak" \
+  >"$M/work/p2-check-plugin-programs.sh.mutated"
+cp "$M/work/p2-check-plugin-programs.sh.mutated" "$f"
+echo "planted lines: $(grep -c 'TEMPORARY mutation' "$f")"
+"$R/scripts/run-check.sh" "$M/phase-2.log" "mutation $1: decision 8's check test with a part of the check TEMPORARILY disabled" --expect 1 --expect-text "$want" -- "$R/scripts/test-plugin-programs.sh"
+```
+`cp` onto the existing file keeps its mode, so the check stays executable through the mutation and after the restore; the trap's `git diff --quiet` sees a mode change too. Then run the two mutations one after the other, each `heavy-job run` line with Bash `run_in_background: true`, the second only after the first has ended:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+chmod 755 "$M/work/p2-mutate-check.sh"; bash -n "$M/work/p2-mutate-check.sh" && echo "syntax ok"
+/home/francois/.claude/skills/heavy-jobs/heavy-job status; ps -eo pid,etime,pcpu,args --sort=-pcpu | head -15
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check, TEMPORARY mutation shell-path" --eta 15 --uses cpu -- "$M/work/p2-mutate-check.sh" shell-path
+```
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration
+/home/francois/.claude/skills/heavy-jobs/heavy-job run --what "dothome: decision 8's check, TEMPORARY mutation no-powershell" --eta 15 --uses cpu -- "$M/work/p2-mutate-check.sh" no-powershell
+git -C "$R" status --porcelain; echo "porcelain-end"
+```
+Expected:
+1. `syntax ok`.
+2. `shell-path`: `planted lines: 1`; "WRONG: checked.i9-shell-path (on code-simplifier): it built; the check did not refuse it"; FAIL "1 problem(s) with decision 8's check", `as expected`, `restored: claude-code/check-plugin-programs.sh equals the commit`, and `heavy-job: done, status 0`.
+3. `no-powershell`: `planted lines: 1`; "WRONG: plugins.superpowers: it does not build", after the check's line "…: key powershell: not handled by this check yet …". The plants on superpowers expect cases not handled or replace its hooks file, so they are still refused as before; FAIL "1 problem(s) with decision 8's check", `as expected`, the `restored:` line, and `heavy-job: done, status 0`.
+4. Nothing between the porcelain command and `porcelain-end`.
+
+`RESTORE FAILED`, or a mutation whose test passes, stops the work and goes to the user (rule 3).
+
+- [ ] **Step 8: Review (rule 12) of steps 4 to 7 and their commit, report to the user, and go on to Task 9a**
 
 ---
 
@@ -5054,7 +5887,7 @@ Expected, for each: PASS, and `heavy-job: done, status 0`. The check test's PASS
 - Create: `scripts/lib/sg-texts.py`, `scripts/lib/hook-metrics.py`, `scripts/check-security-guidance.sh`, `scripts/check-commit-review.sh`
 - Throwaway: `$M/work/p2-hook-python` (a link to the hook Python, kept to the end of the phase); `$M/work/p2-make-review-repo.sh` and `$M/work/p2-review-fixture.sh` (kept: Task 14 uses the first); the control folders of steps 7 and 9, removed in those steps.
 
-These checks run hooks with a scratch `HOME`, state folder and data folder. A hook that could reach a model runs under `unshare -rn` (no network) and, where it has a key, with a closed API port; both are for safety. The one key is the dummy key of `stop-gate`: it gets the Stop hook past its no-credentials exit (skip reason 3), which comes before the switch that check is about. No model is called.
+These checks run hooks with a scratch `HOME`, state folder and data folder. A hook that could reach a model runs under `unshare -rn` (no network) and, where it has a key, with a closed API port; both are for safety. The one key is the dummy key of `stop-gate`: it gets the Stop hook past its no-credentials exit (skip reason 3), which comes before the switch that check is about. No model is called. `stop-gate` also gives the hook a stand-in `claude_agent_sdk`, so that upstream's Stop hook, which calls the SDK bootstrap before its switch when a review can run, starts no install here (fact 10), and it fails when one is started anyway.
 
 - [ ] **Step 1: Red: the two check scripts do not exist yet**
 
@@ -5374,8 +6207,12 @@ Expected: `syntax ok`.
 #     outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install) and leaves no agent-sdk-* entry.
 #   check-security-guidance.sh stop-gate PLUGIN
 #     PLUGIN's Stop hook, in a scratch repository, reports skip reason 50: the end-of-turn review is off by its own
-#     switch. The dummy key gets the hook past the no-credentials exit (skip reason 3), which comes before the switch;
-#     the absent network and the closed API port are for safety only. Upstream's hook goes on past the switch.
+#     switch, and the hook starts no SDK install. The dummy key gets the hook past the no-credentials exit (skip reason
+#     3), which comes before the switch; the absent network and the closed API port are for safety only. Upstream's
+#     hook goes on past the switch. With a key, the hook also calls the SDK bootstrap before its switch (plan, fact 10):
+#     where claude_agent_sdk does not import, that writes .sdk_bootstrap_spawned in the state folder and starts
+#     ensure_agent_sdk.py, which would build a virtualenv. So the run gets a stand-in claude_agent_sdk (an empty package
+#     on PYTHONPATH), which the patched launcher unsets with every PYTHON* variable, and FAIL when that file appears.
 #   check-security-guidance.sh installs ROOT...
 #     No agent-sdk-* entry anywhere under the ROOTs (searched recursively). A ROOT that does not exist is reported.
 #   check-security-guidance.sh first-session DIR ROOT...
@@ -5559,7 +6396,9 @@ cmd_stop_gate() {
   cmd=$(jq -er '.hooks.Stop[0].hooks[0].command' "$pl/hooks/hooks.json") \
     || could_not_run "no Stop hook command in $pl/hooks/hooks.json"
   make_workdir
-  mkdir "$WORK/home" "$WORK/state" "$WORK/repo"
+  mkdir "$WORK/home" "$WORK/state" "$WORK/repo" "$WORK/standin" "$WORK/standin/claude_agent_sdk"
+  # The stand-in claude_agent_sdk (see the head of this script): upstream's hook finds it and starts no install.
+  : >"$WORK/standin/claude_agent_sdk/__init__.py"
   git -C "$WORK/repo" init --quiet
   git -C "$WORK/repo" -c user.name=p2 -c user.email=p2@example.invalid -c commit.gpgsign=false \
     commit --quiet --allow-empty -m start
@@ -5567,7 +6406,7 @@ cmd_stop_gate() {
     >"$WORK/input.json"
   unshare -rn env -i PATH="$BASE_PATH" HOME="$WORK/home" SECURITY_WARNINGS_STATE_DIR="$WORK/state" \
     SECURITY_GUIDANCE_DEBUG_LOG="$WORK/log.txt" ANTHROPIC_API_KEY=sk-ant-p2-dummy ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
-    SG_AGENTIC_CLI_PATH=/nonexistent/claude CLAUDE_PLUGIN_ROOT="$pl" \
+    SG_AGENTIC_CLI_PATH=/nonexistent/claude CLAUDE_PLUGIN_ROOT="$pl" PYTHONPATH="$WORK/standin" \
     bash -c 'cd "$1" && exec bash -c "$2"' stop-gate "$WORK/repo" "$cmd" \
     <"$WORK/input.json" >"$WORK/out" 2>"$WORK/err" || st=$?
   echo "status $st; stdout:"
@@ -5577,7 +6416,10 @@ cmd_stop_gate() {
   { grep -F 'Stop hook' "$WORK/log.txt" 2>/dev/null || true; } | sed 's/^/    /'
   reason=$(jq -r 'select(type == "object" and has("metrics")) | .metrics.skip_reason // "none"' "$WORK/out" 2>/dev/null | tail -n 1) || reason=""
   [ -n "$reason" ] || could_not_run "the Stop hook reported no metrics (status $st)"
-  if [ "$reason" = 50 ]; then pass "the Stop hook skips the review at its own switch (skip reason 50)"; fi
+  if [ -e "$WORK/state/.sdk_bootstrap_spawned" ]; then
+    fail "the Stop hook started an SDK install ($WORK/state/.sdk_bootstrap_spawned was written; skip reason $reason)"
+  fi
+  if [ "$reason" = 50 ]; then pass "the Stop hook skips the review at its own switch (skip reason 50), and starts no SDK install"; fi
   fail "the Stop hook's skip reason is $reason, not 50: the end-of-turn review is not off by its own switch"
 }
 
@@ -5711,25 +6553,25 @@ Expected: `syntax ok`.
 
 - [ ] **Step 6: Red runs on the upstream folder**
 
-Upstream is what the checks must refuse. The `stop-gate` run is kept off the network; the `sdk-noop` red run comes in step 7, on a stand-in, so that no pip or virtualenv runs here.
+Upstream is what the checks must refuse. The `stop-gate` run is kept off the network; the `sdk-noop` red run comes in step 7, on a stand-in, so that no pip or virtualenv runs here, and `stop-gate`'s stand-in SDK keeps upstream's Stop hook from starting an install (fact 10).
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337; S=$R/scripts/check-security-guidance.sh
 SG_NEW=$(awk '$1 == "security-guidance" { print $2 }' "$P2/trees-new.map"); PYENV=$(readlink -f "$M/work/p2-hook-python")
 "$R/scripts/run-check.sh" "$L" "red: upstream security-guidance is not patched" --expect 1 --expect-text "is the same as upstream: the patch did not change it" -- "$S" changed "$SG_NEW" "$SG_NEW"
-"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance holds the old findings texts" --expect 1 --expect-text "sg-texts: verdict FAIL" -- "$S" texts "$SG_NEW" "$SG_NEW" keep
+"$R/scripts/run-check.sh" "$L" "red: upstream security-guidance holds the old findings texts" --expect 1 --expect-text "sg-texts: verdict FAIL" -- "$S" texts "$SG_NEW" "$SG_NEW" "$(cat "$P2/prompt-hook-choice.txt")"
 "$R/scripts/run-check.sh" "$L" "red: upstream's hooks take the first python on PATH, with the stop review on" --expect 1 --expect-text "WRONG: hook 1 (status " -- "$S" hooks "$SG_NEW" "$PYENV" "$CC/bin/claude"
 "$R/scripts/run-check.sh" "$L" "red: upstream's Stop hook goes past its own switch" --expect 1 --expect-text "the Stop hook's skip reason is 9, not 50" -- "$S" stop-gate "$SG_NEW"
 "$R/scripts/run-check.sh" "$L" "red: fcaddet still links upstream security-guidance" --expect 1 --expect-text "not the derivation of claude-code/security-guidance.nix" -- "$S" configured "git+file://$R#homeConfigurations.fcaddet.config.programs.claude-code.plugins.security-guidance" "$(cat "$P2/prompt-hook-choice.txt")"
 ```
 Expected:
 1. 5 WRONG lines "hooks/… is the same as upstream: the patch did not change it", then FAIL, then `as expected`.
-2. 10 WRONG lines, one for each check of `sg-texts.py`, then `sg-texts: verdict FAIL`, then FAIL, then `as expected`.
+2. 10 WRONG lines, one for each check of `sg-texts.py`, among them the one of `hooks/hooks.json` with the prompt hook choice recorded at Task 8 (`5`), then `sg-texts: verdict FAIL`, then FAIL, then `as expected`.
 3. "control: …/bin/python3 with the planted PYTHONPATH fails with the planted error", "ok: claude_agent_sdk imports in …", then 9 WRONG lines "hook N (status 0): bash …". Under each: `planted=python3.13`, `stop=<unset>`, `cli=<unset>`, the planted `pythonpath=`, and `sdk=error: RuntimeError: planted claude_agent_sdk from PYTHONPATH`. Then FAIL "9 problem(s) among the 9 hook command(s) …", then `as expected`.
-4. The Stop hook's output, with the plugin's log line "Stop hook: empty review set"; FAIL "the Stop hook's skip reason is 9, not 50 …", then `as expected`.
-   - Upstream's switch is on (`ENABLE_STOP_REVIEW` defaults to 1), so the hook goes past line 3371.
-   - Outside a remote session, `ensure_anthropic_reachable()` (`llm.py` line 582) returns true without a probe, so the next exit (skip reason 10) does not stop it either. It stops at skip reason 9 (`security_reminder_hook.py` lines 3514 and 3515): the scratch repository has no change to review.
-   - The dummy key is what gets the hook past skip reason 3 (no credentials, line 3364), which comes before the switch; without it, upstream and the patched copy would both stop at 3. The absent network and the closed API port are there for safety only.
+4. The Stop hook's output, with the plugin's log line "Stop hook: empty review set", and no line about an SDK install (the stand-in SDK imports, so the hook starts none); FAIL "the Stop hook's skip reason is 9, not 50 …", then `as expected`.
+   - Upstream's switch is on (`ENABLE_STOP_REVIEW` defaults to 1), so the hook goes past lines 3378 to 3381 (at `03ee161f`, fact 10).
+   - Outside a remote session, `ensure_anthropic_reachable()` (`llm.py` line 582) returns true without a probe, so the next exit (skip reason 10) does not stop it either. It stops at skip reason 9 (`security_reminder_hook.py` lines 3521 and 3522): the scratch repository has no change to review.
+   - The dummy key is what gets the hook past skip reason 3 (no credentials, line 3371), which comes before the switch; without it, upstream and the patched copy would both stop at 3. The absent network and the closed API port are there for safety only.
 5. "ok: … is /nix/store/…-claude-plugin-security-guidance": since phase 1, the upstream folder's value is phase 1's check around it, which has that name. Then FAIL "… has no hookPython claude promptHook in its passthru: not the derivation of claude-code/security-guidance.nix", then `as expected`.
 
 Run 5 reads the working tree on purpose (no `?rev=`): it is the red of the configuration before Task 9c, which runs it again on the working tree right before its change and turns it green there before its commit.
@@ -5800,6 +6642,19 @@ Expected:
 16. `hook result rows: 0`, "entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", the registration line, then COULD NOT RUN "no hook result with sdk_bootstrap in its metrics in …: the end of the SessionStart hook ensure_agent_sdk.py was not seen; entries whose metrics cannot be read: debug.1.txt (the older part of the log after a rotation, not read)", then `as expected`.
 
    Controls 15 and 16 end in COULD NOT RUN whatever the log says, since the end of the SessionStart hook is missing; they show that the reason is named.
+
+Then one control of `stop-gate`'s install check: a stand-in plugin whose Stop hook writes `.sdk_bootstrap_spawned` in the state folder, as upstream's does when the SDK does not import (fact 10), and reports skip reason 50:
+```bash
+R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log
+S=$R/scripts/check-security-guidance.sh; SP=$M/work/p2-fake-stop
+if [ -e "$SP" ]; then echo "STOP: $SP exists"; exit 2; fi
+mkdir -p "$SP/hooks"
+printf '%s\n' '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop.sh\""}]}]}}' > "$SP/hooks/hooks.json"
+printf '%s\n' 'touch "$SECURITY_WARNINGS_STATE_DIR/.sdk_bootstrap_spawned"' 'echo "{\"metrics\": {\"skip_reason\": 50}}"' > "$SP/hooks/stop.sh"
+"$R/scripts/run-check.sh" "$L" "control: stop-gate fails when the Stop hook starts an SDK install, whatever its skip reason" --expect 1 --expect-text "the Stop hook started an SDK install" -- "$S" stop-gate "$SP"
+rm -r "$SP" && echo "removed $SP"
+```
+Expected: `status 0`, the stdout line `{"metrics": {"skip_reason": 50}}`, then FAIL "the Stop hook started an SDK install (…/state/.sdk_bootstrap_spawned was written; skip reason 50)", then `as expected`, then "removed …/work/p2-fake-stop".
 
 - [ ] **Step 8: Write `scripts/check-commit-review.sh`**
 
@@ -6933,10 +7788,10 @@ new_string: that line, then
         src = "${official}/plugins/security-guidance";
         hookPython = pkgs.python3.withPackages (ps: [ ps.claude-agent-sdk ]);
         claude = "${package}/bin/claude";
-        promptHook = "keep";
+        promptHook = 5;
       };
 ```
-   `promptHook` is the choice recorded in `$P2/prompt-hook-choice.txt`: `"keep"` or `"drop"` in quotes, or the number of seconds without quotes (for example `30`).
+   `promptHook` is the choice recorded in `$P2/prompt-hook-choice.txt`: `"keep"` or `"drop"` in quotes, or the number of seconds without quotes. The user chose a limit of 5 seconds on 2026-12-18 (`$P2/prompt-hook-choice.txt` holds `5`), so the line is `promptHook = 5;`. The patch writes it as `"timeout": 5` on the UserPromptSubmit hook (Task 9b), and Claude Code 2.1.337 reads a command hook's `timeout` in seconds (fact 11).
 
 Then:
 ```bash
@@ -6965,7 +7820,7 @@ These evaluations read the working tree on purpose (no `?rev=`): `claude-code/pl
 
 - [ ] **Step 3b: The module's security-guidance goes through decision 8's check (heavy, three small builds)**
 
-`configured` reads the value's name and passthru, which the patched derivation has whether the module passes it through decision 8's check or links it alone, and decision 8's check test last ran at Task 9, step 3, when `claude-code/plugins.nix` still gave security-guidance as upstream wrote it. So the wiring is shown once here, by phase 1's Task 8, step 4b method: the module's security-guidance value builds as declared, and fails, naming the planted file, when the `claude-plugins-official` input is a copy whose `plugins/security-guidance` holds `PLANTED-decision-8.sh`, line 1 `#!/bin/sh`. A third build is the control that the WRONG of the second one can fire (the plan review's c2): the patched derivation alone, `claude-code/security-guidance.nix` called on the planted copy as `scripts/test-security-guidance-patch.nix` calls it, must build, since nothing in it runs decision 8's check. Write `$M/work/p2-sg-wiring.sh`:
+`configured` reads the value's name and passthru, which the patched derivation has whether the module passes it through decision 8's check or links it alone, and decision 8's check test last ran at Task 9.2, steps 5 and 7 (its green and its two mutations), when `claude-code/plugins.nix` still gave security-guidance as upstream wrote it. So the wiring is shown once here, by phase 1's Task 8, step 4b method: the module's security-guidance value builds as declared, and fails, naming the planted file, when the `claude-plugins-official` input is a copy whose `plugins/security-guidance` holds `PLANTED-decision-8.sh`, line 1 `#!/bin/sh`. A third build is the control that the WRONG of the second one can fire (the plan review's c2): the patched derivation alone, `claude-code/security-guidance.nix` called on the planted copy as `scripts/test-security-guidance-patch.nix` calls it, must build, since nothing in it runs decision 8's check. Write `$M/work/p2-sg-wiring.sh`:
 ```bash
 #!/usr/bin/env bash
 # Phase 2, Task 9c, step 3b: the module's security-guidance value must build as declared, and must fail, naming the
@@ -7115,18 +7970,18 @@ Then the plugin links, with controls. They compare the 14 plugins of the maps; p
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 P=$R/scripts/compare-plugins.sh; LR="$(cat "$M/builds/phase-2-local/system-hm.path")/home-files/.claude/skills"
-pat=(); while read -r n p; do pat+=(--patched "$n" "$p"); done <"$M/reference/patched-files.txt"
-[ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
+PF=$P2/patched-files.txt; pat=(); while read -r n p e; do [ -n "$e" ] || { echo "COULD NOT RUN: a line of $PF has no line 1"; exit 2; }; pat+=(--patched "$n" "$p"); done <"$PF"
+[ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $PF does not give 13 files"; exit 2; }
 "$R/scripts/run-check.sh" "$L" "item 3: the built plugin links equal the built folders, the 13 files of patched-files.txt patched, security-guidance patched" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-built.map" "${pat[@]}" "@$D"
 "$R/scripts/run-check.sh" "$L" "control: without --patched, the built copies' 13 patched files differ" --expect 1 --expect-text "content differs: hooks/stop-hook.sh" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-built.map" "@$D"
 "$R/scripts/run-check.sh" "$L" "control: the built security-guidance is not the upstream folder" --expect 1 --expect-text "content differs: hooks/sg-python.sh" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-new.map" "${pat[@]}" "@$D"
-"$R/scripts/run-check.sh" "$L" "control: the built plugin links are not phase 1's folders" --expect 1 --expect-text "only in reference: agents/code-reviewer.md" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-old.map" "${pat[@]}" "@$D"
+"$R/scripts/run-check.sh" "$L" "control: the built plugin links are not phase 1's folders" --expect 1 --expect-text "only in reference: agents/code-reviewer.md" -- "$P" mapped --linked-root "$LR" --map "$P2/trees-old.map" "@$D"
 ```
 Expected:
 1. PASS "14 plugins match the folders of …/trees-built.map".
-2. Exactly 13 "content differs" lines, the files of `patched-files.txt`: two under ralph-loop, ten under plugin-dev and one under huggingface-skills. Then FAIL "3 problem(s) among 14 plugins", then `as expected`.
+2. Exactly 13 "content differs" lines, the files of `$P2/patched-files.txt`: two under ralph-loop, ten under plugin-dev and superpowers' `hooks/session-start`. Then FAIL "3 problem(s) among 14 plugins", then `as expected`.
 3. Five "content differs" lines, all under security-guidance: the five files the patch writes. Then FAIL "1 problem(s) among 14 plugins", then `as expected`.
-4. FAIL, then `as expected`. The plugins that FAIL are the ones that failed in the red run of Task 7, step 7.
+4. FAIL, then `as expected`. The plugins that FAIL are the ones that failed in the red run of Task 7, step 7, which had no `--patched` either. This control runs without it (choice 24): at phase 1's revision superpowers' `hooks/session-start` starts with `#!/usr/bin/env bash`, which `compare-plugins.sh` does not pair, so with the new list it would end in COULD NOT RUN.
 
 Then decision 8's check alone on each built plugin link. The builds of step 1 ran it on each plugin, since home-manager links the checked trees; this shows it again on the links themselves, the patched security-guidance among them (a store path inside its launcher is allowed by decision 8):
 ```bash
@@ -7151,13 +8006,16 @@ rm "$E" && echo "removed $E"
 "$R/scripts/run-check.sh" "$L" "item 5: every hook of the built security-guidance runs under the hook Python, the stop review off" -- "$S" hooks "$SG_BUILT" "$PYENV" "$CLAUDE"
 "$R/scripts/run-check.sh" "$L" "item 5: the built security-guidance finds the SDK and installs nothing" -- "$S" sdk-noop "$SG_BUILT"
 "$R/scripts/run-check.sh" "$L" "item 5: the built Stop hook stops at its own switch" -- "$S" stop-gate "$SG_BUILT"
+"$R/scripts/run-check.sh" "$L" "control: texts tells the user's limit from another one" --expect 1 --expect-text "the prompt hook choice 30" -- "$S" texts "$SG_BUILT" "$SG_NEW" 30
 ```
 Expected: "removed …/work/p2-eval-system.err", then, each ending in PASS:
 1. `changed`: five `ok:` lines, one per file the patch writes.
 2. `texts`: ten `ok:` lines, then `sg-texts: verdict PASS`.
-3. `hooks`: the control line, `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, or 8 if the user chose `drop`.
+3. `hooks`: the control line, `ok: claude_agent_sdk imports in …`, then one `ok: hook N: …, sdk=0.2.180` line per hook: 9, since the user kept the prompt hook (2026-12-18).
 4. `sdk-noop`: outcome 0, and no `agent-sdk-*` entry left.
-5. `stop-gate`: skip reason 50.
+5. `stop-gate`: skip reason 50, and no SDK install started.
+
+The control after them ends otherwise: nine `ok:` lines and one WRONG, "…hooks.json equals upstream's with the new texts and the prompt hook choice 30", then `sg-texts: verdict FAIL`, FAIL, and `as expected`. So `texts` reads the limit the built plugin has, not only that it has one.
 
 The hook Python these checks use is the one the system configures (`$A.hookPython`, read by evaluation). It is not taken from the same place as the test's of Task 9b (dothome's locked `nixpkgs.legacyPackages`) or as `p2-hook-python` (dothome's own home configuration); the three are probably the same store path, and nothing here relies on that. Checking the configured one is enough: `hooks` shows that every hook of the built plugin runs under it and imports claude-agent-sdk 0.2.180 from it, `sdk-noop` that ensure_agent_sdk.py finds the SDK there and installs nothing, and `stop-gate` that the Stop hook stops at its switch under it. The test of Task 9b checks the patch, which writes this Python's path into the launcher and does not otherwise depend on it.
 
@@ -7341,8 +8199,8 @@ Expected: PASS, and `heavy-job: done, status 0`.
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
 CC=/nix/store/5rdrzwnhsbkvd961jsmzynw48gqx0q2j-claude-code-2.1.337
 "$R/scripts/run-check.sh" "$L" "item 3: Claude Code only from home-manager in the system as locked" -- "$R/scripts/check-claude-install.sh" toplevel "$(cat "$M/builds/phase-2-system/system.path")" "$CC" francois hm-only
-pat=(); while read -r n p; do pat+=(--patched "$n" "$p"); done <"$M/reference/patched-files.txt"
-[ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
+PF=$P2/patched-files.txt; pat=(); while read -r n p e; do [ -n "$e" ] || { echo "COULD NOT RUN: a line of $PF has no line 1"; exit 2; }; pat+=(--patched "$n" "$p"); done <"$PF"
+[ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $PF does not give 13 files"; exit 2; }
 "$R/scripts/run-check.sh" "$L" "item 3: the plugin links of the system as locked equal the built folders (security-guidance patched)" -- "$R/scripts/compare-plugins.sh" mapped --linked-root "$(cat "$M/builds/phase-2-system/system-hm.path")/home-files/.claude/skills" --map "$P2/trees-built.map" "${pat[@]}" "@$D"
 echo "local build system:  $(cat "$M/builds/phase-2-local/system.path")"; echo "locked build system: $(cat "$M/builds/phase-2-system/system.path")"
 echo "local build home-manager:  $(cat "$M/builds/phase-2-local/system-hm.path")"; echo "locked build home-manager: $(cat "$M/builds/phase-2-system/system-hm.path")"
@@ -7476,8 +8334,8 @@ A FAIL goes to the user (rule 3) with its line. A run that printed something, or
 Then the live links, the Stop hook and the two patched scripts:
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; L=$M/phase-2.log; P2=$M/reference/phase-2; D=$M/reference/declared-plugins.txt
-pat=(); while read -r n p; do pat+=(--patched "$n" "$p"); done <"$M/reference/patched-files.txt"
-[ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $M/reference/patched-files.txt does not give 13 files"; exit 2; }
+PF=$P2/patched-files.txt; pat=(); while read -r n p e; do [ -n "$e" ] || { echo "COULD NOT RUN: a line of $PF has no line 1"; exit 2; }; pat+=(--patched "$n" "$p"); done <"$PF"
+[ "${#pat[@]}" -eq 39 ] || { echo "COULD NOT RUN: $PF does not give 13 files"; exit 2; }
 "$R/scripts/run-check.sh" "$L" "item 3: the live plugin links equal the built folders (security-guidance patched)" -- "$R/scripts/compare-plugins.sh" mapped --linked-root /home/francois/.claude/skills --map "$P2/trees-built.map" "${pat[@]}" "@$D"
 RL_NEW=$(awk '$1 == "ralph-loop" { print $2 }' "$P2/trees-new.map")
 "$R/scripts/run-check.sh" "$L" "item 3: the linked ralph-loop Stop hook runs by its path" -- "$R/scripts/test-ralph-stop-hook.sh" /home/francois/.claude/skills/ralph-loop/hooks/stop-hook.sh "$RL_NEW/hooks/stop-hook.sh"
@@ -7486,10 +8344,12 @@ PD_NEW=$(awk '$1 == "plugin-dev" { print $2 }' "$P2/trees-new.map")
 "$R/scripts/run-check.sh" "$L" "item 3: ralph-loop's setup script prints its help by its linked path" -- "$R/scripts/test-plugin-script.sh" --status 0 /home/francois/.claude/skills/ralph-loop/scripts/setup-ralph-loop.sh "$RL_NEW/scripts/setup-ralph-loop.sh" 'Ralph Loop - Interactive self-referential development loop' --help
 ```
 Expected:
-3. PASS, with security-guidance compared with its patched build (`trees-built.map`), and the 13 files of `patched-files.txt` as patched. Task 7, step 7 ran this comparison red against `trees-new.map`, without `--patched` (see there).
+3. PASS, with security-guidance compared with its patched build (`trees-built.map`), and the 13 files of `$P2/patched-files.txt` as patched, superpowers' `hooks/session-start` among them (Task 9.1). Task 7, step 7 ran this comparison red against `trees-new.map`, without `--patched` (see there).
 4. "control: the unpatched hook fails as expected", then PASS.
 5. The control line "the unpatched script fails as expected (status 126)…", the script's usage text, then PASS `…/parse-frontmatter.sh ran by its path: status 0, its text found, nothing written`.
 6. The same control line, the help text, then PASS `…/setup-ralph-loop.sh ran by its path: status 0, its text found, nothing written`.
+
+superpowers' patched `hooks/session-start` is not run here by its path. Its hook starts it through `hooks/run-hook.cmd`, whose line 4 runs it with the shell that line 3 picks (`exec "$shell" …`), so its line 1 is read there as a comment; and its upstream line 1, `#!/bin/sh`, runs on NixOS, so the unpatched file cannot be the failing control that the two scripts above have. The patch is there for decision 8, whose check reads line 1 of every file of the plugin (Task 9.1). The first new session (step 3) runs the hook.
 
 - [ ] **Step 2: The inventories changed only where the plugins changed**
 
@@ -7638,7 +8498,7 @@ Report to the user:
 An undo before Task 11, the user's merge, needs no revert: master never received this plan's commits, and the branch is simply not merged. If the branch is merged later all the same (for the spec and plans on it, or for later work), the block of "The reverts" below is run on it first. It computes its list from git when it runs, so nothing in it is cut down by hand: its range ends at the commit built in Task 10 when Task 10, step 1 has recorded one, at the branch's tip otherwise. Stage 1's checkout of `flake.lock` still applies before Task 9's commit.
 
 1. **Before Task 9's commit:** `git -C "$R" checkout -- flake.lock`. Task 7a's commit of the timing script can stay: nothing is built from it. Task 5a's two commits, the assertions and their test, stay at this stage and at every other: they change no derivation (Task 5a, step 6), and the user decided on 2026-12-16 that the assertions survive an undo, so "The reverts" below leave them out by their line `Phase-2-undo: keep`. Task 5b's two commits, plugin-guard and its test, stay too, by the same line: an undo keeps plugin-guard (the lead of this work's decision of 2026-12-16, under the user's delegation), and "The reverts" check that each changes only plugin-guard's files and, in what is built, plugin-guard alone.
-2. **From Task 11's merge on, before the push:** nothing of this plan is on GitHub yet, so no revert is needed: the session proposes first that the user move master back to GitHub's master, after the checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3), and the other way is then: revert, newest first, the commits of this plan that change what is built, on the branch `claude-code-plugins`: one revert each, with the block of "The reverts" below, which starts with the branch check of rule 6. The block holds no list of commits: it computes the list from git when it runs, as phase 1's undo does (the user's decision of 2026-12-15, in the user's words: "it's easy with Git to know what commit changed what file. So you only list the commit... you list the commit which changed something which is not script, or you list all the commits and remove from the list to revert the ones which change, which only update or add a new script."). It takes the commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or `scripts/test-security-guidance-patch.sh` (Task 9b's test script, so that a fix of it alone is reverted with its test commit), where A is the commit this plan started from (Task 0, step 2, after the branch was brought level with master) and B the commit built in Task 10 (`$M/builds/phase-2-local/commit`, Task 10, step 1), or the branch's tip before it; a commit that also changes a script is reverted whole, and a later commit, after B, is not reverted. It leaves out the commits whose message ends with the line `Phase-2-undo: keep`: Task 5a's two commits, since the user decided on 2026-12-16 that the assertions survive an undo, and Task 5b's two, since plugin-guard survives an undo too (the lead of this work's decision of 2026-12-16, under the user's delegation), with any fix of either. It checks each of them first, by its kind, and refuses, before anything is reverted, one that goes beyond its kind, so that the line cannot keep a commit the undo must revert: a commit that changes only Task 5a's three files must leave the activation package of fcaddet and f_caddet as it was, both as the configurations are and with the same stand-in for plugin-guard on both sides; any other must change only plugin-guard's files, and leave that activation package as it was with that stand-in; and a kept commit that changes no file is refused. The commits it finds are Task 9c's commit of `claude-code/plugins.nix`, Task 9b's derivation commit (`claude-code/security-guidance.nix` and its patch script), Task 9b's test commit (`scripts/test-security-guidance-patch.nix`, with its `.sh`), and the lock commit, with any fix commit added to them. After the reverts, `claude-code/plugins.nix` is Task 5b's, with any later fix of plugin-guard: Claude Code keeps plugin-guard, and `check-plugin-list.sh` its mode `steady`. The script commits stay (Tasks 1 to 7a and 9a): nothing that is built uses them. Task 5a's and Task 5b's commits stay too, by their line. Master still holds the reverted commits after the merge: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push. The session never moves master itself.
+2. **From Task 11's merge on, before the push:** nothing of this plan is on GitHub yet, so no revert is needed: the session proposes first that the user move master back to GitHub's master, after the checks of "Master back to GitHub's master" below. The branch is then simply not merged, as before Task 11, with the same condition for a later merge. A STOP or COULD NOT RUN of those checks goes to the user (rule 3), and the other way is then: revert, newest first, the commits of this plan that change what is built, on the branch `claude-code-plugins`: one revert each, with the block of "The reverts" below, which starts with the branch check of rule 6. The block holds no list of commits: it computes the list from git when it runs, as phase 1's undo does (the user's decision of 2026-12-15, in the user's words: "it's easy with Git to know what commit changed what file. So you only list the commit... you list the commit which changed something which is not script, or you list all the commits and remove from the list to revert the ones which change, which only update or add a new script."). It takes the commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or one of the test scripts `scripts/test-security-guidance-patch.sh`, `scripts/test-plugin-patch.sh` and `scripts/test-plugin-programs.sh` (Tasks 9b, 9.1 and 9.2 change them with their test sets, so that a fix of one alone is reverted with its test commit), where A is the commit this plan started from (Task 0, step 2, after the branch was brought level with master) and B the commit built in Task 10 (`$M/builds/phase-2-local/commit`, Task 10, step 1), or the branch's tip before it; a commit that also changes a script is reverted whole, and a later commit, after B, is not reverted. It leaves out the commits whose message ends with the line `Phase-2-undo: keep`: Task 5a's two commits, since the user decided on 2026-12-16 that the assertions survive an undo, and Task 5b's two, since plugin-guard survives an undo too (the lead of this work's decision of 2026-12-16, under the user's delegation), with any fix of either. It checks each of them first, by its kind, and refuses, before anything is reverted, one that goes beyond its kind, so that the line cannot keep a commit the undo must revert: a commit that changes only Task 5a's three files must leave the activation package of fcaddet and f_caddet as it was, both as the configurations are and with the same stand-in for plugin-guard on both sides; any other must change only plugin-guard's files, and leave that activation package as it was with that stand-in; and a kept commit that changes no file is refused. The commits it finds are Task 9c's commit of `claude-code/plugins.nix`, Task 9b's derivation commit (`claude-code/security-guidance.nix` and its patch script), Task 9b's test commit (`scripts/test-security-guidance-patch.nix`, with its `.sh`), Task 9.2's commit of decision 8's check and its test commit (`scripts/test-plugin-programs.nix`, with its `.sh`), Task 9.1's code commit (the line-1 patch, `claude-code/superpowers.nix`, the deletion of `claude-code/huggingface-skills.nix` and `claude-code/plugins.nix`) and its test commit (`scripts/test-plugin-patch.nix`, with its `.sh`), and the lock commit, with any fix commit added to them. After the reverts, `claude-code/plugins.nix` is Task 5b's, with any later fix of plugin-guard: Claude Code keeps plugin-guard, and `check-plugin-list.sh` its mode `steady`. Decision 8's check, the line-1 patch, its copies and the patch test are A's again, `claude-code/huggingface-skills.nix` included, and `claude-code/superpowers.nix` is gone; the check's test is Task 5b's, and `scripts/check-plugin-sources.sh` pins A's check again. The script commits stay (Tasks 1 to 7a and 9a, and Task 9.1's commit of `scripts/compare-plugins.sh`): nothing that is built uses them, and `compare-plugins.sh` still compares phase 1's `#!/bin/bash` pairs as before, as stage 5 needs. Task 5a's and Task 5b's commits stay too, by their line. Master still holds the reverted commits after the merge: the user merges the branch again, checked as "The reverts' merge into master, and their push" says below, without its push. The session never moves master itself.
 3. **After the push, before `/etc/nixos`:** the same reverts on the branch ("The reverts" below), then the user's merge into master and, after asking, the push of master, as "The reverts' merge into master, and their push" says below. Task 11's steps 2 and 4 do not apply to an undo: they compare master and the remote with the commit built in Task 10, and after a revert master's tip is the last revert.
 4. **After the `/etc/nixos` lock update, before the switch:**
    - put the lock back with pkexec: `cp -a /etc/nixos/flake.lock.bak-claude2 /etc/nixos/flake.lock`, after announcing the prompt;
@@ -7743,7 +8603,7 @@ pat=(); while read -r n p; do pat+=(--patched "$n" "$p"); done <"$M/reference/pa
 ```
 Expected: the results of Task 4, step 3 (its Expected 1 and 2), which compared the same links before the switch. First each plugin's tree-mode output, indented, then "NAME: PASS", then PASS "14 plugins match the folders of …/trees-old.map". Then, for the control, exactly 13 "content differs" lines, the files of `patched-files.txt` (two under ralph-loop, ten under plugin-dev, one under huggingface-skills), then those three plugins FAIL and the 11 others PASS, FAIL "3 problem(s) among 14 plugins", then `as expected`. A FAIL of the first means links that are not phase 1's: security-guidance's may still be the patched copy, whose hooks start paid reviews (rule 10). That FAIL, a COULD NOT RUN (for example "no folder at … (garbage-collected since the map was written?)") or a control that does not fail as expected stops the undo and goes to the user, and no new session is started.
 
-**The reverts (stages 2 to 5).** One `git revert` command over the whole list, newest first, with git's default behaviour: one revert commit per commit, each with git's own message, `Revert "<subject>"` and then "This reverts commit <sha>." (the user's decision of 2026-12-15, in the user's words: "it's preferable to keep the default behavior of Git because it's easier to track later. But I still want it to do it in one command, but one command without the --no commit."). Rule 6's two closing lines come from the editor: the session's shell sets `GIT_EDITOR` to `true`, so the block sets it, for this one command, to `git interpret-trailers --in-place` with the two lines, which only appends them to git's message, and passes `--edit`, so that git calls it for each revert commit. The block computes its list from git when it runs (the user's decision of 2026-12-15, stage 2 above). A is the commit recorded in `$P2/start-commit` at Task 0, step 2. B is the commit recorded in `$M/builds/phase-2-local/commit` when that file exists, the branch's tip otherwise, and the block says which. It checks that B is a commit on the branch after A, with no merge commit between them, since one revert per commit cannot undo a merge. It then reads from git the commits from A to B whose message ends with the line `Phase-2-undo: keep` (a trailer, which git reads in the message's last paragraph), and checks each one by its kind. A commit that changes only `claude-code.nix`, `scripts/test-claude-code-assertions.nix` and `scripts/test-claude-code-assertions.sh` is of the kind "Task 5a": the activation package of fcaddet and of f_caddet must be the same at the commit and at its parent, as Task 5a, step 6 measures, and the same again with the stand-in for plugin-guard below on both sides, so that a definition that plugin-guard would wake (a `home.file` gated on `programs.claude-code.plugins ? plugin-guard`, for example) shows even in a commit made before plugin-guard exists. Any other is of the kind "plugin-guard": each file it changes must be one of plugin-guard's, the files under `claude-code/plugin-guard/`, `claude-code/plugin-guard.nix`, `claude-code/plugins.nix`, `claude-code.nix`, `scripts/check-plugin-list.sh`, `scripts/test-plugin-guard.nix` and `.sh`, and `scripts/test-plugin-programs.nix` and `.sh` (the files of Task 5b's two commits); and the activation package of each configuration must be the same at the commit and at its parent with the same stand-in for plugin-guard on both sides: `extendModules` with a module that gives `programs.claude-code.plugins`, through `lib.mkForce`, as the configuration's own plugins with `plugin-guard = pkgs.emptyDirectory`, and forces `assertions` to the empty list, for that comparison only (Task 5a's first assertion refuses the stand-in, which is not a plugin of `claude-code/plugins.nix`). So what the commit changes in what is built is plugin-guard alone, and a definition gated on plugin-guard's presence is built on both sides, where it shows (an earlier form of this check took plugin-guard out on both sides, which hid such a definition: measured below). The check derives that from the configurations, so it holds for any later fix of plugin-guard too. It prints "kept <sha> (<kind>) <subject>" for each. It reads the files of a commit with `git diff --no-renames --name-only`, so that a file moved into plugin-guard's folder counts by its old name too, and it refuses a kept commit that changes no file before any evaluation. What it does not see: a definition that reads a value of plugin-guard itself (its `passthru`, for example), which the stand-in replaces, and a change that nothing builds inside one of these files (another mode of `scripts/check-plugin-list.sh`, for example): the reviews of rule 12 see those. It then takes, newest first, the other commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or `scripts/test-security-guidance-patch.sh` (Task 9b's test script: a fix of it alone must be reverted with its test commit, whose revert would otherwise stop on a conflict, measured below), and prints them, then the branch's commits after B, which it does not revert. Any of these checks, an empty list included, stops it before anything is reverted. Only then does it record HEAD as H0 and run the command; after it, it writes the revert commits it made (`git rev-list H0..HEAD`, newest first) to `$M/work/p2-undo-reverts`, which "Check the merge" below reads. It refuses a working tree that is not clean, so that the revert commits hold nothing else. It also refuses to run while `$M/work/p2-undo-reverts` exists, since an undo was then made already, and this plan has no redo: with B the branch's tip, a second undo would take the first one's reverts into its list (the plan review of 2026-12-15, on phase 1's undo, which has the same form). It stops at the first problem. A kept commit of the kind plugin-guard adds four light evaluations, one of the kind Task 5a eight, about 6 seconds each (in the trial below, the block took about 3 minutes, nearly all of it the 28 evaluations of the five kept commits). With Tasks 5a and 5b done, sixteen commits carry the line, eight of each kind: 96 evaluations, measured on 2026-12-18 at 5.8 to 6.0 seconds each (eight for `1eac856` in 46.5 s, four for `af2f845` in 23.8 s), so about 9.5 minutes, and more with each later commit that carries the line. So a session runs the block with Bash `run_in_background: true` (rule 11) and reads its output when the notification says it ended (the user's decision of 2026-12-18); the user may also run it in a terminal, where no limit applies. Measured in scratch on 2026-12-16, under zsh and bash, on a clone of dothome at `81ca47c` with Task 5a's two commits, then a script commit, a lock commit and a later commit of `claude-code.nix`: the block kept Task 5a's two commits and reverted the two others, which left `claude-code.nix` equal to Task 5a's commit and `flake.lock` equal to A's; with one more commit carrying the line, which changed `flake.lock`, or only `claude-code.nix` but the activation package of fcaddet, it ended with COULD NOT RUN and reverted nothing, as it did with a record of B that named a tree. Measured again in scratch on 2026-12-16, with this form of the block, under zsh and bash, on a clone of dothome at `81ca47c` with Task 5a's two commits, Task 5b's two (with the line, and this plan's code), a script commit, stand-ins for the lock commit and for Task 9b's two commits with a fix of Task 9b's test script alone between them, Task 9c's three edits of `claude-code/plugins.nix`, and a fix of plugin-guard after Task 9c, with the line, which changed its comment and its entry in `claude-code/plugins.nix` (`limit = 7`): the block kept the five commits with the line, three of the kind plugin-guard and two of the kind Task 5a, and reverted the five others without a conflict, Task 9c's and the fix of the test script included, in about 3 minutes in each shell. After the reverts, `claude-code.nix` equalled Task 5b's commit, `claude-code/plugins.nix` was Task 5b's with the fix's lines, `flake.lock` and decision 8's check equalled A's, plugin-guard's files equalled the fix's, no file of Task 9b was left, no assertion failed, and the activation package of each configuration was A's, with plugin-guard taken out of the plugins (`s97xn1lx…` for fcaddet, `3cwq1281…` for f_caddet) and with the stand-in on both sides (`g5dpqdnb…` and `ysnnki30…`). With the block TEMPORARILY selecting without `scripts/test-security-guidance-patch.sh`, `git revert` stopped on Task 9b's test commit with a conflict ("git revert stopped before the end"). With one more commit with the line on top, the block ended with COULD NOT RUN and reverted nothing when that commit changed `flake.lock`, or `claude-code/check-plugin-programs.sh` (files of neither kind), or only `claude-code.nix`, with a planted `home.file` ("changes the activation package of fcaddet"), or `claude-code/plugins.nix`, with another plugin's source, or `claude-code/plugin-guard.nix` and `claude-code.nix`'s planted `home.file`, or `claude-code.nix` with a `home.file` gated on `programs.claude-code.plugins ? plugin-guard` and a comment of `scripts/check-plugin-list.sh` (all three "… beyond plugin-guard (the same stand-in for plugin-guard on both sides)"; the earlier form kept the last), or no file ("changes no file"), or moved `scripts/check-repo-settings.sh` into `claude-code/plugin-guard/` ("changes scripts/check-repo-settings.sh, which is neither …"; TEMPORARILY without `--no-renames`, the block kept that commit and reverted the five others). A commit with the line, of the kind Task 5a, that added the same gated `home.file` before Task 5b's commits, where it lay dormant, was refused at that commit ("… beyond plugin-guard (the same stand-in …)"); the earlier form kept it. With the block TEMPORARILY comparing the configurations as they are for the kind plugin-guard, it refused the fix of plugin-guard ("changes the activation package of fcaddet"): the stand-in on both sides is what lets plugin-guard's commits through. A commit with the line that changed the line of `claude-code/plugins.nix` next to Task 9c's first change (`# The 14 from upstream, …`) made `git revert` stop on Task 9c with a conflict, the block's COULD NOT RUN "git revert stopped before the end"; with one unchanged line between (a change of the header's third line), the reverts went through. plugin-guard's lines in that file, its comment, `package` and its entry, are at least three unchanged lines from each of Task 9c's three changes, so Task 9c's revert goes through next to a fix that keeps to them, as it did next to the fix above; Task 5b asks that of its fixes. No `git` command of the block holds the word `commit` (B is checked as `${B}^0`), so that rule 10 allows it after the switch.
+**The reverts (stages 2 to 5).** One `git revert` command over the whole list, newest first, with git's default behaviour: one revert commit per commit, each with git's own message, `Revert "<subject>"` and then "This reverts commit <sha>." (the user's decision of 2026-12-15, in the user's words: "it's preferable to keep the default behavior of Git because it's easier to track later. But I still want it to do it in one command, but one command without the --no commit."). Rule 6's two closing lines come from the editor: the session's shell sets `GIT_EDITOR` to `true`, so the block sets it, for this one command, to `git interpret-trailers --in-place` with the two lines, which only appends them to git's message, and passes `--edit`, so that git calls it for each revert commit. The block computes its list from git when it runs (the user's decision of 2026-12-15, stage 2 above). A is the commit recorded in `$P2/start-commit` at Task 0, step 2. B is the commit recorded in `$M/builds/phase-2-local/commit` when that file exists, the branch's tip otherwise, and the block says which. It checks that B is a commit on the branch after A, with no merge commit between them, since one revert per commit cannot undo a merge. It then reads from git the commits from A to B whose message ends with the line `Phase-2-undo: keep` (a trailer, which git reads in the message's last paragraph), and checks each one by its kind. A commit that changes only `claude-code.nix`, `scripts/test-claude-code-assertions.nix` and `scripts/test-claude-code-assertions.sh` is of the kind "Task 5a": the activation package of fcaddet and of f_caddet must be the same at the commit and at its parent, as Task 5a, step 6 measures, and the same again with the stand-in for plugin-guard below on both sides, so that a definition that plugin-guard would wake (a `home.file` gated on `programs.claude-code.plugins ? plugin-guard`, for example) shows even in a commit made before plugin-guard exists. Any other is of the kind "plugin-guard": each file it changes must be one of plugin-guard's, the files under `claude-code/plugin-guard/`, `claude-code/plugin-guard.nix`, `claude-code/plugins.nix`, `claude-code.nix`, `scripts/check-plugin-list.sh`, `scripts/test-plugin-guard.nix` and `.sh`, and `scripts/test-plugin-programs.nix` and `.sh` (the files of Task 5b's two commits); and the activation package of each configuration must be the same at the commit and at its parent with the same stand-in for plugin-guard on both sides: `extendModules` with a module that gives `programs.claude-code.plugins`, through `lib.mkForce`, as the configuration's own plugins with `plugin-guard = pkgs.emptyDirectory`, and forces `assertions` to the empty list, for that comparison only (Task 5a's first assertion refuses the stand-in, which is not a plugin of `claude-code/plugins.nix`). So what the commit changes in what is built is plugin-guard alone, and a definition gated on plugin-guard's presence is built on both sides, where it shows (an earlier form of this check took plugin-guard out on both sides, which hid such a definition: measured below). The check derives that from the configurations, so it holds for any later fix of plugin-guard too. It prints "kept <sha> (<kind>) <subject>" for each. It reads the files of a commit with `git diff --no-renames --name-only`, so that a file moved into plugin-guard's folder counts by its old name too, and it refuses a kept commit that changes no file before any evaluation. What it does not see: a definition that reads a value of plugin-guard itself (its `passthru`, for example), which the stand-in replaces, and a change that nothing builds inside one of these files (another mode of `scripts/check-plugin-list.sh`, for example): the reviews of rule 12 see those. It then takes, newest first, the other commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or one of the test scripts `scripts/test-security-guidance-patch.sh`, `scripts/test-plugin-patch.sh` and `scripts/test-plugin-programs.sh` (those of Tasks 9b, 9.1 and 9.2: a fix of one alone must be reverted with its test commit, whose revert would otherwise stop on a conflict, measured below), and prints them, then the branch's commits after B, which it does not revert. Any of these checks, an empty list included, stops it before anything is reverted. Only then does it record HEAD as H0 and run the command; after it, it writes the revert commits it made (`git rev-list H0..HEAD`, newest first) to `$M/work/p2-undo-reverts`, which "Check the merge" below reads. It refuses a working tree that is not clean, so that the revert commits hold nothing else. It also refuses to run while `$M/work/p2-undo-reverts` exists, since an undo was then made already, and this plan has no redo: with B the branch's tip, a second undo would take the first one's reverts into its list (the plan review of 2026-12-15, on phase 1's undo, which has the same form). It stops at the first problem. A kept commit of the kind plugin-guard adds four light evaluations, one of the kind Task 5a eight, about 6 seconds each (in the trial below, the block took about 3 minutes, nearly all of it the 28 evaluations of the five kept commits). With Tasks 5a and 5b done, sixteen commits carry the line, eight of each kind: 96 evaluations, measured on 2026-12-18 at 5.8 to 6.0 seconds each (eight for `1eac856` in 46.5 s, four for `af2f845` in 23.8 s), so about 9.5 minutes, and more with each later commit that carries the line. So a session runs the block with Bash `run_in_background: true` (rule 11) and reads its output when the notification says it ended (the user's decision of 2026-12-18); the user may also run it in a terminal, where no limit applies. Measured in scratch on 2026-12-16, under zsh and bash, on a clone of dothome at `81ca47c` with Task 5a's two commits, then a script commit, a lock commit and a later commit of `claude-code.nix`: the block kept Task 5a's two commits and reverted the two others, which left `claude-code.nix` equal to Task 5a's commit and `flake.lock` equal to A's; with one more commit carrying the line, which changed `flake.lock`, or only `claude-code.nix` but the activation package of fcaddet, it ended with COULD NOT RUN and reverted nothing, as it did with a record of B that named a tree. Measured again in scratch on 2026-12-16, with this form of the block, under zsh and bash, on a clone of dothome at `81ca47c` with Task 5a's two commits, Task 5b's two (with the line, and this plan's code), a script commit, stand-ins for the lock commit and for Task 9b's two commits with a fix of Task 9b's test script alone between them, Task 9c's three edits of `claude-code/plugins.nix`, and a fix of plugin-guard after Task 9c, with the line, which changed its comment and its entry in `claude-code/plugins.nix` (`limit = 7`): the block kept the five commits with the line, three of the kind plugin-guard and two of the kind Task 5a, and reverted the five others without a conflict, Task 9c's and the fix of the test script included, in about 3 minutes in each shell. After the reverts, `claude-code.nix` equalled Task 5b's commit, `claude-code/plugins.nix` was Task 5b's with the fix's lines, `flake.lock` and decision 8's check equalled A's, plugin-guard's files equalled the fix's, no file of Task 9b was left, no assertion failed, and the activation package of each configuration was A's, with plugin-guard taken out of the plugins (`s97xn1lx…` for fcaddet, `3cwq1281…` for f_caddet) and with the stand-in on both sides (`g5dpqdnb…` and `ysnnki30…`). With the block TEMPORARILY selecting without `scripts/test-security-guidance-patch.sh`, `git revert` stopped on Task 9b's test commit with a conflict ("git revert stopped before the end"). With one more commit with the line on top, the block ended with COULD NOT RUN and reverted nothing when that commit changed `flake.lock`, or `claude-code/check-plugin-programs.sh` (files of neither kind), or only `claude-code.nix`, with a planted `home.file` ("changes the activation package of fcaddet"), or `claude-code/plugins.nix`, with another plugin's source, or `claude-code/plugin-guard.nix` and `claude-code.nix`'s planted `home.file`, or `claude-code.nix` with a `home.file` gated on `programs.claude-code.plugins ? plugin-guard` and a comment of `scripts/check-plugin-list.sh` (all three "… beyond plugin-guard (the same stand-in for plugin-guard on both sides)"; the earlier form kept the last), or no file ("changes no file"), or moved `scripts/check-repo-settings.sh` into `claude-code/plugin-guard/` ("changes scripts/check-repo-settings.sh, which is neither …"; TEMPORARILY without `--no-renames`, the block kept that commit and reverted the five others). A commit with the line, of the kind Task 5a, that added the same gated `home.file` before Task 5b's commits, where it lay dormant, was refused at that commit ("… beyond plugin-guard (the same stand-in …)"); the earlier form kept it. With the block TEMPORARILY comparing the configurations as they are for the kind plugin-guard, it refused the fix of plugin-guard ("changes the activation package of fcaddet"): the stand-in on both sides is what lets plugin-guard's commits through. A commit with the line that changed the line of `claude-code/plugins.nix` next to Task 9c's first change (`# The 14 from upstream, …`) made `git revert` stop on Task 9c with a conflict, the block's COULD NOT RUN "git revert stopped before the end"; with one unchanged line between (a change of the header's third line), the reverts went through. plugin-guard's lines in that file, its comment, `package` and its entry, are at least three unchanged lines from each of Task 9c's three changes, so Task 9c's revert goes through next to a fix that keeps to them, as it did next to the fix above; Task 5b asks that of its fixes. Measured again on 2026-12-18 in the planner's scratch, on a clone of dothome at `32a6acd`, with stand-in commits and no build or evaluation (the kept commit taken by its line alone): the lock commit; Task 9.1's three, in its order (`scripts/compare-plugins.sh`; the test; the code, which creates `claude-code/superpowers.nix`, deletes `claude-code/huggingface-skills.nix` and changes `claude-code/plugins.nix` as Task 9.1 does, its line 8 left as it is); a fix of Task 9.1's test script alone; Task 9.2's two (the test, then the check); a fix of Task 9.2's test script alone; Tasks 9a and 9b, with a fix of Task 9b's test script alone; Task 9c; and last a fix of plugin-guard with the line `Phase-2-undo: keep`, which changed line 9 of `claude-code/plugins.nix`, the first line of plugin-guard's comment, right after the copies' header. The selection found 11 commits, and their reverts went through without a conflict. After them, the lock, decision 8's check, the line-1 patch, its copies, `claude-code/huggingface-skills.nix` and the two tests were `32a6acd`'s again, `claude-code/superpowers.nix` was gone, `claude-code/plugins.nix` differed from `32a6acd`'s by the fix's line alone, and the commit of `scripts/compare-plugins.sh` stayed. In a variant whose selection left out `scripts/test-plugin-patch.sh` and `scripts/test-plugin-programs.sh`, `git revert` stopped with a conflict on Task 9.2's test commit, whose fix of its script alone was not reverted. In a variant where Task 9.1 also changed line 8 (`#   their #!/bin/bash files rewritten …`, the copies' header's last line), so that no unchanged line was left between its change and the fix's line 9, `git revert` stopped with a conflict on Task 9.1's code commit. So Task 9.1 leaves line 8 as it is, and a fix of plugin-guard keeps to plugin-guard's own lines, as Task 5b asks. Task 9.2's test commit changes `scripts/test-plugin-programs.nix` and `.sh`, which Task 5b's commits changed too: a later fix of plugin-guard there needs an unchanged line between it and Task 9.2's changes as well (the same mechanism, not measured). No `git` command of the block holds the word `commit` (B is checked as `${B}^0`), so that rule 10 allows it after the switch.
 ```bash
 R=/home/francois/Devel/nix/dothome; M=/home/francois/.local/state/claude-code-plugins-migration; P2=$M/reference/phase-2; FB=$M/builds/phase-2-local/commit; FR=$M/work/p2-undo-reverts
 BR=$(git -C "$R" branch --show-current); if [ "$BR" = claude-code-plugins ]; then echo "on the branch claude-code-plugins"; else echo "COULD NOT RUN: the current branch is '${BR:-none}', not claude-code-plugins; nothing is staged or committed"; exit 2; fi
@@ -7756,7 +8616,7 @@ echo "B: $B, $why"
 git -C "$R" merge-base --is-ancestor "$A" "$B" && git -C "$R" merge-base --is-ancestor "$B" claude-code-plugins || { echo "COULD NOT RUN: B is not on the branch after $A; nothing is reverted"; exit 2; }
 mg=$(git -C "$R" rev-list --merges "$A..$B") || { echo "COULD NOT RUN: git rev-list failed; nothing is reverted"; exit 2; }
 [ -z "$mg" ] || { echo "COULD NOT RUN: merge commits between $A and B, which one revert each cannot undo; nothing is reverted"; git -C "$R" log --oneline --merges "$A..$B"; exit 2; }
-built=$(git -C "$R" log --format=%H "$A..$B" -- . ':(exclude)scripts' ':(exclude)docs') && tests=$(git -C "$R" log --format=%H "$A..$B" -- 'scripts/*.nix' scripts/test-security-guidance-patch.sh) && all=$(git -C "$R" rev-list --topo-order "$A..$B") || { echo "COULD NOT RUN: git could not list the commits between $A and B; nothing is reverted"; exit 2; }
+built=$(git -C "$R" log --format=%H "$A..$B" -- . ':(exclude)scripts' ':(exclude)docs') && tests=$(git -C "$R" log --format=%H "$A..$B" -- 'scripts/*.nix' scripts/test-security-guidance-patch.sh scripts/test-plugin-patch.sh scripts/test-plugin-programs.sh) && all=$(git -C "$R" rev-list --topo-order "$A..$B") || { echo "COULD NOT RUN: git could not list the commits between $A and B; nothing is reverted"; exit 2; }
 tr=$(git -C "$R" log --format='%H %(trailers:key=Phase-2-undo,valueonly,separator=%x2C)' "$A..$B") || { echo "COULD NOT RUN: git could not read the trailers of the commits between $A and B; nothing is reverted"; exit 2; }
 keep=$(printf '%s\n' "$tr" | awk '$2 == "keep" { print $1 }')
 t5a=$'\n'"claude-code.nix"$'\n'"scripts/test-claude-code-assertions.nix"$'\n'"scripts/test-claude-code-assertions.sh"$'\n'
@@ -7804,7 +8664,7 @@ git -C "$R" log --format='%h %s%n%(trailers:only,unfold)' "$H0..HEAD"; git -C "$
 ```
 Expected:
 1. "on the branch claude-code-plugins", "A: <sha>, the commit this plan started from (Task 0, step 2)", then "B: <sha>, the commit built in Task 10, recorded in …/builds/phase-2-local/commit", or, before Task 10, "B: <sha>, the branch's tip: no commit was built in Task 10".
-2. Lines "kept <sha> (<kind>) <subject>", newest first: "(plugin-guard) claude-code: plugin-guard, dothome's own plugin, warns about plugins outside decision 8's check" and "(plugin-guard) scripts: the test of plugin-guard, before plugin-guard" (Task 5b's commits), then "(Task 5a) claude-code.nix: assertions, nothing through programs.claude-code outside decision 8's check" and "(Task 5a) scripts: the test of claude-code.nix's assertions, before the assertions" (Task 5a's), with any fix after their reviews among them, and any later fix of plugin-guard before them. Then lines "found <sha> <subject>", newest first, before any revert: the other commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or `scripts/test-security-guidance-patch.sh`, with "flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads" the last (Task 9's commit, the oldest) and, among them, "claude-code/plugins.nix: security-guidance as the patched derivation (design decision 12)" (Task 9c), which is not always the first: a later commit that changes what is built, a fix after a review for example, comes before it. Then "found, newest first: <n> commit(s) between <A> and B that change what is built", and a line "after B, not reverted: <sha> <subject>" for each commit of the branch after B, if there is one.
+2. Lines "kept <sha> (<kind>) <subject>", newest first: "(plugin-guard) claude-code: plugin-guard, dothome's own plugin, warns about plugins outside decision 8's check" and "(plugin-guard) scripts: the test of plugin-guard, before plugin-guard" (Task 5b's commits), then "(Task 5a) claude-code.nix: assertions, nothing through programs.claude-code outside decision 8's check" and "(Task 5a) scripts: the test of claude-code.nix's assertions, before the assertions" (Task 5a's), with any fix after their reviews among them, and any later fix of plugin-guard before them. Then lines "found <sha> <subject>", newest first, before any revert: the other commits from A to B that change a file outside `scripts/` and `docs/`, or a `scripts/*.nix` test set, or one of the three test scripts above, with "flake.lock: superpowers, claude-plugins-official and huggingface-skills to their upstream heads" the last (Task 9's commit, the oldest) and, among them, "claude-code/plugins.nix: security-guidance as the patched derivation (design decision 12)" (Task 9c), which is not always the first: a later commit that changes what is built, a fix after a review for example, comes before it. Tasks 9.1's and 9.2's commits that change what is built, their test commits included, are among them, between the lock commit and Task 9b's; Task 9.1's commit of `scripts/compare-plugins.sh` is not. Then "found, newest first: <n> commit(s) between <A> and B that change what is built", and a line "after B, not reverted: <sha> <subject>" for each commit of the branch after B, if there is one.
 3. "H0: <sha>, the branch before the reverts", then, for each commit found, newest first, git's lines: `[claude-code-plugins <sha>] Revert "<subject>"` and the change's summary (no `mode change`; a commit that created files shows `delete mode` lines for them); then "the reverts, newest first, recorded in …/work/p2-undo-reverts".
 4. The reverts, newest first (the revert of the lock commit on top), each followed by its two closing lines; then nothing between the porcelain command and `porcelain-end`.
 
