@@ -30,7 +30,7 @@ as security-guidance starts it, is expected to load none of the linked plugins. 
 15 and 16 as read at the revisions locked on 2026-12-18; in decision 8, the files its derivation patches (huggingface-
 skills' file is gone; superpowers' `hooks/session-start` now starts with `#!/bin/sh`), `hooks/run-hook.cmd` reviewed
 and pinned again, and the hook keys `shell` and `powershell`; and in step 2 item 3, the prompt hook's time limit.
-Awaiting the user's approval.
+Approved by the user that day (`e6f1385`).
 
 ## Problem
 
