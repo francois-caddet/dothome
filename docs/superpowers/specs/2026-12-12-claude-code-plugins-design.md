@@ -150,9 +150,10 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
       no review can run (no credential, cloud provider or gateway sign-in) and no SDK is installed yet, unless the
       PostToolUse hook started it, which passes `--review-can-run` (`SKIP_NO_CREDENTIALS`, `ensure_agent_sdk.py`
       lines 113 and 1140; `security_reminder_hook.py` line 3882). Otherwise it creates a virtualenv and installs
-      the latest SDK there with pip. The virtualenv goes in the plugin's data folder when Claude Code gives one (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`),
-      otherwise in `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the
-      `@skills-dir` copy a data folder is not verified. Two hooks start it:
+      the latest SDK there with pip. The virtualenv goes in the plugin's data folder when Claude Code gives one
+      (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`), otherwise in
+      `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the `@skills-dir` copy a
+      data folder is not verified. Two hooks start it:
       - the SessionStart hook, in the background of the session;
       - every PostToolUse hook, through `_maybe_bootstrap_agent_sdk_async` (`security_reminder_hook.py` lines
         3839-3887, called at line 3940). When the SDK does not import, this starts it detached, in a session of its
@@ -742,8 +743,8 @@ everything built after it are checked under them.
          - As a positive control, the metrics of another hook must appear in the same file, read the same way: for
            example an Edit whose content matches one of the plugin's patterns (a clean edit prints no metrics,
            `security_reminder_hook.py` lines 4060-4077 at `c976f697`). That control has the success form only, so
-           the reader is also shown, before the paid run, to find the metrics in a planted entry of the error form above, stored as
-           the file stores it (one JSON string), and to report none in an entry without them.
+           the reader is also shown, before the paid run, to find the metrics in a planted entry of the error form
+           above, stored as the file stores it (one JSON string), and to report none in an entry without them.
        - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
          run the inner Claude Code.
      - The finding reaches Claude with the new framing.
