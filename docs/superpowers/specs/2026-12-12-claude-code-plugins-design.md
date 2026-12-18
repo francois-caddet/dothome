@@ -41,7 +41,8 @@ home-manager, each pinned to a revision recorded in `flake.lock`, so that an upd
 
 ## Verified facts
 
-Each was read on 2026-12-12 or 2026-12-13 at the revision named.
+Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says otherwise (facts 9 and 17; fact
+15, read again on 2026-12-18).
 
 1. Claude Code 2.1.337 is installed as a system package (`/etc/nixos/configuration.nix` line 191) through the overlay of
    `github:sadjow/claude-code-nix` (`/etc/nixos/flake.nix` line 19, overlay line 77), locked at
@@ -145,10 +146,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - Every hook starts through `hooks/sg-python.sh`, which runs the first working interpreter among `python3.13` down
       to `python3.10`, then `python3`.
     - `ensure_agent_sdk.py` installs the SDK. It does nothing when `claude_agent_sdk` imports in that interpreter
-      (`_sdk_on_syspath`, checked before any install), and, since `03ee161f`, when no review can run: no credential,
-      cloud provider or gateway sign-in (`SKIP_NO_CREDENTIALS`, `ensure_agent_sdk.py` line 113). Otherwise it
-      creates a virtualenv and installs the latest SDK there with pip. The virtualenv goes in the plugin's data
-      folder when Claude Code gives one (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`),
+      (`_sdk_on_syspath`, checked before any install). At `03ee161f` (not at `c976f697`) it also does nothing when
+      no review can run (no credential, cloud provider or gateway sign-in) and no SDK is installed yet, unless the
+      PostToolUse hook started it, which passes `--review-can-run` (`SKIP_NO_CREDENTIALS`, `ensure_agent_sdk.py`
+      lines 113 and 1140; `security_reminder_hook.py` line 3882). Otherwise it creates a virtualenv and installs
+      the latest SDK there with pip. The virtualenv goes in the plugin's data folder when Claude Code gives one (`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin id with "@" as "-">/`),
       otherwise in `~/.claude/security/` (`agent_sdk_dir` in `hooks/_base.py`). Whether Claude Code gives the
       `@skills-dir` copy a data folder is not verified. Two hooks start it:
       - the SessionStart hook, in the background of the session;
@@ -168,12 +170,14 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
       - It starts Python and takes a git snapshot of the repository (`handle_user_prompt_submit`,
         `security_reminder_hook.py` lines 914-947). With `ENABLE_STOP_REVIEW=0`, only the turn baseline is taken.
       - The baseline is also read by the pattern warnings on Write, to skip patterns a file held before the turn,
-        except `github_actions_workflow`, which is warned about every time (lines 4045-4059; at `c976f697`, every
-        path rule was excepted instead).
+        except `github_actions_workflow`, which the baseline never excuses (lines 4045-4059). At `c976f697` the same
+        rule was excepted, as the only path rule: it then matched any edit of a workflow file by its path; at
+        `03ee161f` it matches only workflow text an outsider can set (`patterns.py` lines 125-128, and the new
+        `workflow_patterns.py`).
       - The plugin's own comment puts a worktree walk at 2-5 s in a very large repository (line 952). Measured on
-        2026-12-18 on copies of the user's three largest work trees (the phase 2 plan's Task 7a): about 0.19 to
-        0.25 s a prompt once git's index is refreshed, 0.63 s in a fresh copy of nixpkgs before that, and 1.5 s
-        once.
+        2026-12-18 on copies of the user's three largest work trees (the phase 2 plan's Task 7a; the third a full
+        checkout of a tree the user keeps sparse; the file cache's state not measured): about 0.19 to 0.25 s a
+        prompt once git's index is refreshed, 0.63 s in a fresh copy of nixpkgs before that, and 1.5 s once.
       - The background wake-up (`asyncRewake`) has no such plugin gate.
     - The commit reviewer's `claude`: the plugin first tries `SG_AGENTIC_CLI_PATH`, `CLAUDE_CODE_EXECPATH` and fixed
       paths such as `~/.local/bin/claude` (`_user_cli_path`, `llm.py` lines 1012-1038). Only then does the SDK search
@@ -273,11 +277,11 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
    - When a command's first word, quotes aside, is a file of the plugin, that file must have a `#!/usr/bin/env`
      line 1, or be named as one without a `#!` line. Today only superpowers' `hooks/run-hook.cmd` (fact 17) is named,
      exempted by name and pinned by its sha256: if upstream changes it, the build fails and the user decides, as for
-     the 13 files' line 1. The check does not parse its body. It changed at the revision locked on 2026-12-18 (its
+     a named file's line 1. The check does not parse its body. It changed at the revision locked on 2026-12-18 (its
      sha256 is now `3facdb14c66696caeb49aa2e4ef7cac52a5f6dd54ede160e1239452d3c44cdf4`): its Unix part now picks a
      shell, `$BASH`, else `bash`, `zsh` or `sh` by name, else `/bin/sh` by its path, and runs the named script
      through it. The user decided on 2026-12-18 to have its new body reviewed against this decision and to pin it
-     again.
+     again; if the review finds a break, the user decides before the pin.
    - A command hook's `shell` key, which Claude Code 2.1.337 knows and which picks the shell that runs the command,
      must name a shell by its name, not by a path. Its `powershell` key, the same command for Windows, is not in
      Claude Code 2.1.337's schema: it is accepted as a key that never runs here only if Claude Code 2.1.337 ignores
@@ -285,13 +289,15 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
      superpowers' SessionStart hook at the revision locked on 2026-12-18 (`"shell": "bash"`); decided by the user on
      2026-12-18.
    - Where upstream breaks the rule, a derivation rewrites line 1 of the files it names from exactly `#!/bin/bash` to
-     `#!/usr/bin/env bash`, or from exactly `#!/bin/sh` to `#!/usr/bin/env sh`. At phase 1's revisions these were
+     `#!/usr/bin/env bash`, or from exactly `#!/bin/sh` to `#!/usr/bin/env sh`. Each named file has one expected
+     line 1, named with it, and only that line is rewritten. At phase 1's revisions these were
      fact 17's 13 files. From the revisions locked on 2026-12-18 (the user's decisions of that day): ralph-loop's 2
      and plugin-dev's 10, unchanged, and superpowers' `hooks/session-start`, whose line 1 is now `#!/bin/sh` (it was
      `#!/usr/bin/env bash`). huggingface-skills' file is gone with its skill, so huggingface-skills has none.
    - The home configuration does not build if a declared plugin breaks the rule: a named file whose line 1 is not
-     exactly `#!/bin/bash`, or any other file or command that breaks it, such as a new script an update brings. The
-     message names the file, and the user decides.
+     exactly the line 1 named for it (`#!/bin/bash` for ralph-loop's and plugin-dev's files, `#!/bin/sh` for
+     superpowers' `hooks/session-start`), or any other file or command that breaks it, such as a new script an
+     update brings. The message names the file, and the user decides.
    - The rule is about how a plugin's files and commands start. A Nix store path inside a script, such as the Python
      that security-guidance's launcher runs (decision 12), is allowed, and so are programs that Nix builds and a
      plugin runs by name, such as serena's wrapper (step 3), whose own line 1 is a store path. Examples and mentions
@@ -375,7 +381,7 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named.
     - **The prompt hook is measured first.** In the copy home-manager links, the UserPromptSubmit hook makes each
       prompt wait (fact 15). Before anything is built, its time is measured on copies of the user's largest
       repositories. The user then chooses: keep it, drop it from the linked copy, or keep it with a time limit.
-      Chosen by the user, 2026-12-13.
+      Chosen by the user, 2026-12-13. The user chose a time limit of 5 seconds on 2026-12-18 (step 2 item 3).
 13. **The build refuses whatever `programs.claude-code` would add outside decision 8's check.** Chosen by the user on
     2026-12-16: the rule of decision 8 that `claude-code.nix` stated only as a comment is enforced by home-manager
     assertions in the module, and they cover every option of `programs.claude-code` that makes home-manager link or
@@ -632,7 +638,8 @@ everything built after it are checked under them.
      The user's `CLAUDE.md` takes precedence over a skill, agent prompt or command; the report lets the user decide
      whether a rule or a plugin's text needs changing. Added by the user, 2026-12-13;
    - whether the 11 Anthropic plugins and ralph-loop are still at `plugins/<name>` and still self-contained, and
-     whether the 13 files of fact 17 still start with `#!/bin/bash`, and every file or command of the new revisions
+     whether the files decision 8's derivation names still start with the line 1 named for each (fact 17's 13 files
+     with `#!/bin/bash` at phase 1's revisions), and every file or command of the new revisions
      that breaks decision 8. The build fails on either, by design; the report lists them, and the user decides;
    - the command texts and `#!/usr/bin/env` lines that decision 8's check cannot see into (its known limits), each
      marked new or already present; they fail nothing (the user's decision of 2026-12-15 to have this list; its rules
@@ -672,6 +679,11 @@ everything built after it are checked under them.
 4. Then the same build checks, push (after asking), `nix flake update home-fcaddet`, the user's switch, a new
    session confirming the skills under their names, `check-plugin-list.sh steady` passing, and plugin-guard's hook
    timed in the user's home (decision 14).
+   - At the revisions locked on 2026-12-18 (decision 8, the user's decisions of that day), the copies whose files
+     have line 1 rewritten are ralph-loop, plugin-dev and superpowers; huggingface-skills is the root of its input,
+     with no copy. The superpowers copy has its refusals seen red, as step 1 has them for its copies: its listed
+     file missing, and a line 1 that is not exactly `#!/bin/sh`, a carriage return included. Decision 8's check has
+     its new rule on a hook's `shell` key seen failing on a planted value that is a path.
 5. security-guidance checks (decision 12):
    - **Before the switch, on the built plugin:**
      - Every hook command reaches the Nix Python with `ENABLE_STOP_REVIEW=0`, and `claude_agent_sdk` imports in that
@@ -688,8 +700,9 @@ everything built after it are checked under them.
        a JSON reader. A planted change to one of the upstream texts makes the derivation fail.
    - **After the switch:** a first new session that edits a file, so that the SessionStart and the PostToolUse
      install paths both run (the plugin's PostToolUse hooks for shell commands fire only on git commit, git push
-     and `gt`). It creates no `agent-sdk-*` entry, searched recursively under `~/.claude/plugins/data/` and
-     `~/.claude/security/`.
+     and `gt`). At `03ee161f` the PostToolUse path runs only when the hook does not know that no review can run
+     (`llm.known_to_review`, fact 15); otherwise this checks the outcome only. It creates no `agent-sdk-*` entry,
+     searched recursively under `~/.claude/plugins/data/` and `~/.claude/security/`.
    - **Once:** a commit review runs to its end with the Nix SDK, in a scratch repository. It costs one review.
      - The commit adds a source file with a planted, obvious vulnerability that is not a key, so that the model
        review has a finding to report. A live key would be reported by the local key search without any model
@@ -699,8 +712,9 @@ everything built after it are checked under them.
        repository is kept tiny, and the time the review took is recorded.
      - The evidence shows the agent review produced the result, not a fallback (chosen by the user, 2026-12-13):
        - the hook's metrics show `agentic: true` and no `agentic_fallback` key (`security_reminder_hook.py` lines
-         2575-2595; `llm.py` sets `agentic` at line 2520, and none of its fallback returns carry it);
-       - the investigation dump written with `SG_AGENTIC_DEBUG_DIR` (`llm.py` lines 2772-2779) has a
+         2575-2595 at `c976f697`; `llm.py` sets `agentic` at line 2520 there, and none of its fallback returns
+         carry it);
+       - the investigation dump written with `SG_AGENTIC_DEBUG_DIR` (`llm.py` lines 2772-2779 at `c976f697`) has a
          "---structured---" part that is not `<none>`. The dump file alone proves nothing: it is also written when
          the investigation returns nothing and the review falls back.
        - The metrics exist only in the hook's output (`emit_metrics`, then `write_hook_output` in `hooks/_base.py`),
@@ -727,8 +741,8 @@ everything built after it are checked under them.
            on 2026-12-14, after the third review of the phase 2 plan.
          - As a positive control, the metrics of another hook must appear in the same file, read the same way: for
            example an Edit whose content matches one of the plugin's patterns (a clean edit prints no metrics,
-           `security_reminder_hook.py` lines 4060-4077). That control has the success form only, so the reader is
-           also shown, before the paid run, to find the metrics in a planted entry of the error form above, stored as
+           `security_reminder_hook.py` lines 4060-4077 at `c976f697`). That control has the success form only, so
+           the reader is also shown, before the paid run, to find the metrics in a planted entry of the error form above, stored as
            the file stores it (one JSON string), and to report none in an entry without them.
        - A kept transcript or the absence of "SDK unavailable" is not enough: the two investigation fallbacks also
          run the inner Claude Code.
