@@ -3,15 +3,16 @@
 # patched plugin must differ from upstream in exactly the five files the patch writes, hold the new findings texts and
 # none of the old ones as its own Python loads them, and run every hook under the Nix Python with the end-of-turn
 # review off and SG_AGENTIC_CLI_PATH set. The "keep" copy must also find the SDK without installing anything, and stop
-# its Stop hook at its own switch. Ten planted upstream changes must be refused at build time, and two wrong choices
-# at evaluation time, each with the guard's whole message.
+# its Stop hook at its own switch. Thirteen planted upstream changes must be refused at build time, and two wrong
+# choices at evaluation time, each with the guard's whole message.
 # The test set is scripts/test-security-guidance-patch.nix. Its spec lists the copies with their choices, the plants
-# with their messages and the wrong choices; a spec of another size than 3, 10 and 2 is COULD NOT RUN. Each plant is
+# with their messages and the wrong choices; a spec of another size than 3, 13 and 2 is COULD NOT RUN. Each plant is
 # built first: its builder fails when its change cannot be made, which is COULD NOT RUN, so that a refusal comes from
 # the change. A build or an evaluation that fails without the guard's message is WRONG only while nix still evaluates
 # the test set's upstream path, as it did at the start; otherwise the failure is nix's: COULD NOT RUN. The output of
 # each check-security-guidance.sh run is shown, indented, under its ok or WRONG line. PASS needs every part seen to its
-# end: 11 checks passed, 10 plants and 2 wrong choices refused (COULD NOT RUN otherwise).
+# end: 11 checks passed, 13 plants and 2 wrong choices refused (COULD NOT RUN otherwise). Builds run with -L, so that
+# a build's log holds all its lines, the guard's message among them, whatever nix's log-lines setting.
 # Usage: test-security-guidance-patch.sh (no argument). It builds small derivations and runs hooks: run it through
 # heavy-job (--uses cpu).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
@@ -26,7 +27,7 @@ make_workdir
 set_expr="(import $REPO_ROOT/scripts/test-security-guidance-patch.nix { repo = \"$REPO_ROOT\"; })"
 # The test set's sizes, and the checks they make (3 for each copy, 2 more for real-keep): the guards and messages
 # below use them.
-expected_real=3 expected_plants=10 expected_choices=2 expected_checks=11
+expected_real=3 expected_plants=13 expected_choices=2 expected_checks=11
 
 # The spec, read once: each list as NAME, then CHOICE or MESSAGE, NUL-separated (a message holds quotes).
 nix eval --impure --json --expr "$set_expr.spec" >"$WORK/spec.json" 2>"$WORK/eval.log" \
@@ -56,7 +57,7 @@ upstream=$(nix eval --impure --raw --expr "$set_expr.upstream" 2>"$WORK/eval.log
   || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "cannot evaluate the upstream path"; }
 claude=$(nix eval --impure --raw --expr "$set_expr.claude" 2>"$WORK/eval.log") \
   || { sed 's/^/    /' "$WORK/eval.log" >&2; could_not_run "cannot evaluate the claude path"; }
-build() { nix build --impure --no-link --print-out-paths --expr "$set_expr.$1" >"$WORK/$1.out" 2>"$WORK/$1.log"; }
+build() { nix build -L --impure --no-link --print-out-paths --expr "$set_expr.$1" >"$WORK/$1.out" 2>"$WORK/$1.log"; }
 build hookPython || { tail -n 20 "$WORK/hookPython.log" | sed 's/^/    /' >&2; could_not_run "the hook Python does not build"; }
 pyenv=$(cat "$WORK/hookPython.out")
 echo "upstream: $upstream"

@@ -51,6 +51,14 @@ let
       message = "security-guidance: hooks/llm.py: the SG_AGENTIC_CLI_PATH read is not there exactly once (0 times)"; }
     { name = "new-event"; file = "hooks/hooks.json"; old = ''"Stop": [''; new = ''"SubagentStop": [], "Stop": ['';
       message = "security-guidance: hooks/hooks.json: the events are not exactly PostToolUse, SessionStart, Stop, UserPromptSubmit"; }
+    { name = "manifest-hooks"; file = ".claude-plugin/plugin.json";
+      old = ''"name": "security-guidance",''; new = ''"name": "security-guidance", "hooks": "./extra-hooks.json",'';
+      message = ''security-guidance: .claude-plugin/plugin.json has a "hooks" key: hooks declared outside hooks/hooks.json would run unpatched''; }
+    { name = "other-file"; file = "hooks/gitutil.py";
+      old = "diff parsing for the security-guidance plugin."; new = "diff parsing for the security-guidance plugin. Address each, or briefly note why not.";
+      message = "security-guidance: hooks/gitutil.py holds 'Address each, or briefly note', an old text the patch does not rewrite"; }
+    { name = "missing-script"; file = "hooks/hooks.json"; old = "/hooks/ensure_agent_sdk.py"; new = "/hooks/ensure_agent_sdk2.py";
+      message = "security-guidance: hooks/hooks.json: a hook runs hooks/ensure_agent_sdk2.py, which does not exist"; }
   ];
   badChoices = [
     { name = "word"; choice = "sometimes"; }
