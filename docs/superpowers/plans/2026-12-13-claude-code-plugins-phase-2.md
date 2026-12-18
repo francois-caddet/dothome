@@ -254,7 +254,7 @@ A reading, for the reviewers: the spec's "a first new session that edits a file,
 | `scripts/test-claude-code-assertions.sh` | Create (Task 5a). Builds the test set: the configurations must build, the allowed case must build with its values in its configuration, and each plant must fail with its own assertion's message alone. |
 | `claude-code/plugin-guard/` | Create (Task 5b). dothome's own plugin: `.claude-plugin/plugin.json`; `hooks/hooks.json`, its SessionStart hook; `hooks/session-start`, which reads `claude plugin list --json` and warns; `hooks/rows.jq`, the rule, which `check-plugin-list.sh steady` applies too. |
 | `claude-code/plugin-guard.nix` | Create (Task 5b). Builds plugin-guard: writes into its hook the store paths of claude, jq and `timeout`, the time limit, and the names of the plugins dothome declares. |
-| `scripts/test-plugin-guard.nix` | Create (Task 5b). The test set: plugin-guard as fcaddet declares it, and twenty cases, each with a stand-in for claude. |
+| `scripts/test-plugin-guard.nix` | Create (Task 5b). The test set: plugin-guard as fcaddet declares it, and twenty-three cases, each with a stand-in for claude. |
 | `scripts/test-plugin-guard.sh` | Create (Task 5b). Checks plugin-guard's declaration, and in each case its hook's output and `check-plugin-list.sh steady`. |
 | `claude-code.nix` | Modify: the assertions (Task 5a); two comments (Task 5b). |
 | `claude-code/plugins.nix` | Modify: plugin-guard, the 15th plugin (Task 5b); then security-guidance becomes the derivation (Task 9c). |
