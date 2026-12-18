@@ -15,10 +15,13 @@ Usage: security-guidance-patch.py PLUGIN PYTHON CLAUDE CHOICE
 3. The UserPromptSubmit hook is kept, dropped, or given CHOICE seconds.
 
 Every check runs before anything is written. A text not there exactly once in its source form (as whole lines, with
-the file's line ends as they are: a file with CRLF line ends is refused, never converted), a guarded line not there
-exactly once, or a hooks.json of another shape stops the build with a "security-guidance: ..." message (exit 1), so
-an upstream change cannot leave an old instruction, another Python or the end-of-turn review in place. Outside the
-rewritten blocks, the three Python files keep upstream's bytes.
+the line ends of the three Python files as they are: a Python file with CRLF line ends is refused, never converted), a
+guarded line not there exactly once, a hooks.json of another shape, a "hooks" key in .claude-plugin/plugin.json (hooks
+declared outside hooks/hooks.json), or an old text in any other file under hooks/ stops the build with a
+"security-guidance: ..." message (exit 1), so an upstream change cannot leave an old instruction, another Python or
+the end-of-turn review in place. Outside the rewritten blocks, the three Python files keep upstream's bytes;
+hooks.json is read as JSON and written again by json.dumps (CRLF line ends there are not refused, and are not kept),
+and sg-python.sh is replaced whole.
 Tested by scripts/test-security-guidance-patch.sh.
 """
 import json
@@ -137,6 +140,29 @@ def hook_list(data):
     return [h for groups in data["hooks"].values() for g in groups for h in g["hooks"]]
 
 
+def check_other_files(hooks, written):
+    """Stop when a file under HOOKS other than the WRITTEN ones holds one of OLD_FRAGMENTS. Each is read as bytes, so
+    none can fail to decode; a folder that cannot be listed, or a file that cannot be read, stops too, never skipped.
+    Only hooks/ is read: tests/, which no hook loads, holds an old text as a test fixture."""
+    def unlisted(e):
+        stop("hooks/%s cannot be listed (%s)" % (os.path.relpath(e.filename, hooks), e.strerror))
+    for root, dirs, files in os.walk(hooks, onerror=unlisted):
+        dirs.sort()
+        for f in sorted(files):
+            rel = os.path.relpath(os.path.join(root, f), hooks)
+            if rel in written:
+                continue
+            try:
+                with open(os.path.join(root, f), "rb") as fh:
+                    raw = fh.read()
+            except OSError as e:
+                stop("hooks/%s cannot be read (%s)" % (rel, e.strerror))
+            left = [o for o in OLD_FRAGMENTS if o.encode() in raw]
+            if left:
+                stop("hooks/%s holds %s, an old text the patch does not rewrite"
+                     % (rel, ", ".join(repr(o) for o in left)))
+
+
 def main():
     if len(sys.argv) != 5:
         stop("usage: security-guidance-patch.py PLUGIN PYTHON CLAUDE CHOICE")
@@ -187,6 +213,24 @@ def main():
     prompt = data["hooks"]["UserPromptSubmit"]
     if len(prompt) != 1 or len(prompt[0].get("hooks", [])) != 1:
         stop("hooks/hooks.json: UserPromptSubmit is not one entry with one hook")
+    # Claude Code also runs hooks the manifest declares, inline or in a file it names, and those would run as upstream
+    # wrote them: the manifest may hold no "hooks" key, whatever its value.
+    try:
+        with open(os.path.join(plugin, ".claude-plugin", "plugin.json"), "rb") as f:
+            manifest_bytes = f.read()
+    except OSError as e:
+        stop(".claude-plugin/plugin.json cannot be read (%s)" % e.strerror)
+    try:
+        manifest = json.loads(manifest_bytes)
+    except ValueError as e:  # bytes that are not UTF-8 included
+        stop(".claude-plugin/plugin.json is not JSON (%s)" % e)
+    if not isinstance(manifest, dict):
+        stop(".claude-plugin/plugin.json is not a JSON object")
+    if "hooks" in manifest:
+        stop('.claude-plugin/plugin.json has a "hooks" key: '
+             'hooks declared outside hooks/hooks.json would run unpatched')
+    # An old text in a file under hooks/ that the patch does not write would be left in place.
+    check_other_files(hooks, texts)
 
     # Then the writes.
     for name, what, old, new in EDITS:
