@@ -310,12 +310,13 @@ cmd_first_session() {
   if [ -n "$unseen" ]; then echo "entries whose metrics cannot be read: $unseen"; fi
   echo "async hooks registered:"
   { grep -F 'Hooks: Registering async hook' "$dir/debug.txt" || true; } | sed 's/^.*Hooks: //' | show "    "
-  # The rows of SessionStart hook results (the event is the fourth field), their metrics after the sixth.
+  # Only the rows of SessionStart hook results are read (the event is the fourth field, the metrics come after the
+  # sixth), so "no hook result" below means no SessionStart one: an sdk_bootstrap in another event's row does not count.
   awk '$1 == "hook" && $4 == "SessionStart"' "$WORK/metrics" | sed -n -E 's/^hook ([^ ]+ ){5}//p' \
     | jq -r 'select(has("sdk_bootstrap")) | "\(.sdk_bootstrap) \(.sdk_bootstrap_ms // "?")"' >"$WORK/ends" \
     || could_not_run "could not read the hook result rows of $dir/debug.txt"
   [ -s "$WORK/ends" ] \
-    || could_not_run "no SessionStart hook result with sdk_bootstrap in its metrics in $dir/debug.txt: the end of the SessionStart hook ensure_agent_sdk.py was not seen${unseen:+; entries whose metrics cannot be read: $unseen}"
+    || could_not_run "no hook result with sdk_bootstrap in its metrics in $dir/debug.txt: the end of the SessionStart hook ensure_agent_sdk.py was not seen${unseen:+; entries whose metrics cannot be read: $unseen}"
   while read -r outcome ms; do
     if [ "$outcome" = 0 ]; then
       ok "SessionStart: ensure_agent_sdk.py ended with outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install), in $ms ms"
