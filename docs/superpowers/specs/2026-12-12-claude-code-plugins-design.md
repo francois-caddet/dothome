@@ -166,7 +166,8 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
         `_llm_review_off` (line 516), which each of them calls (lines 2237, 2781 and 3366): when model reviews are on
         and a review can run, it calls `_maybe_bootstrap_agent_sdk_async` without a session (line 525), so at most
         once every 5 minutes. The Stop hook calls it before its own switch (`ENABLE_STOP_REVIEW`, lines 3378-3381),
-        so also when the end-of-turn review is off. Read on 2026-12-18, at the revision of the phase 2 plan.
+        so also when the end-of-turn review is off. Read on 2026-12-18 during the phase 2 plan's revision, and
+        checked by the lead.
     - `ENABLE_STOP_REVIEW=0` alone does not stop that install: only turning off all model reviews does
       (`llm_reviews_switched_off` in `hooks/_base.py`).
     - The UserPromptSubmit hook is marked `"holdsTools": true`. Upstream, that lets the prompt go to the model without
@@ -708,8 +709,10 @@ everything built after it are checked under them.
    - **After the switch:** a first new session that edits a file, so that the SessionStart and the PostToolUse
      install paths both run (the plugin's PostToolUse hooks for shell commands fire only on git commit, git push
      and `gt`). At `03ee161f` the PostToolUse path runs only when the hook does not know that no review can run
-     (`llm.known_to_review`, fact 15); otherwise this checks the outcome only. It creates no `agent-sdk-*` entry,
-     searched recursively under `~/.claude/plugins/data/` and `~/.claude/security/`.
+     (`llm.known_to_review`, fact 15); otherwise this checks the outcome only. The same session also reaches the
+     Stop path at the end of each turn when a review can run; the commit and push paths are reached only by a commit
+     or a push. It creates no `agent-sdk-*` entry, searched recursively under `~/.claude/plugins/data/` and
+     `~/.claude/security/`.
    - **Once:** a commit review runs to its end with the Nix SDK, in a scratch repository. It costs one review.
      - The commit adds a source file with a planted, obvious vulnerability that is not a key, so that the model
        review has a finding to report. A live key would be reported by the local key search without any model
