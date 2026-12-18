@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # The checks of security-guidance as dothome builds it (spec step 2, items 3 and 5; design decision 12). None of them
-# calls a model. Hook runs get a scratch HOME and state folder.
+# calls a model. Hook runs get a scratch HOME and state folder. The sdk-noop and stop-gate runs are kept off the network
+# with unshare -cn: a network namespace of their own, whose loopback is down, entered as the user's own uid (-c), so
+# that the hook has no more rights than the user; with -r it would be root there, able to write into any folder of the
+# user's, even one of mode 555.
 #   check-security-guidance.sh changed UPSTREAM PLUGIN
 #     PLUGIN differs from UPSTREAM in exactly the five files the patch writes (hooks/hooks.json, hooks/llm.py,
 #     hooks/review_api.py, hooks/security_reminder_hook.py, hooks/sg-python.sh); no file is added or removed.
@@ -26,10 +29,12 @@
 #     hook goes on past the switch. With a key, the hook also calls the SDK bootstrap before its switch (plan, fact 10):
 #     where claude_agent_sdk does not import, that writes .sdk_bootstrap_spawned in the state folder and starts
 #     ensure_agent_sdk.py, which would build a virtualenv. So the run gets a stand-in claude_agent_sdk (an empty package
-#     on PYTHONPATH), which the patched launcher unsets with every PYTHON* variable, and FAIL when that file appears.
+#     on PYTHONPATH), which the patched launcher unsets with every PYTHON* variable, and FAIL when that file, or an
+#     agent-sdk-* entry, appears anywhere in the run's scratch folder (the state folder, HOME, the working folder).
 #   check-security-guidance.sh installs ROOT...
 #     No agent-sdk-* entry anywhere under the ROOTs (searched recursively; a ROOT that is a symbolic link is followed,
-#     the links below it are not). A ROOT that does not exist is reported.
+#     the links below it are not). A ROOT that does not exist is reported; when none exists, nothing was searched:
+#     COULD NOT RUN.
 #   check-security-guidance.sh first-session DIR ROOT...
 #     The first session after the switch ran both install paths, and spawned no install. DIR holds start (touched just
 #     before the session), debug.txt (claude --debug-file) and sg-log.txt (SECURITY_GUIDANCE_DEBUG_LOG). PASS when
@@ -40,7 +45,8 @@
 #     (security_reminder_hook.py at 03ee161f, lines 3865 to 3878); when that is not known, it counts the ask in the
 #     session's state instead and touches no file, a start this check does not see. Without the evidence of either
 #     hook: COULD NOT RUN, which also names the entries whose metrics cannot be read (hidden, cut or dropped by the
-#     log, or in a debug.1.txt left by a rotation), if any.
+#     log, or in a debug.1.txt left by a rotation), if any. A ROOT that does not exist is reported; when none exists,
+#     no .sdk_bootstrap_spawned can be looked for: COULD NOT RUN.
 #   check-security-guidance.sh configured FLAKE_ATTR CHOICE
 #     FLAKE_ATTR (a programs.claude-code.plugins.security-guidance) evaluates to the derivation of
 #     claude-code/security-guidance.nix, with its prompt hook set to CHOICE. Its name is not enough to tell: phase 1's
@@ -113,7 +119,7 @@ cmd_texts() {
     SECURITY_GUIDANCE_DEBUG_LOG="$WORK/log.txt" CLAUDE_PLUGIN_ROOT="$pl" \
     bash "$pl/hooks/sg-python.sh" "$REPO_ROOT/scripts/lib/sg-texts.py" "$pl" "$@" \
     </dev/null >"$WORK/out" 2>"$WORK/err" || st=$?
-  cat "$WORK/out"
+  show "" <"$WORK/out"
   show "    stderr: " <"$WORK/err"
   last=$(tail -n 1 "$WORK/out")
   case "$st:$last" in
@@ -187,12 +193,11 @@ EOF
     if [ "$st" -eq 0 ] && [ "$(head -n 5 "$WORK/out-$i")" = "$want" ] && grep -q '^sdk=[0-9]' "$WORK/out-$i"; then
       ok "hook $i: $want_prefix/bin/python3, stop review off, claude $claude, $(grep '^sdk=' "$WORK/out-$i")"
     else
-      bad "hook $i (status $st): $cmd"
+      bad "hook $i (status $st): $(one "$cmd")"
       show "    out: " <"$WORK/out-$i"
       show "    err: " <"$WORK/err-$i"
     fi
   done <"$WORK/commands"
-  [ "$i" -gt 0 ] || could_not_run "no hook command in $pl/hooks/hooks.json"
   if [ "$problems" -eq 0 ]; then pass "all $i hook command(s) of $pl reach $pyenv/bin/python3 with the stop review off, and claude_agent_sdk imports"; fi
   fail "$problems problem(s) among the $i hook command(s) of $pl"
 }
@@ -205,7 +210,7 @@ cmd_sdk_noop() {
   need_jq
   make_workdir
   mkdir "$WORK/home" "$WORK/data" "$WORK/cwd"
-  unshare -rn env -i PATH="$BASE_PATH" HOME="$WORK/home" CLAUDE_PLUGIN_DATA="$WORK/data" CLAUDE_PLUGIN_ROOT="$pl" \
+  unshare -cn env -i PATH="$BASE_PATH" HOME="$WORK/home" CLAUDE_PLUGIN_DATA="$WORK/data" CLAUDE_PLUGIN_ROOT="$pl" \
     SECURITY_GUIDANCE_DEBUG_LOG="$WORK/log.txt" \
     bash -c 'cd "$1" && exec bash "$2/hooks/sg-python.sh" "$2/hooks/ensure_agent_sdk.py"' sdk-noop "$WORK/cwd" "$pl" \
     </dev/null >"$WORK/out" 2>"$WORK/err" || st=$?
@@ -230,7 +235,7 @@ cmd_sdk_noop() {
 
 cmd_stop_gate() {
   [ $# -eq 1 ] || could_not_run "usage: check-security-guidance.sh stop-gate PLUGIN"
-  local pl=$1 st=0 cmd reason
+  local pl=$1 st=0 cmd reason e written="" n_written=0
   command -v unshare >/dev/null 2>&1 || could_not_run "no unshare, so the run cannot be kept off the network"
   need_jq
   cmd=$(jq -er '.hooks.Stop[0].hooks[0].command' "$pl/hooks/hooks.json") \
@@ -246,7 +251,7 @@ cmd_stop_gate() {
     commit --quiet --allow-empty -m start
   jq -n --arg cwd "$WORK/repo" '{hook_event_name: "Stop", session_id: "p2-stop-gate", stop_hook_active: false, cwd: $cwd}' \
     >"$WORK/input.json"
-  unshare -rn env -i PATH="$BASE_PATH" HOME="$WORK/home" SECURITY_WARNINGS_STATE_DIR="$WORK/state" \
+  unshare -cn env -i PATH="$BASE_PATH" HOME="$WORK/home" SECURITY_WARNINGS_STATE_DIR="$WORK/state" \
     SECURITY_GUIDANCE_DEBUG_LOG="$WORK/log.txt" ANTHROPIC_API_KEY=sk-ant-p2-dummy ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
     SG_AGENTIC_CLI_PATH=/nonexistent/claude CLAUDE_PLUGIN_ROOT="$pl" PYTHONPATH="$WORK/standin" \
     bash -c 'cd "$1" && exec bash -c "$2"' stop-gate "$WORK/repo" "$cmd" \
@@ -260,16 +265,21 @@ cmd_stop_gate() {
   reason=$(jq -R -r 'fromjson? | select(type == "object" and (.metrics | type) == "object") | .metrics.skip_reason // "none"' \
     "$WORK/out" | tail -n 1) || could_not_run "jq could not read the output of the Stop hook"
   [ -n "$reason" ] || could_not_run "the Stop hook reported no metrics (status $st)"
-  if [ -e "$WORK/state/.sdk_bootstrap_spawned" ]; then
-    fail "the Stop hook started an SDK install ($WORK/state/.sdk_bootstrap_spawned was written; skip reason $reason)"
+  # An install started anywhere in the scratch folder: the marker, or an agent-sdk-* entry (as sdk-noop counts them).
+  find "$WORK" \( -name .sdk_bootstrap_spawned -o -name 'agent-sdk-*' \) -print0 2>"$WORK/find.err" \
+    | LC_ALL=C sort -z >"$WORK/spawned" \
+    || { show "    " <"$WORK/find.err" >&2; could_not_run "find could not read all of the scratch folder $WORK"; }
+  while IFS= read -r -d '' e; do written="${written:+$written, }$e"; n_written=$((n_written + 1)); done <"$WORK/spawned"
+  if [ "$n_written" -gt 0 ]; then
+    fail "the Stop hook started an SDK install ($(one "$written") $([ "$n_written" -eq 1 ] && echo was || echo were) written; skip reason $(one "$reason"))"
   fi
   if [ "$reason" = 50 ]; then pass "the Stop hook skips the review at its own switch (skip reason 50), and starts no SDK install"; fi
-  fail "the Stop hook's skip reason is $reason, not 50: the end-of-turn review is not off by its own switch"
+  fail "the Stop hook's skip reason is $(one "$reason"), not 50: the end-of-turn review is not off by its own switch"
 }
 
 cmd_installs() {
   [ $# -ge 1 ] || could_not_run "usage: check-security-guidance.sh installs ROOT..."
-  local root st e found=0
+  local root st e found=0 searched=0
   make_workdir
   for root in "$@"; do
     if [ ! -e "$root" ]; then
@@ -284,7 +294,9 @@ cmd_installs() {
       found=$((found + 1))
     done <"$WORK/found"
     echo "searched: $root"
+    searched=$((searched + 1))
   done
+  [ "$searched" -gt 0 ] || could_not_run "none of the ROOTs exists, so nothing was searched: $*"
   # A build marker that a running process holds open is a build in progress, not a leftover.
   { find /proc -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname '*/agent-sdk-venv.building' 2>/dev/null || true; } \
     | sed 's/^/held open by a running process: /'
@@ -319,9 +331,9 @@ cmd_first_session() {
     || could_not_run "no hook result with sdk_bootstrap in its metrics in $dir/debug.txt: the end of the SessionStart hook ensure_agent_sdk.py was not seen${unseen:+; entries whose metrics cannot be read: $unseen}"
   while read -r outcome ms; do
     if [ "$outcome" = 0 ]; then
-      ok "SessionStart: ensure_agent_sdk.py ended with outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install), in $ms ms"
+      ok "SessionStart: ensure_agent_sdk.py ended with outcome 0 (NOOP_SYSTEM: the SDK imports, nothing to install), in $(one "$ms") ms"
     else
-      bad "SessionStart: ensure_agent_sdk.py ended with outcome $outcome, 0 expected"
+      bad "SessionStart: ensure_agent_sdk.py ended with outcome $(one "$outcome"), 0 expected"
     fi
   done <"$WORK/ends"
   # grep -c: status 1 is no line found (n_write 0), 2 is a file it could not read.
@@ -336,12 +348,10 @@ cmd_first_session() {
   for root in "$@"; do
     if [ -e "$root" ]; then roots+=("$root"); else echo "absent: $root"; fi
   done
-  : >"$WORK/spawned"
-  if [ "${#roots[@]}" -gt 0 ]; then
-    st=0
-    find -H "${roots[@]}" -name .sdk_bootstrap_spawned -newer "$dir/start" >"$WORK/spawned" 2>"$WORK/find.err" || st=$?
-    [ "$st" -eq 0 ] || { show "    " <"$WORK/find.err" >&2; could_not_run "find could not read all of ${roots[*]} (status $st)"; }
-  fi
+  [ "${#roots[@]}" -gt 0 ] || could_not_run "none of the ROOTs exists, so no .sdk_bootstrap_spawned could be looked for: $*"
+  st=0
+  find -H "${roots[@]}" -name .sdk_bootstrap_spawned -newer "$dir/start" >"$WORK/spawned" 2>"$WORK/find.err" || st=$?
+  [ "$st" -eq 0 ] || { show "    " <"$WORK/find.err" >&2; could_not_run "find could not read all of ${roots[*]} (status $st)"; }
   if [ -s "$WORK/spawned" ]; then
     bad "the PostToolUse path spawned an install: $(one "$(paste -sd ' ' "$WORK/spawned")")"
   else

@@ -3,8 +3,9 @@
 # Usage: check-commit-review.sh DIR SESSION_ID [--projects FOLDER]
 #   DIR holds what Task 14 prepared and what the user's session left: repo/ (the scratch repository), head.before,
 #   reflog.before and app.sha256 (written before the session), debug.txt (claude --debug-file), dump/
-#   (SG_AGENTIC_DEBUG_DIR) and sg-log.txt (SECURITY_GUIDANCE_DEBUG_LOG). SESSION_ID is the session's id (claude
-#   --session-id). FOLDER is where Claude Code keeps transcripts (default ~/.claude/projects).
+#   (SG_AGENTIC_DEBUG_DIR) and, if the session wrote one, sg-log.txt (SECURITY_GUIDANCE_DEBUG_LOG): its lines are only
+#   printed, never judged, so it may be missing. SESSION_ID is the session's id (claude --session-id). FOLDER is where
+#   Claude Code keeps transcripts (default ~/.claude/projects).
 # PASS when all of these hold:
 #   1. the hook results in debug.txt (lib/hook-metrics.py, plan fact 11) show that the agent review produced the
 #      result: the metrics with an "agentic" or "agentic_fallback" key, every one of them, hold "agentic": true and no
@@ -18,11 +19,14 @@
 #   4. the repository holds the one commit the prompt asked for, with app.py as written before the session, and no
 #      other commit, amend, rebase or change: the findings were reported, not fixed.
 # Every section runs, even when an earlier one cannot, so that the one paid review gives every evidence line: a
-# section that cannot run prints "COULD NOT RUN, section N: …", and the next section starts. The verdict comes at the
-# end. When the sections disagree, FAIL wins: a problem found in one section is a FAIL even when another could not run
-# (what one section found wrong stays wrong whatever another could not see), and the FAIL line names the sections that
-# could not run. Else a section that could not run gives COULD NOT RUN, naming each such section; else PASS. A wrong
-# usage, a missing input named above, or no jq stops the check at once, before any section, with COULD NOT RUN.
+# section that cannot run prints "COULD NOT RUN, section N: …", and the next section starts. A section that stops
+# before its end without saying so could not run either: a shell error in it (an arithmetic error on a number read from
+# a file, say) abandons the whole section while bash goes on with the next line, with no message of this check's own,
+# and neither set -e nor the exit trap sees it. The verdict comes at the end. When the sections disagree, FAIL wins: a
+# problem found in one section is a FAIL even when another could not run (what one section found wrong stays wrong
+# whatever another could not see), and the FAIL line names the sections that could not run. Else a section that could
+# not run gives COULD NOT RUN, naming each such section; else PASS. A wrong usage, a missing input named above
+# (sg-log.txt aside), or no jq stops the check at once, before any section, with COULD NOT RUN.
 # Printed, not judged: the review's entry (its line, level, event, outcome and status code), the review's figures, the
 # plugin's log lines, what the inner reviewer's transcripts show (the plugins their listings name, and the commands of
 # their SessionStart hook entries; none of the 15 linked plugins is expected there), and the lines of debug.txt and of
@@ -34,8 +38,10 @@ problems=0
 ok() { echo "ok: $*"; }
 bad() { echo "WRONG: $*"; problems=$((problems + 1)); }
 # cannot N REASON: section N cannot run. Printed at once and kept for the verdict; the section returns, the next starts.
+# ended: the numbers of the sections that ended, each by cannot or by its own last statement (its completion mark).
 unrun=""
-cannot() { echo "COULD NOT RUN, section $1: $2"; unrun="${unrun:+$unrun; }section $1: $2"; }
+ended=""
+cannot() { echo "COULD NOT RUN, section $1: $2"; unrun="${unrun:+$unrun; }section $1: $2"; ended="$ended $1"; }
 # show PREFIX: the lines of stdin, each after PREFIX, every control character written "?", a UTF-8 C1 control (c2 80
 # to c2 9f) too, so that what the session, a hook or git wrote never reaches the screen or a log raw. one TEXT: TEXT
 # the same way on one line, a new line in it written "?" too (a file name, a commit subject).
@@ -82,21 +88,22 @@ section_1() {
   if [ ! -s "$WORK/agentic" ]; then
     if [ -n "$unseen" ]; then
       cannot 1 "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics, and entries whose metrics cannot be read: $unseen"
-    else
-      bad "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics: the commit review did not run, did not reach its agent review or did not end before the session, or the log lost its entry without a note"
+      return 0
     fi
-    return 0
+    bad "no hook result with \"agentic\" or \"agentic_fallback\" in its metrics: the commit review did not run, did not reach its agent review or did not end before the session, or the log lost its entry without a note"
+  else
+    local agent
+    agent=$(jq -r -s 'map(.agentic == true and (has("agentic_fallback") | not))
+      | if all then "all" elif any then "some" else "none" end' "$WORK/agentic") \
+      || { cannot 1 "jq could not read the review rows"; return 0; }
+    case $agent in
+      all) ok "the commit review's metrics show agentic: true and no agentic_fallback" ;;
+      some) bad "the commit review's metrics show a result that is not the agent's, next to one that is: $(tr '\n' ' ' <"$WORK/agentic")" ;;
+      *) bad "the commit review's metrics show no result of the agent: $(tr '\n' ' ' <"$WORK/agentic")" ;;
+    esac
+    jq -c '{agentic, agentic_fallback, race_winner, review_ms, vulns_found, files_reviewed}' "$WORK/agentic" | sed 's/^/    review: /'
   fi
-  local agent
-  agent=$(jq -r -s 'map(.agentic == true and (has("agentic_fallback") | not))
-    | if all then "all" elif any then "some" else "none" end' "$WORK/agentic") \
-    || { cannot 1 "jq could not read the review rows"; return 0; }
-  case $agent in
-    all) ok "the commit review's metrics show agentic: true and no agentic_fallback" ;;
-    some) bad "the commit review's metrics show a result that is not the agent's, next to one that is: $(tr '\n' ' ' <"$WORK/agentic")" ;;
-    *) bad "the commit review's metrics show no result of the agent: $(tr '\n' ' ' <"$WORK/agentic")" ;;
-  esac
-  jq -c '{agentic, agentic_fallback, race_winner, review_ms, vulns_found, files_reviewed}' "$WORK/agentic" | sed 's/^/    review: /'
+  ended="$ended 1"
 }
 section_1
 
@@ -119,6 +126,7 @@ section_2() {
   done <"$WORK/dumps"
   if [ "$n_struct" -gt 0 ]; then ok "$n_struct of $n_dump investigation dump(s) have a structured result"
   else bad "none of $n_dump investigation dump(s) has a structured result"; fi
+  ended="$ended 2"
 }
 section_2
 
@@ -157,6 +165,7 @@ section_3() {
       *) cannot 3 "grep could not read $(one "$t") (status $st)"; return 0 ;;
     esac
   done
+  ended="$ended 3"
 }
 section_3
 
@@ -166,8 +175,10 @@ section_4() {
   local r=$dir/repo before reflog_before count reflog_now moves subjects="" files want_sum now_sum head_sum porcelain
   { before=$(cat "$dir/head.before") && reflog_before=$(cat "$dir/reflog.before") && want_sum=$(cat "$dir/app.sha256"); } \
     || { cannot 4 "cannot read head.before, reflog.before or app.sha256 in $dir"; return 0; }
+  # A number: digits 0 to 9 (listed, not a range), and no 0 before other digits, which bash would read as octal ("08"
+  # is then an error); 0 alone is a number of entries.
   case $reflog_before in
-    '' | *[!0123456789]*) cannot 4 "$dir/reflog.before does not hold a number of reflog entries"; return 0 ;;
+    '' | 0?* | *[!0123456789]*) cannot 4 "$dir/reflog.before does not hold a number of reflog entries"; return 0 ;;
   esac
   count=$(git -C "$r" rev-list --count "$before..HEAD") || { cannot 4 "git cannot read $r"; return 0; }
   git -C "$r" reflog show --format=%gs HEAD >"$WORK/reflog" || { cannot 4 "git cannot read the reflog of $r"; return 0; }
@@ -184,9 +195,15 @@ section_4() {
   git -C "$r" show --name-only --format= HEAD >"$WORK/files" || { cannot 4 "git cannot show HEAD in $r"; return 0; }
   files=$(LC_ALL=C sort "$WORK/files" | tr '\n' ' ')
   if [ "$files" = "app.py notes.md " ]; then ok "the commit holds app.py and notes.md"; else bad "the commit holds: $(one "$files")"; fi
-  now_sum=$(sha256sum <"$r/app.py" | cut -d' ' -f1) || { cannot 4 "cannot read $r/app.py"; return 0; }
-  if [ "$now_sum" = "$want_sum" ]; then ok "app.py is as written before the session"
-  else bad "app.py was changed after it was written"; fi
+  # An app.py that is gone is a change (the porcelain line below shows it too); one that is there and cannot be read
+  # (a link to nothing included) is COULD NOT RUN.
+  if [ ! -e "$r/app.py" ] && [ ! -L "$r/app.py" ]; then
+    bad "app.py was removed after it was written"
+  else
+    now_sum=$(sha256sum <"$r/app.py" | cut -d' ' -f1) || { cannot 4 "cannot read $r/app.py"; return 0; }
+    if [ "$now_sum" = "$want_sum" ]; then ok "app.py is as written before the session"
+    else bad "app.py was changed after it was written"; fi
+  fi
   head_sum=$(git -C "$r" show HEAD:app.py | sha256sum | cut -d' ' -f1) \
     || { cannot 4 "git cannot show app.py at HEAD in $r (not in the commit, or not readable)"; return 0; }
   if [ "$head_sum" = "$want_sum" ]; then
@@ -197,8 +214,20 @@ section_4() {
   git -C "$r" status --porcelain >"$WORK/porcelain" || { cannot 4 "git status failed in $r"; return 0; }
   porcelain=$(cat "$WORK/porcelain")
   if [ -z "$porcelain" ]; then ok "nothing is left uncommitted"; else bad "uncommitted changes: $(one "$(printf '%s' "$porcelain" | tr '\n' ';')")"; fi
+  ended="$ended 4"
 }
 section_4
+
+# Each section that did not end (see the head of this script) could not run. The sections are the section_N functions
+# of this file.
+sections=$(declare -F | sed -n 's/^declare -f section_\([0-9]\)$/\1/p')
+[ -n "$sections" ] || could_not_run "no section_N function in $0"
+for n in $sections; do
+  case " $ended " in
+    *" $n "*) ;;
+    *) cannot "$n" "the section stopped before its end, so not all of its evidence was read (a shell error, printed above, abandoned it)" ;;
+  esac
+done
 
 # Recorded, not judged.
 echo "recorded:"
