@@ -24,11 +24,11 @@
     "claude-plugins-official": {
       "flake": false,
       "locked": {
-        "lastModified": 1773894672,
-        "narHash": "sha256-1IZrrOzSrXR0w4kLgiRgbpXociKdlbbAVotuJPvvdu4=",
+        "lastModified": 1797442515,
+        "narHash": "sha256-IYhim1zZ51UyX1V6xh3IO+0Sb1Tnh3kYG3VgPkxyTWY=",
         "owner": "anthropics",
         "repo": "claude-plugins-official",
-        "rev": "d53f6ca4cdb000c671dfdc1c181b021e97c25505",
+        "rev": "03ee161f621d745fa84a4b88e935cebdbf446fd3",
         "type": "github"
       },
       "original": {
@@ -99,11 +99,11 @@
     "huggingface-skills": {
       "flake": false,
       "locked": {
-        "lastModified": 1774003170,
-        "narHash": "sha256-FeR9V3s7Az1mc2hkWBeNpPhARJUAVgJg1VfKEdbKtcA=",
+        "lastModified": 1797515163,
+        "narHash": "sha256-2UKTkmOfYVKUvUum6I4hAwqzfj4goi18f9aYE7N+kLs=",
         "owner": "huggingface",
         "repo": "skills",
-        "rev": "73246ad6dc1a2e7a7f428cefd0e11296d0fff7e3",
+        "rev": "a36995947892afcd42e27f168c9d9962f54ff273",
         "type": "github"
       },
       "original": {
@@ -195,11 +195,11 @@
     "superpowers": {
       "flake": false,
       "locked": {
-        "lastModified": 1773951977,
-        "narHash": "sha256-wmOArGgOahJK/mqzYJZW6qcUNaOB6yL57RQMe56S1uw=",
+        "lastModified": 1797033615,
+        "narHash": "sha256-uAzQlxQtuWLyT1XQqm/NOSzkT5TXpQgWLH+tUWMiXSM=",
         "owner": "obra",
         "repo": "superpowers",
-        "rev": "8ea39819eed74fe2a0338e71789f06b30e953041",
+        "rev": "522986dabe61efd8bee711a6ffe30df679cf6195",
         "type": "github"
       },
       "original": {
