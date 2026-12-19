@@ -71,7 +71,7 @@ Suggested location for this plan: `docs/superpowers/plans/2026-12-13-claude-code
 - Tasks 9.1 and 9.2 come right after the lock commit and before Task 9a: they carry the user's decisions of 2026-12-18 on decision 8 (the spec amendment above). From the lock commit to Task 9.2's commit of decision 8's check, the configuration does not build, by design: huggingface-skills' copy refuses its missing file until Task 9.1's code commit, and decision 8's check refuses superpowers until Task 9.2's. Nothing is built from the configuration in between: Task 9.1's patch test builds the three copies alone, and Task 9.2's green, decision 8's check test, is the first build of the 15 plugins through the check at the new revisions. Their log labels start with "item 4 (copies):" and "item 4 (decision 8):", the amended spec's numbers.
 - Tasks 9a to 9c come after the lock commit, because the derivation patches the locked upstream folder. Task 9a writes the security-guidance checks and runs them red on the upstream folder; Task 9b writes the derivation, test first; Task 9c puts it into `claude-code/plugins.nix`. Apart from Task 5a's test, which builds the two home configurations as phase 1 left them, the allowed case and 18 small plants, and Task 5b, whose tests build plugin-guard and the two configurations with it and whose step 10 builds fcaddet's generation for a scratch home, no system or home-manager configuration is built before Task 10.
 - The timing copies are deleted at Task 8, step 2, whatever the user chooses.
-- Task headers and log labels written before the spec's security-guidance amendment of 2026-12-13 (`8d41f63`, approved at `39b0285`) say "spec item 3" and "item 3:" for what the amended spec numbers item 4. They stay as they are. New labels start with "item 3 (security-guidance):" for the derivation, and with "item 5:" for its checks.
+- Log labels written before the spec's security-guidance amendment of 2026-12-13 (`8d41f63`, approved at `39b0285`), and the run-check labels of this plan's blocks that write them, say "item 3:" for what the amended spec numbers item 4. They stay as they are: `$L` holds them as written. The task headers that said "spec item 3" in that sense were corrected on 2026-12-19, after phase 2 closed, to cite the items of the table above (the user's decision); Task 9's heading also cites item 1, since it commits Task 6's lock. New labels start with "item 3 (security-guidance):" for the derivation, and with "item 5:" for its checks.
 
 ## Facts this plan relies on (read on 2026-12-13; nothing was written)
 
@@ -7240,7 +7240,7 @@ Expected:
 
 ---
 
-### Task 9b: The patched derivation, test first (spec item 3)
+### Task 9b: The patched derivation, test first (spec items 3 and 5)
 
 **Files:**
 - Create: `scripts/test-security-guidance-patch.nix`, `scripts/test-security-guidance-patch.sh` (the test)
@@ -7964,7 +7964,7 @@ Expected:
 
 ---
 
-### Task 10: The build checks (spec item 3)
+### Task 10: The build checks (spec items 4 and 5)
 
 - [ ] **Step 1: Build both standalone configurations, and the system with the local dothome (heavy, detached)**
 
@@ -8084,7 +8084,7 @@ A FAIL or COULD NOT RUN in this step stops the work and goes to the user (rule 3
 
 ---
 
-### Task 11: The user's merge into master, then push dothome (spec item 3). **GATE: ask first**
+### Task 11: The user's merge into master, then push dothome (spec item 4). **GATE: ask first**
 
 - [ ] **Step 1: Ask the user to merge the branch into master**
 
@@ -8139,7 +8139,7 @@ Review (rule 12), report the push and its check to the user, and wait for the go
 
 ---
 
-### Task 12: `nix flake update home-fcaddet` in `/etc/nixos` (spec item 3). **GATE: one pkexec password prompt**
+### Task 12: `nix flake update home-fcaddet` in `/etc/nixos` (spec item 4). **GATE: one pkexec password prompt**
 
 **Files (outside the repository):**
 - Modify: `/etc/nixos/flake.lock`
@@ -8273,7 +8273,7 @@ Expected:
 
 ---
 
-### Task 13: The user's switch (spec item 3). **GATE: the user runs it**
+### Task 13: The user's switch (spec item 4). **GATE: the user runs it**
 
 - [ ] **Step 1: Record the system profile, then ask for the switch**
 
@@ -8322,7 +8322,7 @@ Review (rule 12), report both to the user, and go on to Task 14. Its step 3 make
 
 ---
 
-### Task 14: A new session shows the skills under their names (spec item 3)
+### Task 14: A new session shows the skills under their names (spec items 4 and 5)
 
 - [ ] **Step 1: Claude Code, the plugin list, plugin-guard's hook timed in the user's home (both locks), the live links, the Stop hook and two patched scripts**
 
