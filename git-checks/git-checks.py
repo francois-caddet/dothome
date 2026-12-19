@@ -26,7 +26,7 @@ import sys
 import tempfile
 import traceback
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache, cached_property
 
 GIT = "@git@"
@@ -76,7 +76,8 @@ def encoded(path: str) -> bytes:
 
 
 def escaped(path: str) -> str:
-    """The path in printable ASCII, each other byte as git status writes it: \\303\\251 for an accented e."""
+    """The path in printable ASCII. A line break, a tab and a backslash become \\n, \\t and \\\\, and any other byte its
+    number in octal, as \\303\\251 for an accented e."""
     names = {ord("\\"): "\\\\", ord("\n"): "\\n", ord("\t"): "\\t"}
     return "".join(
         names.get(byte) or (chr(byte) if 32 <= byte < 127 else f"\\{byte:03o}")
@@ -128,7 +129,8 @@ def parents() -> list[str]:
 def staged(parent: str, *options: str) -> list[bytes]:
     """The fields that git prints for what the index changes from that parent. A file announced with `git add -N` is not
     part of the commit, and is left out."""
-    listed = git("diff-index", "--cached", "--ita-invisible-in-index", "-z", *options, parent)
+    # Without the last --, a file with the name of the commit at the top of the repository stops git.
+    listed = git("diff-index", "--cached", "--ita-invisible-in-index", "-z", *options, parent, "--")
     return listed.split(b"\0")[:-1]
 
 
@@ -280,14 +282,15 @@ class Finding:
     fingerprint: str = ""  # what .gitleaksignore takes; empty before the commit exists
 
 
-# In the last part of a path, each of these, anywhere and in capitals or not, makes gitleaks take the file for an archive,
-# which it skips without a word (mholt/archives 0.1.2, Identify, from the name alone). scan_folder notices a mark that
-# is not here: gitleaks then reads fewer bytes than it was given.
+# In the last part of a path, in capitals or not, each of these makes gitleaks take the file for an archive, which it
+# skips without a word (mholt/archives 0.1.2, Identify, from the name alone): .lz and .mz at its end, the others, and
+# .lz4, anywhere. scan_folder notices a mark that is not here: gitleaks then reads fewer bytes than it was given.
 ARCHIVE_MARK = re.compile(rb"\.(?=7z|br|bz2|gz|lz|mz|rar|s2|sz|tar|xz|zip|zst|zz)", re.IGNORECASE)
 
 
 def scan_folder(files: dict[str, bytes], allow_comment: bool) -> list[Finding]:
-    """What gitleaks finds in these texts, given by path. allow_comment: whether the comment gitleaks:allow counts."""
+    """What gitleaks finds in these texts, given by path, which is empty for a message. allow_comment: whether the comment
+    gitleaks:allow counts."""
     if not files:
         return []
     paths = list(files)
@@ -297,7 +300,7 @@ def scan_folder(files: dict[str, bytes], allow_comment: bool) -> list[Finding]:
     # path back, whatever happens to the name, and no two files meet.
     with tempfile.TemporaryDirectory(prefix="git-checks-") as top:
         for number, (path, content) in enumerate(files.items()):
-            folder, _, name = encoded(path).rpartition(b"/")
+            folder, _, name = encoded(path or "message").rpartition(b"/")
             folder = os.path.join(os.fsencode(top), b"scan", b"%d" % number, folder)
             os.makedirs(folder)
             # The first empty line keeps gitleaks from taking a text for a program, by its first letters, and skipping
@@ -325,6 +328,12 @@ def scan_folder(files: dict[str, bytes], allow_comment: bool) -> list[Finding]:
     if not scanned:
         could_not_run("gitleaks does not say how much it read")
     if int(scanned[1]) != size:
+        if len(paths) == 1:
+            could_not_run(f"{place(paths[0])}, gitleaks does not read it whole")
+        # Each half again, which ends the program at the first file that gitleaks does not read whole.
+        half = len(paths) // 2
+        for part in (paths[:half], paths[half:]):
+            scan_folder({path: files[path] for path in part}, allow_comment)
         could_not_run(f"gitleaks read {int(scanned[1])} bytes of the {size} it was given")
     try:
         report = json.loads(run.stdout)
@@ -332,7 +341,8 @@ def scan_folder(files: dict[str, bytes], allow_comment: bool) -> list[Finding]:
         could_not_run("gitleaks gives no report that can be read")
     if bool(report) != (run.returncode == FOUND):
         could_not_run("gitleaks' status and its report do not say the same")
-    # A set: gitleaks gives a value twice when it finds it as it stands and again once decoded.
+    # A set: gitleaks gives a value twice when it finds it as it stands and again once decoded. So two secrets of one rule
+    # on the same line count as one.
     return sorted(
         {
             Finding(
@@ -404,10 +414,9 @@ def check_message(file: str):
     with open(file, "rb") as message:
         lines = message.read().split(b"\n")
     cut = next((number for number, line in enumerate(lines) if line.endswith(CUT)), None)
-    found = scan_folder({"message": b"\n".join(lines[:cut])}, allow_comment=False)
-    if not found:
+    findings = scan_folder({"": b"\n".join(lines[:cut])}, allow_comment=False)
+    if not findings:
         return
-    findings = [replace(finding, path="") for finding in found]
     command = f"-e -F {for_the_shell(decoded(os.fsencode(os.path.abspath(file))))}"
     if os.path.basename(file) == "MERGE_MSG":
         advice = (
@@ -424,13 +433,16 @@ def check_message(file: str):
     refuse(f"{places(findings)}\n{advice}")
 
 
+def place(path: str) -> str:
+    return f"File {escaped(path)}" if path else "The message"
+
+
 def places(findings: list[Finding]) -> str:
     count = len(findings)
     lines = [f"Commit refused: {count} possible secret{'' if count == 1 else 's'}."]
     for finding in findings:
-        where = f"File {escaped(finding.path)}" if finding.path else "The message"
         line = f", line {finding.first_line}" if finding.first_line else ""
-        lines.append(f"{where}{line}, rule {finding.rule}.")
+        lines.append(f"{place(finding.path)}{line}, rule {finding.rule}.")
     return "\n".join(lines)
 
 
@@ -460,7 +472,8 @@ def stopped(number, _):
 
 
 if __name__ == "__main__":
-    # Stopped without this, Python would leave the folder of scan_folder behind, with the contents in it.
+    # Without this, HUP and TERM would leave the folder of scan_folder behind, with the contents in it, and INT would print
+    # Python's own report of the place.
     for number in SIGNALS:
         signal.signal(number, stopped)
     try:

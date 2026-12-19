@@ -17,8 +17,8 @@ CASES=(
   url-database url-web url-no-user url-user-variable url-hosts url-200 url-shortest url-allowed-word-inside
   url-digits-question-mark url-token-as-user
   psk-nix psk-json psk-networkmanager psk-crlf psk-rust psk-c psk-go psk-shortest psk-longest psk-spaces psk-signs
-  psk-digits psk-hexadecimal-indented passphrase-yaml passphrase-prefixes wpa-passphrase wpa-passphrase-hostapd
-  wpa-password wpa-passwd
+  psk-digits psk-hexadecimal-indented psk-blanks-after passphrase-yaml passphrase-prefixes wpa-passphrase
+  wpa-passphrase-hostapd wpa-password wpa-passwd
   github-token github-token-in-lock github-token-beside-go-sum
   allow-above
   build-no-list build-empty-list build-same-name build-misses-token
@@ -26,8 +26,8 @@ CASES=(
   none-larger-numbers none-allow-line none-allow-nix none-allow-yaml none-url-variable none-url-token none-url-placeholder
   none-url-interpolated none-url-postgres none-url-password none-url-oauth-basic none-url-ssh none-url-port
   none-url-too-short none-url-repeated none-psk-file none-psk-substituted none-psk-interpolated none-psk-variable
-  none-psk-unquoted none-psk-in-text none-psk-beside-text none-psk-parameter none-psk-prompt none-psk-lengths
-  none-psk-repeated
+  none-psk-unquoted none-psk-in-text none-psk-words-after none-psk-beside-text none-psk-parameter none-psk-prompt
+  none-psk-lengths none-psk-repeated
 )
 gc_setup
 { [ -x "$GC_GITLEAKS" ] && [ -s "$GC_RULES" ]; } \
@@ -367,6 +367,10 @@ network={
 	psk=$hexadecimal_key
 }
 END
+# Without quotes, with spaces and tabs at the end of the line, and a carriage return after them.
+found psk-blanks-after wifi-or-shared-key "3 4 5 6 7" wifi.conf \
+  <<<"$(printf '%s\n' "# The radio." ssid=home "psk=$value " "wpa_psk=$value"$'\t' "wpa_passphrase=$value"$' \t ' \
+    $'\t'"psk=$hexadecimal_key  " "psk=$value "$'\r')"
 found passphrase-prefixes wifi-or-shared-key "3 4 5" wifi.yaml <<END
 wifi:
   ssid: home
@@ -622,6 +626,14 @@ connect(
 )
 PSK=wifi_password_file
 psk=wifi_password_file is the default.
+END
+
+# Without quotes, a value with more words after it on the line does not count, even one as good as a password.
+none none-psk-words-after notes.txt <<END
+psk=$value is an example.
+wpa_psk=$value	and another
+wpa_passphrase=$value # with a comment
+	psk=$hexadecimal_key is what the tool prints.
 END
 
 # What stands between the name and the quoted text is neither a type nor a sign of assignment.

@@ -6,7 +6,7 @@
 #   checks              the package of the hooks that fcaddet declares, null when it declares none
 #   gitleaks, rules     the gitleaks that this package runs, and the configuration it gives it, null without it
 #   broken.VARIANT      config.fcaddet with a package where one tool is a stand-in. Each passes the work on to the real
-#                       tool and spoils one thing of it, so that only the guard against this one thing can see it:
+#                       tool and spoils what is said here:
 #                         missing        there is no gitleaks
 #                         errorStatus    gitleaks writes an error line and ends with status 1
 #                         otherStatus    it ends with status 3, with no error line
@@ -16,13 +16,17 @@
 #                         emptyReport    it ends with that status and its report names no finding
 #                         cutReport      it ends with status 0 and its report cannot be read
 #                         silentFinding  it ends with status 0 and its report names a finding
+#                         nameRule       it ends with the status for findings and its report names a rule that gives no
+#                                        line, for the first file
 #                         skippedFile    it ends with status 0 and says that it read fewer bytes
+#                         skippedTogether  the same, but only when it is given more than one file
 #                         noCount        it ends with status 0 and does not say how much it read
 #                         git            one call of git ends with status 128 after its work: the one whose number is
-#                                        in GIT_CHECKS_TEST_FAIL, counted in the file GIT_CHECKS_TEST_COUNT
+#                                        in GIT_CHECKS_TEST_FAIL; the file GIT_CHECKS_TEST_CALLS gets the name of the
+#                                        command, one line for each call
 #                         emptyPatch     git diff prints nothing
 #                         doublePatch    git diff prints its patch twice
-#                         cutContent     git cat-file stops after 70 bytes
+#                         cutContent     git cat-file gives its first answer without the last 5 bytes, and ends
 #                         oddMode        git diff-index gives each file a mode that git does not use
 #   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
@@ -98,8 +102,8 @@ let
     }
     // lib.mapAttrs gitThat {
       git = ''
-        count=$(($(<"$GIT_CHECKS_TEST_COUNT") + 1))
-        echo "$count" >"$GIT_CHECKS_TEST_COUNT"
+        echo "$1" >>"$GIT_CHECKS_TEST_CALLS"
+        count=$(wc -l <"$GIT_CHECKS_TEST_CALLS")
         status=0
         "$real" "$@" || status=$?
         if [ "$count" = "$GIT_CHECKS_TEST_FAIL" ]; then exit 128; fi
@@ -107,7 +111,13 @@ let
       '';
       emptyPatch = ''if [ "$1" = diff ]; then "$real" "$@" >/dev/null; exit; fi'';
       doublePatch = ''if [ "$1" = diff ]; then "$real" "$@"; fi'';
-      cutContent = ''if [ "$1" = cat-file ]; then exec head -c 70 < <("$real" "$@"); fi'';
+      cutContent = ''
+        if [ "$1" = cat-file ]; then
+          read -r name
+          "$real" "$@" <<<"$name" | head -c -5
+          exit 0
+        fi
+      '';
       oddMode = ''if [ "$1" = diff-index ]; then "$real" "$@" | sed -z 's/ 100644 / 100600 /'; exit 0; fi'';
     }
     // lib.mapAttrs gitleaksThat {
@@ -120,6 +130,13 @@ let
       cutReport = ''echo "[" >"$folder/report"'';
       silentFinding = ''
         echo '[{"RuleID": "planted", "File": "scan/0/planted", "StartLine": 2, "EndLine": 2}]' >"$folder/report"
+      '';
+      nameRule = ''
+        echo '[{"RuleID": "planted", "File": "scan/0/planted", "StartLine": 0, "EndLine": 0}]' >"$folder/report"
+        status=42
+      '';
+      skippedTogether = ''
+        if [ -e scan/1 ]; then sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"; fi
       '';
       skippedFile = ''sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"'';
       noCount = ''sed -i /scanned/d "$folder/log"'';

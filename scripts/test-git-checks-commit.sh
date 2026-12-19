@@ -4,7 +4,8 @@
 # - A refused commit must leave HEAD where it was, name each secret once, by its file, line and rule, in order, say what
 #   to do, be readable by ear and hold no part of a value.
 # - An accepted commit must be made, and the hooks must print nothing.
-# - The cases broken and git-fails give the hooks a tool that fails in one way: they must say COULD NOT RUN.
+# - A check that could not run must print one reason, the one that the case names, and whose fault it is, and no more.
+#   The cases broken and git-fails give the hooks a tool that fails in one way.
 # The case large is timed, with a limit far above what it takes: run nothing else that keeps all processors or the disk
 # busy beside this test, a build or another test battery among them.
 # Usage: test-git-checks-commit.sh (no argument).
@@ -12,8 +13,8 @@ source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(d
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-commit.sh (no argument)"
 CASES=(
-  clean token numbers-changed old-line allow attributes settings replaced traces skipped-names archive-names
-  program-like unread p12 pem own-config binary-limit counted-once
+  clean token two-secrets numbers-changed old-line allow attributes settings replaced traces skipped-names archive-names
+  program-like unread p12 name-rule pem own-config long-text binary-limit counted-once
   message message-cut message-kept
   forms partial merge-conflict merge-three not-files names large many-files
   own-hooks off no-terminal detached rebase bare f-caddet broken git-fails arguments nothing-left
@@ -38,8 +39,49 @@ write() {
   mkdir -p "$(dirname "$1/$2")" || could_not_run "cannot make the folder of a file"
   if [ $# -gt 2 ]; then printf '%s\n' "$3"; else cat; fi >"$1/$2" || could_not_run "cannot write a file"
 }
-# notes VALUE: a text of five lines with VALUE on the third.
+# notes VALUE: a text of five lines with VALUE on the third. two VALUE VALUE: one of ten lines, with them on the second
+# and the last. body VALUE: a message with VALUE on its third line.
 notes() { printf 'Notes.\n\nThe packages are at https://packages.example/%s for now.\n\nThe end.\n' "$1"; }
+two() { printf 'docs: two\nThe first is at %s now.\n3\n4\n5\n6\n7\n8\n9\nThe second is at %s now.\n' "$1" "$2"; }
+body() { printf 'docs: a subject\n\nThe packages are at https://packages.example/%s for now.' "$1"; }
+# ordinary FIRST LAST: ordinary lines with these numbers, of 70 bytes or so.
+ordinary() { for ((i = $1; i <= $2; i++)); do echo "This is line $i of a long text, with nothing of interest in it."; done; }
+# random BYTES: a NUL byte and then that many random ones.
+random() { printf '\0'; head -c "$1" /dev/urandom; }
+# list KIND NUMBER...: a key as a list, one number per line, the first on line 4 and the last on line 19. KIND: nix, or
+# yaml, which has no line break at its end. NUMBERS: 16 made-up numbers for it.
+list() {
+  local kind=$1 text
+  shift
+  if [ "$kind" = nix ]; then
+    printf '{\n  channel = 15;\n  network_key = [\n'
+    printf '    %s\n' "$@"
+    printf '  ];\n  adapter = "none";\n}\n'
+  else
+    text=$(printf 'advanced:\n  channel: 15\n  network_key:\n'; printf '    - %s\n' "$@")
+    printf '%s' "$text"
+  fi
+}
+# with_old_token NAME: sets repo to a repository with a token in its past, and a change of another line staged: a check
+# that works makes every call of its tools, and accepts.
+with_old_token() {
+  repo=$(new_repo "$1")
+  token
+  notes "$TOKEN" | put "$repo" notes.txt
+  past "$repo"
+  notes "$TOKEN" | sed 's/^The end.$/The real end./' | put "$repo" notes.txt
+}
+mapfile -t NUMBERS < <(fake_numbers 16)
+[ "${#NUMBERS[@]}" = 16 ] || could_not_run "cannot make up 16 numbers"
+# editor NAME SCRIPT: sets EDITOR to a program that edits a message with that sed script.
+sed_path=$(command -v sed) || could_not_run "sed is not on PATH"
+editor() {
+  EDITOR=$WORK/editor-$1
+  printf '#!%s\nexec %q -i -E %q "$1"\n' "$(gc_index .bash)/bash" "$sed_path" "$2" >"$EDITOR"
+  chmod +x "$EDITOR"
+}
+# now: the time in milliseconds.
+now() { date +%s%3N || could_not_run "date failed"; }
 # must REPO ARGUMENT...: a git command that only prepares a case.
 must() {
   g "$@" </dev/null >"$WORK/must.log" 2>&1 || { sed 's/^/    /' "$WORK/must.log" >&2; could_not_run "git ${*:2:2} failed"; }
@@ -67,12 +109,12 @@ undo() {
   if [ "$MOVED" = no ]; then
     return 0
   elif [ -n "$BEFORE" ]; then
-    must "$1" reset -q --soft "$BEFORE"
+    must "$1" reset -q --soft "$BEFORE" --
   else
     must "$1" update-ref -d HEAD
   fi
 }
-# said WHAT: prints OUT when it holds none of the values, for the reader of a wrong case.
+# said: prints OUT when it holds none of the values, for the reader of a wrong case.
 said() {
   if [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then echo "    (what it printed holds a value)"; return 0; fi
   LC_ALL=C sed -n '1,12s/[^ -~]/?/g; 1,12s/^/    /p' "$OUT"
@@ -136,24 +178,28 @@ holds() {
   if [ -n "$2" ] && ! gc_grep -F -e "$3" "$OUT"; then bad "$1: it does not say: $3"; fi
   if [ -z "$2" ] && gc_grep -F -e "$3" "$OUT"; then bad "$1: it says, out of place: $3"; fi
 }
-# cannot WHAT REPO ARGUMENT...: the git command is refused with COULD NOT RUN.
+# cannot WHAT REASON REPO ARGUMENT...: the git command is refused with COULD NOT RUN. REASON: see cannot_said.
 cannot() {
-  local what=$1
-  shift
+  local what=$1 reason=$2
+  shift 2
   attempt "$@"
-  cannot_said "$what"
+  cannot_said "$what" "$reason"
   if [ "$MOVED" = yes ]; then bad "$what: the commit was made"; fi
   undo "$1"
 }
+# cannot_said WHAT REASON: what is printed is COULD NOT RUN with that REASON, and whose fault it is, and nothing else.
+# REASON is a pattern of bash, for the numbers that a case cannot know.
 cannot_said() {
+  local expected=no
+  # shellcheck disable=SC2053 # REASON is a pattern
+  if [[ $(<"$OUT") == "COULD NOT RUN: "$2.$NL$FAULT ]]; then expected=yes; fi
   if [ "$STATUS" -eq 0 ]; then
     bad "$1: it is accepted"
-  elif ! gc_grep -E '^COULD NOT RUN: .+\.$' "$OUT" || ! gc_grep -xF -e "$FAULT" "$OUT"; then
+  elif [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then
+    bad "$1: $GC_WHY"
+  elif [ "$expected" = no ]; then
     said
-    bad "$1: it does not say COULD NOT RUN, why, and whose fault it is"
-  elif gc_grep -F 'Commit refused' "$OUT"; then
-    said
-    bad "$1: it also says that the commit is refused"
+    bad "$1: it does not say only COULD NOT RUN, \"$2\", and whose fault it is"
   elif ! by_ear "$OUT"; then
     bad "$1: not readable by ear: $GC_WHY"
   fi
@@ -168,7 +214,10 @@ PROGRAM=$(g "$WORK" config --get hook.dothome-secrets.command) || [ $? = 1 ] || 
 PROGRAM=${PROGRAM%% *}
 [ -z "$PROGRAM" ] || [ -x "$PROGRAM" ] || could_not_run "the program of the hook is not there: $PROGRAM"
 FAULT="Nothing was checked, so git refuses. The fault is in dothome's checks."
+# unread PATH: why a file that gitleaks skips, or reads in part, cannot be checked.
+unread() { echo "File $1, gitleaks does not read it whole"; }
 at() { echo "File $1, line $2, rule ${3:-github-pat}."; }
+in_message() { echo "The message, line $1, rule ${2:-github-pat}."; }
 
 # --- One secret, or none.
 start clean
@@ -199,30 +248,28 @@ for format in sha1 sha256; do
 done
 finish
 
-# list KIND NUMBER...: a key as a list, one number per line, the first on line 4 and the last on line 19. KIND: nix, or
-# yaml, which has no line break at its end.
-list() {
-  local kind=$1 text
-  shift
-  if [ "$kind" = nix ]; then
-    printf '{\n  channel = 15;\n  network_key = [\n'
-    printf '    %s\n' "$@"
-    printf '  ];\n  adapter = "none";\n}\n'
-  else
-    text=$(printf 'advanced:\n  channel: 15\n  network_key:\n'; printf '    - %s\n' "$@")
-    printf '%s' "$text"
-  fi
-}
+# The lines of a file come in the order of their numbers, not of their digits.
+start two-secrets
+repo=$(new_repo two-secrets)
+token
+FIRST=$TOKEN
+token
+two "$FIRST" "$TOKEN" | put "$repo" notes.txt
+refused "in one file" "$(at notes.txt 2)$NL$(at notes.txt 10)" "$repo" commit -q -m "docs: first"
+put "$repo" notes.txt "Notes."
+two "$FIRST" "$TOKEN" >"$WORK/message"
+refused "in the message" "$(in_message 2)$NL$(in_message 10)" "$repo" commit -q -F "$WORK/message"
+finish
+
 start numbers-changed
 repo=$(new_repo numbers-changed)
-mapfile -t numbers < <(fake_numbers 16)
-VALUES+=("${numbers[*]}")
-for kind in nix yaml; do list "$kind" "${numbers[@]}" | put "$repo" "radio.$kind"; done
+VALUES+=("${NUMBERS[*]}")
+for kind in nix yaml; do list "$kind" "${NUMBERS[@]}" | put "$repo" "radio.$kind"; done
 past "$repo"
 for kind in nix yaml; do
   for which in 0 7 15; do
-    changed=("${numbers[@]}")
-    changed[which]=$(((numbers[which] + 1) % 256))
+    changed=("${NUMBERS[@]}")
+    changed[which]=$(((NUMBERS[which] + 1) % 256))
     list "$kind" "${changed[@]}" | put "$repo" "radio.$kind"
     refused "$kind, number $((which + 1))" "$(at "radio.$kind" 3 key-as-number-list)" "$repo" commit -q -m "fix: the key"
     must "$repo" reset -q --hard
@@ -232,12 +279,12 @@ finish
 
 start old-line
 repo=$(new_repo old-line)
-list nix "${numbers[@]}" | put "$repo" radio.nix
+list nix "${NUMBERS[@]}" | put "$repo" radio.nix
 token
 notes "$TOKEN" | put "$repo" notes.txt
 past "$repo"
-VALUES+=("${numbers[*]}")
-list nix "${numbers[@]}" | sed 's/channel = 15/channel = 20/; s/none/usb/' | put "$repo" radio.nix
+VALUES+=("${NUMBERS[*]}")
+list nix "${NUMBERS[@]}" | sed 's/channel = 15/channel = 20/; s/none/usb/' | put "$repo" radio.nix
 notes "$TOKEN" | sed 's/^$/A line beside it./' | put "$repo" notes.txt
 accepted "the lines before and after a secret" "$repo" commit -q -m "fix: the radio"
 { echo "A line above all others."; notes "$TOKEN"; } | put "$repo" notes.txt
@@ -245,19 +292,37 @@ accepted "a secret that moved down by a line" "$repo" commit -q -m "fix: the not
 sed -i 's/^The end.$//' "$repo/notes.txt"
 must "$repo" add notes.txt
 accepted "a line taken out" "$repo" commit -q -m "fix: the notes again"
+must "$repo" update-index --chmod=+x notes.txt
+accepted "a change of the mode alone" "$repo" commit -q -m "fix: the mode"
+# What git shows of the change then holds lines that look like the head of a patch and of its parts.
+{ cat "$repo/notes.txt"; echo "@@ -1,9 +1,9 @@"; echo "diff --git a/notes.txt b/notes.txt"; } >"$WORK/patch"
+put "$repo" notes.txt <"$WORK/patch"
+accepted "a text that holds a patch" "$repo" commit -q -m "docs: a patch"
 finish
 
 start allow
 repo=$(new_repo allow)
 token
 notes "$TOKEN # gitleaks:allow" | put "$repo" notes.txt
-list nix "${numbers[@]}" | sed 's/\[$/[ # gitleaks:allow/' | put "$repo" radio.nix
+list nix "${NUMBERS[@]}" | sed 's/\[$/[ # gitleaks:allow/' | put "$repo" radio.nix
 accepted "on the line, and on the first line of a list" "$repo" commit -q -m "docs: allowed"
 notes "$TOKEN" | put "$repo" notes.txt
 refused "the comment taken away" "$(at notes.txt 3)" "$repo" commit -q -m "docs: not allowed any more"
 finish
 
 # --- What could hide a secret from the check, or give it wrong lines.
+# merging NAME: sets repo to a repository where the merge of the branch other, which holds a token, waits for its commit.
+merging() {
+  repo=$(new_repo "$1")
+  put "$repo" README.md "Two branches."
+  past "$repo"
+  must "$repo" switch -q -c other
+  token
+  notes "$TOKEN" | put "$repo" theirs.txt
+  past "$repo"
+  must "$repo" switch -q main
+  must "$repo" merge -q --no-ff --no-commit other
+}
 # known REPO PATH: commits a text with an old token on line 3. then_new: the same text, with a new token on line 9 and
 # another first line, so that the old token stands between two changes.
 known() {
@@ -306,9 +371,19 @@ for setting in color.ui=always color.diff=always diff.context=9 diff.interHunkCo
   diff.algorithm=patience core.abbrev=4 core.quotePath=false diff.renames=false diff.relative=true; do
   refused "$setting" "$(at notes.txt 9)" "$repo" -c "$setting" commit -q -m "docs: a setting"
 done
-# A file may have the name of a content, which git would then take for either.
-for name in "$(g "$repo" rev-parse HEAD:notes.txt)" "$(g "$repo" rev-parse :notes.txt)"; do write "$repo" "$name" "A name."; done
+# A file or a folder may have the name of a content or of a commit, which git would then take for either.
+for content in HEAD:notes.txt :notes.txt; do
+  name=$(g "$repo" rev-parse "$content")
+  write "$repo" "$name" "A name."
+done
 refused "files named as the contents" "$(at notes.txt 9)" "$repo" commit -q -m "docs: names"
+name=$(g "$repo" rev-parse HEAD)
+write "$repo" "$name" "A name."
+refused "a file named as the last commit" "$(at notes.txt 9)" "$repo" commit -q -m "docs: names"
+rm "$repo/$name"
+write "$repo" "$name/results.txt" "A folder."
+refused "a folder named as the last commit" "$(at notes.txt 9)" "$repo" commit -q -m "docs: names"
+rm -r "${repo:?}/$name"
 # With this one, git shows only what lies below the current folder. Git starts the hooks at the top; the program itself
 # may be started elsewhere.
 mkdir "$repo/subfolder"
@@ -325,6 +400,10 @@ for variable in GIT_DIFF_OPTS=-u9 GIT_EXTERNAL_DIFF="$WORK/nothing" GIT_LITERAL_
   refused "${variable%%=*}" "$(at notes.txt 9)" "$repo" commit -q -m "docs: a variable"
   GC_ENV=()
 done
+merging settings-merge
+name=$(g "$repo" rev-parse other)
+write "$repo" "$name" "A name."
+accepted "a file named as the merged commit" "$repo" commit -q -m "Merge the other branch"
 finish
 
 # git replace shows another content for a file, and the commit holds the real one.
@@ -419,23 +498,37 @@ done
 refused "texts that start like another kind of file" "$(printf '%s\n' "${places[@]}")" "$repo" commit -q -m "docs: marks"
 finish
 
-# What gitleaks still skips, for its own reasons, is seen by the number of bytes: a text with the mark of a tar archive
-# at its place, and a folder named go.sum.
+# What gitleaks still skips, for its own reasons, is seen by the number of bytes, and named: a text with the mark of a
+# tar archive at its place, and a folder named go.sum.
 start unread
+tar_mark() { printf 'docs: x\n\n'; printf 'x%.0s' {1..247}; printf 'ustar\n'; }
 repo=$(new_repo unread)
 token
-{ printf 'x%.0s' {1..256}; printf 'ustar\n'; notes "$TOKEN"; } | put "$repo" notes.txt
-cannot "a text with the mark of a tar archive" "$repo" commit -q -m "docs: not read"
+{ tar_mark; notes "$TOKEN"; } | put "$repo" notes.txt
+cannot "a text with the mark of a tar archive" "$(unread notes.txt)" "$repo" commit -q -m "docs: not read"
+for number in 1 2 3 4 5 6; do notes nothing | put "$repo" "many/$number.txt"; done
+# one_of OLD NEW WHERE SHOWN: the same text moved from OLD to NEW, which is WHERE in the list and SHOWN in the reason.
+one_of() {
+  must "$repo" mv "$1" "$2"
+  cannot "the $3 of seven" "$(unread "$4")" "$repo" commit -q -m "docs: not read"
+}
+one_of notes.txt a.txt first a.txt
+one_of a.txt many/3-and.txt fourth many/3-and.txt
+one_of many/3-and.txt $'z\303\251.txt' last 'z\\303\\251.txt'
 must "$repo" rm -q -r --cached .
 notes "$TOKEN" | put "$repo" go.sum/notes.txt
-cannot "a folder named go.sum" "$repo" commit -q -m "docs: not read"
+notes nothing | put "$repo" other.txt
+cannot "a folder named go.sum" "$(unread go.sum/notes.txt)" "$repo" commit -q -m "docs: not read"
+must "$repo" rm -q -r --cached go.sum
+{ tar_mark; echo "At $TOKEN."; } >"$WORK/message"
+cannot "a message with the mark of a tar archive" "The message, gitleaks does not read it whole" \
+  "$repo" commit -q --cleanup=verbatim -F "$WORK/message"
 finish
 
 start p12
 container() { echo "File $1, rule pkcs12-file."; }
 repo=$(new_repo p12)
 put "$repo" README.md "Certificates."
-random() { printf '\0'; head -c "$1" /dev/urandom; }
 random 900 | put "$repo" certificate.bin
 past "$repo"
 random 900 | put "$repo" certs/client.p12
@@ -477,6 +570,20 @@ random 900 | put "$repo" typed.p12
 refused "one added to a merge" "$(container typed.p12)" "$repo" commit -q -m "Merge the other branch"
 finish
 
+# A rule on the name alone, other than pkcs12-file, gives no line: gitleaks has none today.
+start name-rule
+configuration=$(gc_index .broken.nameRule)
+if [ -z "$configuration" ]; then
+  bad "fcaddet has no git-checks to break"
+  CHECKS=1
+else
+  with_old_token name-rule
+  variant_home=$(new_home broken-nameRule "$configuration")
+  GC_HOME=$variant_home attempt "$repo" commit -q -m "docs: clean"
+  if [ "$STATUS" = 0 ] || ! gc_grep -xF "File notes.txt, rule planted." "$OUT"; then said; bad "it is not refused"; fi
+fi
+finish
+
 start pem
 repo=$(new_repo pem)
 # pem KIND: a block of that kind, with a made-up content.
@@ -514,6 +621,21 @@ refused "in the environment" "$(at notes.txt 3)" "$repo" commit -q -m "docs: all
 GC_ENV=()
 finish
 
+# gitleaks reads a text in parts of some 100,000 bytes. This one has about 350,000, with an old token in its first part
+# and one near its end, and a new one between that and the end.
+start long-text
+repo=$(new_repo long-text)
+token
+FIRST=$TOKEN
+token
+SECOND=$TOKEN
+{ notes "$FIRST"; ordinary 6 5000; notes "$SECOND"; } | put "$repo" notes.txt
+past "$repo"
+token
+{ notes "$FIRST"; ordinary 6 5000; notes "$SECOND"; notes "$TOKEN"; } | put "$repo" notes.txt
+refused "near the end" "$(at notes.txt 5008)" "$repo" commit -q -m "docs: a long text"
+finish
+
 # A file is binary, and not read, with a NUL byte in its first 8,000.
 start binary-limit
 repo=$(new_repo binary-limit)
@@ -544,9 +666,6 @@ repo=$(new_repo message)
 put "$repo" README.md "Messages."
 past "$repo"
 put "$repo" README.md "Messages, changed."
-in_message() { echo "The message, line $1, rule ${2:-github-pat}."; }
-# body VALUE: a message with VALUE on its third line.
-body() { printf 'docs: a subject\n\nThe packages are at https://packages.example/%s for now.' "$1"; }
 token
 refused "in the body" "$(in_message 3)" "$repo" commit -q -m "$(body "$TOKEN")"
 refused "in a line that git takes out" "$(in_message 3)" "$repo" commit -q -m "docs: a subject$NL$NL# at $TOKEN"
@@ -560,13 +679,6 @@ must "$repo" rm -q --cached notes.txt
 accepted "none" "$repo" commit -q -m "$(body nothing)"
 finish
 
-# editor NAME SCRIPT: sets EDITOR to a program that edits a message with that sed script.
-sed_path=$(command -v sed) || could_not_run "sed is not on PATH"
-editor() {
-  EDITOR=$WORK/editor-$1
-  printf '#!%s\nexec %q -i -E %q "$1"\n' "$(gc_index .bash)/bash" "$sed_path" "$2" >"$EDITOR"
-  chmod +x "$EDITOR"
-}
 # git commit -v puts the changes in the message, below a line where git cuts them off: here the old token, taken out.
 start message-cut
 repo=$(new_repo message-cut)
@@ -586,6 +698,8 @@ token
 put "$repo" README.md "Messages, changed."
 editor typed "1i docs: typed $TOKEN"
 refused "above the cut" "$(in_message 1)" "$repo" -c core.editor="$EDITOR" commit -q -v
+printf 'docs: a subject\n\n# ------------------------ >8 ------------------------ is the cut line.\nAt %s\n' "$TOKEN" >"$WORK/message"
+refused "below a line with words after the cut line" "$(in_message 4)" "$repo" commit -q --cleanup=verbatim -F "$WORK/message"
 finish
 
 # The command that the refusal gives commits the message once the token is out of it. Each in a folder whose name needs
@@ -618,16 +732,19 @@ for name in "plain" "it's a space" $'d\303\251p\303\264t d\'ici'; do
   refused "$name, subfolder" "$(in_message 3)" "$repo/folder" commit -q -m "$(body "$TOKEN")"
   holds "$name, subfolder" "" "-v -e"
   retried "$name, subfolder" "$repo" "$repo/folder" "$(body nothing)"
-  if [ "$(g "$repo" status --porcelain)" ]; then bad "$name, subfolder: the commit does not hold the change"; fi
+  left=$(g "$repo" status --porcelain)
+  if [ -n "$left" ]; then bad "$name, subfolder: the commit does not hold the change"; fi
 done
 put "$repo" folder/notes.txt "Notes, changed before the amended commit."
 refused "--amend" "$(in_message 3)" "$repo" commit -q --amend -m "$(body "$TOKEN")"
 retried "--amend" "$repo" "$repo" "$(body nothing)" --amend
-if [ "$(g "$repo" rev-list --count HEAD)" != 2 ]; then bad "--amend: it added a commit"; fi
+count=$(g "$repo" rev-list --count HEAD)
+if [ "$count" != 2 ]; then bad "--amend: it added a commit"; fi
 write "$repo" folder/notes.txt "Notes, changed again."
 refused "-a" "$(in_message 3)" "$repo" commit -q -a -m "$(body "$TOKEN")"
 retried "-a" "$repo" "$repo" "$(body nothing)" -a
-if [ "$(g "$repo" status --porcelain)" ]; then bad "-a: the commit does not hold the change"; fi
+left=$(g "$repo" status --porcelain)
+if [ -n "$left" ]; then bad "-a: the commit does not hold the change"; fi
 put "$repo" folder/notes.txt "Notes, changed a third time."
 editor typed "1i docs: typed $TOKEN"
 # The setting, not the option: the command itself must then hold -v, or the changes would go into the message.
@@ -643,7 +760,8 @@ refused "git merge" "$(in_message 3)" "$repo" merge -q -m "$(body "$TOKEN")" oth
 holds "git merge" yes "typed in the editor must be typed again"
 if ! gc_grep -E '^git commit -e -F ' "$OUT"; then bad "git merge: it does not give the whole command"; fi
 retried "git merge" "$repo" "$repo" "$(body nothing)"
-if [ "$(g "$repo" log -1 --format=%P | wc -w)" != 2 ]; then bad "git merge: the commit is not a merge"; fi
+parents=$(g "$repo" log -1 --format=%P)
+if [ "$(wc -w <<<"$parents")" != 2 ]; then bad "git merge: the commit is not a merge"; fi
 must "$repo" worktree add -q "$WORK/repos/kept elsewhere" -b elsewhere
 put "$WORK/repos/kept elsewhere" elsewhere.txt "Elsewhere."
 refused "a linked worktree" "$(in_message 3)" "$WORK/repos/kept elsewhere" commit -q -m "$(body "$TOKEN")"
@@ -712,7 +830,8 @@ g "$repo" merge other >"$WORK/merge.log" 2>&1 || status=$?
 [ "$status" = 1 ] || could_not_run "the merge has no conflict (status $status)"
 if [ -n "$PROGRAM" ]; then
   direct "$repo" secrets
-  cannot_said "a file whose conflict is not resolved"
+  cannot_said "a file whose conflict is not resolved" \
+    "git lists a staged file with the mode 000000, which the check does not know"
 fi
 { echo "Both."; sed '/^[<=>]/d' "$repo/notes.txt"; } | put "$repo" both.txt
 must "$repo" rm -q --cached both.txt
@@ -726,7 +845,14 @@ put "$repo" notes.txt <"$repo/both.txt"
 refused "a token in a file added to the merge" "$(at typed.txt 1)" "$repo" commit -q -m "Merge the other branch"
 must "$repo" rm -q -f typed.txt
 accepted "the tokens of both branches" "$repo" commit -q -m "Merge the other branch"
-if [ "$(g "$repo" log -1 --format=%P | wc -w)" != 2 ]; then bad "the commit is not a merge"; fi
+parents=$(g "$repo" log -1 --format=%P)
+if [ "$(wc -w <<<"$parents")" != 2 ]; then bad "the commit is not a merge"; fi
+merging merge-worktree
+must "$repo" merge --abort
+must "$repo" worktree add -q "$WORK/repos/merge-linked" -b linked
+repo=$WORK/repos/merge-linked
+must "$repo" merge -q --no-ff --no-commit other
+accepted "the token of the other branch, in a linked worktree" "$repo" commit -q -m "Merge the other branch"
 finish
 
 # A merge of three branches is finished by git commit after --no-commit.
@@ -806,6 +932,11 @@ echo "One more line." >>"$repo/kept/first"
 must "$repo" add kept
 { notes nothing; notes nothing; notes nothing; } | put "$repo" kept/second
 accepted "a file moves into a folder of its name" "$repo" commit -q -m "chore: a folder"
+must "$repo" config diff.renames copies
+put "$repo" copy <"$repo/kept/first"
+echo "One more line." >>"$repo/kept/first"
+must "$repo" add kept/first
+refused "a copy of a file with a known secret" "$(at copy 3)" "$repo" commit -q -m "chore: a copy"
 finish
 
 start names
@@ -839,8 +970,6 @@ for name in "${!shown[@]}"; do
 done
 finish
 
-# now: the time in milliseconds.
-now() { date +%s%3N || could_not_run "date failed"; }
 start large
 repo=$(new_repo large)
 random 20000000 | put "$repo" large.bin
@@ -851,12 +980,16 @@ echo "    a commit of a binary file of 20 MB takes $took ms"
 if [ "$took" -gt 3000 ]; then bad "it takes $took ms, more than 3 seconds"; fi
 finish
 
-# Names longer, in all, than a command may take.
+# The names, in all, are longer than a command may take.
 start many-files
 repo=$(new_repo many-files)
-folder=$(printf 'folder%.0s' {1..30})
+long=$(printf 'folder%.0s' {1..30})
+folder=$long/$long/$long
+limit=$(getconf ARG_MAX) || could_not_run "getconf does not say how long a command may be"
+name=$folder/$long-10000.txt
+[ "$((3000 * ${#name}))" -gt "$limit" ] || could_not_run "3,000 names of ${#name} bytes fit in a command, of $limit bytes"
 mkdir -p "$repo/$folder" || could_not_run "cannot make a folder"
-for ((i = 10000; i < 13000; i++)); do echo "File $i." >"$repo/$folder/$folder-$i.txt"; done
+for ((i = 10000; i < 13000; i++)); do echo "File $i." >"$repo/$folder/$long-$i.txt"; done
 must "$repo" add .
 token
 notes "$TOKEN" | put "$repo" notes.txt
@@ -865,7 +998,7 @@ refused "3,000 new files" "$(at notes.txt 3)" "$repo" commit -q -m "feat: many f
 echo "    the check of 3,000 new files takes $(($(now) - before)) ms"
 put "$repo" notes.txt "Notes."
 past "$repo"
-for ((i = 10000; i < 13000; i++)); do echo "File $i, changed." >"$repo/$folder/$folder-$i.txt"; done
+for ((i = 10000; i < 13000; i++)); do echo "File $i, changed." >"$repo/$folder/$long-$i.txt"; done
 before=$(now)
 accepted "3,000 changed files" "$repo" commit -q -a -m "feat: many changes"
 echo "    the commit of 3,000 changed files takes $(($(now) - before)) ms"
@@ -875,12 +1008,12 @@ if [ -z "$configuration" ]; then
   bad "fcaddet has no git-checks whose calls of git could be counted"
 else
   git_home=$(new_home counting-git "$configuration")
-  for ((i = 10000; i < 13000; i++)); do echo "File $i, changed again." >"$repo/$folder/$folder-$i.txt"; done
-  echo 0 >"$WORK/calls"
-  GC_ENV=(GIT_CHECKS_TEST_FAIL=none GIT_CHECKS_TEST_COUNT="$WORK/calls")
+  for ((i = 10000; i < 13000; i++)); do echo "File $i, changed again." >"$repo/$folder/$long-$i.txt"; done
+  : >"$WORK/calls"
+  GC_ENV=(GIT_CHECKS_TEST_FAIL=none GIT_CHECKS_TEST_CALLS="$WORK/calls")
   GC_HOME=$git_home accepted "3,000 changed files, counted" "$repo" commit -q -a -m "feat: many changes again"
   GC_ENV=()
-  calls=$(<"$WORK/calls")
+  calls=$(wc -l <"$WORK/calls")
   if [ "$calls" -lt 1 ] || [ "$calls" -gt 20 ]; then bad "the hooks call git $calls times for 3,000 changed files"; fi
 fi
 finish
@@ -919,28 +1052,19 @@ notes "$TOKEN" | put "$repo" notes.txt
 refused "another repository" "$(at notes.txt 3)" "$repo" commit -q -m "docs: first"
 finish
 
-# Without a terminal, and with an input that never ends.
+# Without a terminal, and with an input that never ends: a git that takes more than 60 seconds ends with status 124.
 start no-terminal
 repo=$(new_repo no-terminal)
 mkfifo "$WORK/never" || could_not_run "cannot make a pipe"
-exec 3<>"$WORK/never"
-for wanted in accepted refused; do
-  put "$repo" notes.txt "Notes."
-  if [ "$wanted" = refused ]; then token; notes "$TOKEN" | put "$repo" notes.txt; fi
-  CHECKS=$((CHECKS + 1)) STATUS=0
-  env -i HOME="$GC_HOME" GIT_CONFIG_NOSYSTEM=1 TMPDIR="$WORK/hooks-tmp" PATH="$PATH" \
-    timeout 60 setsid --wait "$GC_GIT" -C "$repo" commit -q -m "docs: no terminal" <&3 >"$OUT" 2>&1 || STATUS=$?
-  if [ "$STATUS" = 124 ]; then
-    bad "$wanted: not finished after 60 seconds"
-  elif [ "$wanted" = accepted ] && { [ "$STATUS" != 0 ] || [ -s "$OUT" ]; }; then
-    said
-    bad "a clean commit is not made in silence (status $STATUS)"
-  elif [ "$wanted" = refused ] && { [ "$STATUS" = 0 ] || ! gc_grep -xF "$(at notes.txt 3)" "$OUT"; }; then
-    said
-    bad "a token is not refused (status $STATUS)"
-  fi
-done
-exec 3>&-
+{ timeout_path=$(command -v timeout) && setsid_path=$(command -v setsid); } || could_not_run "timeout or setsid is not on PATH"
+printf '#!%s\nexec %q 60 %q --wait %q "$@" <>%q\n' \
+  "$(gc_index .bash)/bash" "$timeout_path" "$setsid_path" "$GC_GIT" "$WORK/never" >"$WORK/git-no-terminal"
+chmod +x "$WORK/git-no-terminal"
+put "$repo" notes.txt "Notes."
+GC_GIT=$WORK/git-no-terminal accepted "a clean commit" "$repo" commit -q -m "docs: no terminal"
+token
+notes "$TOKEN" | put "$repo" notes.txt
+GC_GIT=$WORK/git-no-terminal refused "a token" "$(at notes.txt 3)" "$repo" commit -q -m "docs: no terminal"
 finish
 
 start detached
@@ -990,22 +1114,14 @@ finish
 start bare
 must "$WORK" init -q --bare -b main "$WORK/repos/bare.git"
 mkdir "$WORK/repos/bare"
-elsewhere=(--git-dir="$WORK/repos/bare.git" --work-tree="$WORK/repos/bare")
 repo=$WORK/repos/bare
-for wanted in accepted refused; do
-  write "$repo" notes.txt "Notes."
-  if [ "$wanted" = refused ]; then token; notes "$TOKEN" | write "$repo" notes.txt; fi
-  must "$repo" "${elsewhere[@]}" add notes.txt
-  CHECKS=$((CHECKS + 1)) STATUS=0
-  g "$repo" "${elsewhere[@]}" commit -q -m "docs: bare" >"$OUT" 2>&1 || STATUS=$?
-  if [ "$wanted" = accepted ] && { [ "$STATUS" != 0 ] || [ -s "$OUT" ]; }; then
-    said
-    bad "a clean commit is not made in silence (status $STATUS)"
-  elif [ "$wanted" = refused ] && { [ "$STATUS" = 0 ] || ! gc_grep -xF "$(at notes.txt 3)" "$OUT"; }; then
-    said
-    bad "a token is not refused (status $STATUS)"
-  fi
-done
+GC_ENV=(GIT_DIR="$WORK/repos/bare.git" GIT_WORK_TREE="$repo")
+put "$repo" notes.txt "Notes."
+accepted "a clean commit" "$repo" commit -q -m "docs: bare"
+token
+notes "$TOKEN" | put "$repo" notes.txt
+refused "a token" "$(at notes.txt 3)" "$repo" commit -q -m "docs: bare"
+GC_ENV=()
 finish
 
 start f-caddet
@@ -1023,24 +1139,50 @@ fi
 finish
 
 # --- A tool that fails.
-# with_old_token NAME: sets repo to a repository with a token in its past, and a change of another line staged: a check
-# that works makes every call of its tools, and accepts.
-with_old_token() {
-  repo=$(new_repo "$1")
-  token
-  notes "$TOKEN" | put "$repo" notes.txt
-  past "$repo"
-  notes "$TOKEN" | sed 's/^The end.$/The real end./' | put "$repo" notes.txt
-}
+# What each stand-in of scripts/test-git-checks.nix makes the check say.
+declare -A REASONS=(
+  [missing]="gitleaks cannot be started"
+  [errorStatus]="gitleaks failed, with status 1"
+  [otherStatus]="gitleaks failed, with status 3"
+  [errorLine]="gitleaks reports an error"
+  [fatalLine]="gitleaks reports an error"
+  [noReport]="gitleaks gives no report that can be read"
+  [cutReport]="gitleaks gives no report that can be read"
+  [emptyReport]="gitleaks' status and its report do not say the same"
+  [silentFinding]="gitleaks' status and its report do not say the same"
+  [noCount]="gitleaks does not say how much it read"
+  [emptyPatch]="git does not show the lines that a staged file changes"
+  [doublePatch]="git does not show the lines that a staged file changes"
+  [cutContent]="git stopped in the middle of a staged file"
+  [oddMode]="git lists a staged file with the mode 100600, which the check does not know"
+)
 start broken
-for variant in missing errorStatus otherStatus errorLine fatalLine noReport emptyReport cutReport silentFinding skippedFile noCount; do
+for variant in missing errorStatus otherStatus errorLine fatalLine noReport emptyReport cutReport silentFinding noCount; do
   configuration=$(gc_index ".broken.$variant")
   if [ -z "$configuration" ]; then bad "$variant: fcaddet has no git-checks to break"; CHECKS=1; continue; fi
   variant_home=$(new_home "broken-$variant" "$configuration")
   with_old_token "broken-$variant"
-  GC_HOME=$variant_home cannot "$variant, at pre-commit" "$repo" commit -q -m "docs: clean"
+  GC_HOME=$variant_home cannot "$variant, at pre-commit" "${REASONS[$variant]}" "$repo" commit -q -m "docs: clean"
   must "$repo" reset -q --hard
-  GC_HOME=$variant_home cannot "$variant, at commit-msg" "$repo" commit -q --allow-empty -m "docs: clean"
+  GC_HOME=$variant_home cannot "$variant, at commit-msg" "${REASONS[$variant]}" \
+    "$repo" commit -q --allow-empty -m "docs: clean"
+done
+# A gitleaks that reads less than it was given, then one that does so only when it is given several files.
+for variant in skippedFile skippedTogether; do
+  configuration=$(gc_index ".broken.$variant")
+  if [ -z "$configuration" ]; then bad "$variant: fcaddet has no git-checks to break"; continue; fi
+  variant_home=$(new_home "broken-$variant" "$configuration")
+  with_old_token "broken-$variant"
+  if [ "$variant" = skippedFile ]; then
+    GC_HOME=$variant_home cannot "$variant, at pre-commit" "$(unread notes.txt)" "$repo" commit -q -m "docs: clean"
+    must "$repo" reset -q --hard
+    GC_HOME=$variant_home cannot "$variant, at commit-msg" "The message, gitleaks does not read it whole" \
+      "$repo" commit -q --allow-empty -m "docs: clean"
+  else
+    put "$repo" other.txt "Other."
+    GC_HOME=$variant_home cannot "$variant" "gitleaks read 1 bytes of the +([0-9]) it was given" \
+      "$repo" commit -q -m "docs: clean"
+  fi
 done
 finish
 
@@ -1055,12 +1197,12 @@ else
   git_home=$(new_home broken-git "$configuration")
   with_old_token git-fails
   for ((call = 1; call <= 30; call++)); do
-    echo 0 >"$WORK/calls"
-    GC_ENV=(GIT_CHECKS_TEST_FAIL="$call" GIT_CHECKS_TEST_COUNT="$WORK/calls")
+    : >"$WORK/calls"
+    GC_ENV=(GIT_CHECKS_TEST_FAIL="$call" GIT_CHECKS_TEST_CALLS="$WORK/calls")
     GC_HOME=$git_home attempt "$repo" commit -q -m "docs: clean"
     GC_ENV=()
-    if [ "$(<"$WORK/calls")" -lt "$call" ]; then break; fi
-    cannot_said "call $call of git"
+    if [ "$(wc -l <"$WORK/calls")" -lt "$call" ]; then break; fi
+    cannot_said "call $call of git" "git $(tail -n 1 "$WORK/calls") failed, with status 128"
     undo "$repo"
   done
   echo "    the hooks made $((call - 1)) calls of git"
@@ -1069,13 +1211,29 @@ else
   for variant in emptyPatch doublePatch cutContent oddMode; do
     git_home=$(new_home "broken-$variant" "$(gc_index ".broken.$variant")")
     with_old_token "git-fails-$variant"
-    GC_HOME=$git_home cannot "$variant" "$repo" commit -q -m "docs: clean"
+    GC_HOME=$git_home cannot "$variant" "${REASONS[$variant]}" "$repo" commit -q -m "docs: clean"
   done
-  repo=$(new_repo git-fails-gone)
-  put "$repo" notes.txt "Notes."
-  name=$(g "$repo" rev-parse :notes.txt)
-  rm -f "$repo/.git/objects/${name:0:2}/${name:2}"
-  cannot "a staged content that is gone" "$repo" commit -q -m "docs: clean"
+  # Git itself prints an error for these contents too, so the program is started without it.
+  for damage in gone damaged cut; do
+    repo=$(new_repo "git-fails-$damage")
+    put "$repo" notes.txt "Notes."
+    past "$repo"
+    ordinary 1 1000 | put "$repo" notes.txt
+    name=$(g "$repo" rev-parse :notes.txt)
+    object=$repo/.git/objects/${name:0:2}/${name:2}
+    chmod u+w "$object" || could_not_run "the staged content is not where it should be"
+    reason="git cannot read the content of a staged file"
+    case $damage in
+      gone) rm "$object" ;;
+      damaged) echo damaged >"$object" ;;
+      cut)
+        truncate -s 1000 "$object"
+        reason="git stopped in the middle of a staged file"
+        ;;
+    esac
+    direct "$repo" secrets
+    cannot_said "a staged content that is $damage" "$reason"
+  done
 fi
 finish
 
@@ -1086,19 +1244,26 @@ if [ -z "$PROGRAM" ]; then
   CHECKS=1
 else
   repo=$(new_repo arguments)
-  # runs WHAT FOLDER ARGUMENT...
+  # runs WHAT REASON FOLDER ARGUMENT...
   runs() {
-    direct "${@:2}"
-    cannot_said "$1"
+    direct "${@:3}"
+    cannot_said "$1" "$2"
     if [ "$STATUS" != 2 ]; then bad "$1: status $STATUS, not 2"; fi
   }
-  runs "no argument" "$repo"
-  runs "another word" "$repo" secret
-  runs "two arguments, as pre-push gives" "$repo" secrets origin https://git.example/repository
-  runs "three arguments" "$repo" secrets a b c
-  runs "outside a repository" "$WORK" secrets
-  runs "a message that is not there" "$repo" secrets .git/COMMIT_EDITMSG
-  runs "a folder as the message" "$repo" secrets .git
+  runs "no argument" "git-checks was not told what to check" \
+    "$repo"
+  runs "another word" "git-checks was not told what to check" \
+    "$repo" secret
+  runs "two arguments, as pre-push gives" "the check of secrets does not know an event with 2 arguments" \
+    "$repo" secrets origin https://git.example/repository
+  runs "three arguments" "the check of secrets does not know an event with 3 arguments" \
+    "$repo" secrets a b c
+  runs "outside a repository" "git rev-parse failed, with status 128" \
+    "$WORK" secrets
+  runs "a message that is not there" "an unexpected FileNotFoundError, at line +([0-9]) of git-checks" \
+    "$repo" secrets .git/COMMIT_EDITMSG
+  runs "a folder as the message" "an unexpected IsADirectoryError, at line +([0-9]) of git-checks" \
+    "$repo" secrets .git
 fi
 finish
 
@@ -1122,6 +1287,9 @@ else
       if ! kill -0 "$pid" 2>/dev/null; then break; fi
       sleep 0.02
     done
+    # The folder holds what is staged: nobody else may read it.
+    mode=$(find "$WORK/hooks-tmp" -mindepth 1 -maxdepth 1 -printf '%m\n')
+    if [ -n "$mode" ] && [ "$mode" != 700 ]; then bad "the temporary folder has the mode $mode, not 700"; fi
     STATUS=0
     if ! kill -s "$signal" "$pid" 2>/dev/null; then
       wait "$pid" || STATUS=$?
@@ -1130,7 +1298,7 @@ else
       break
     fi
     wait "$pid" || STATUS=$?
-    cannot_said "stopped by $signal"
+    cannot_said "stopped by $signal" "the check was stopped by SIG$signal"
     left=$(find "$WORK/hooks-tmp" -mindepth 1 | wc -l)
     if [ "$left" -gt 0 ]; then bad "stopped by $signal, the check left $left files"; rm -rf "${WORK:?}/hooks-tmp/"*; fi
   done

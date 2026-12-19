@@ -50,11 +50,11 @@ regexes = ['''^://[$<{%][^:]*:x-oauth-basic@$'''] # gitleaks:allow
 #   of a C array or a type, as above, but a type holds no comma: the next parameter of a function follows it. The value
 #   may hold spaces. With a letter or a digit right after it, the second quote opens another text and closes no value;
 # - without quotes and alone on its line, psk= as NetworkManager writes it, wpa_passphrase= and wpa_psk= as in
-#   hostapd.conf; it holds no space;
+#   hostapd.conf; it holds no space, but spaces and tabs may follow it;
 # - the same, indented, only for a key of 64 hexadecimal digits, as the tool wpa_passphrase prints it.
 [[rules]]
 id = "wifi-or-shared-key"
 description = "A pre-shared key or passphrase given as text"
 keywords = ["psk", "passphrase", "wpa_pass", "wpapass"]
-regex = '''(?i)(?:psk|passphrase|wpa_?pass(?:word|wd)?)\b["']?\s*(?:\[[^\]\n]*\]\s*)?(?:(?::[^=<,\n]{0,40})?=|:)\s*(?:"([^"\s${}<>][^"\n]{7,63})"\B|'([^'\s${}<>][^'\n]{7,63})'\B)|(?m-i:^(?:psk|wpa_psk|wpa_passphrase)=([^"'\s${}<>]{8,64})\r?$|^[ \t]+psk=([0-9a-f]{64})\r?$)'''
+regex = '''(?i)(?:psk|passphrase|wpa_?pass(?:word|wd)?)\b["']?\s*(?:\[[^\]\n]*\]\s*)?(?:(?::[^=<,\n]{0,40})?=|:)\s*(?:"([^"\s${}<>][^"\n]{7,63})"\B|'([^'\s${}<>][^'\n]{7,63})'\B)|(?m-i:^(?:psk|wpa_psk|wpa_passphrase)=([^"'\s${}<>]{8,64})[ \t]*\r?$|^[ \t]+psk=([0-9a-f]{64})[ \t]*\r?$)'''
 entropy = 1.5
