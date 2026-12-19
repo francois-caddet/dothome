@@ -37,9 +37,11 @@ let
   # that wraps every command Claude Code starts. The 24 of the phase 2 plan's fact 15 were read in 2.1.337's settings
   # schema and its documentation. For 2.1.353 (2026-12-19) the list was read again in three sources: the settings type
   # of the Agent SDK built for each version (0.3.337 and 0.3.353, every key compared), the settings documentation and
-  # the program's own texts. None of them is complete (the SDK type lacks policyHelpers in both versions, the
-  # documentation's key index lacks additionalMarketplaces, policyHelpers, proxyAuthHelper and subagentStatusLine), so
-  # all three are read. Two keys were added: customHeadersHelper (2.1.341), a command whose output adds headers to model
+  # the program's own texts. None of them is complete: the SDK type lacks policyHelpers in both versions; the
+  # documentation's key index lacks additionalMarketplaces, pluginRedirects, policyHelpers, proxyAuthHelper and
+  # subagentStatusLine; and 2.1.353's texts are strings with no tie between a key's name and its description, searched
+  # by wording ("command that outputs", "path to a script" and the like), so a key described otherwise could be missed.
+  # So all three are read. Two keys were added: customHeadersHelper (2.1.341), a command whose output adds headers to model
   # requests, read from user settings; and pluginRedirects (2.1.352), which loads a plugin under a new id in place of
   # an enabled one, read from managed settings only. As fact 15 says, a key honoured only from managed or policy
   # settings is refused all the same: it does nothing in the user settings home-manager writes, and the refusal holds
