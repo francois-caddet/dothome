@@ -18,8 +18,13 @@
 #                    backtick, ; : , ( ) < > | $ { } [ ] \ & !, a NUL, a control byte, a byte above 127): the name then
 #                    that byte, then a change: FAIL "content differs: hooks/run.sh", one case per byte
 #   swapped          two store paths of one line in the other order, hashes unchanged: PASS, the line names both name
-#                    changes ("coreutils-9.12 -> gnugrep-3.12"), and no "same names" line
+#                    changes ("coreutils-9.12 -> gnugrep-3.12, gnugrep-3.12 -> coreutils-9.12"), and no "same names" line
 #   repeated         the store names foo foo bar against foo bar bar: PASS, the line names "foo -> bar"
+#   name-chars       names with every character Nix allows beyond letters, digits, . and - (capitals, _, +, ?, =) change
+#                    version: PASS, the line names the three changes
+#   placeholder      the old copy holds the placeholder's own text, /nix/store/STORE, where the new one has a store path:
+#                    COULD NOT RUN "holds the text /nix/store/STORE"
+#   placeholder-swap that text and a store path swap places, the hash unchanged: COULD NOT RUN, the same text
 #   inside-store     a change inside the store path, below its name (bin/bash to bin/sh): FAIL, "content differs"
 #   text             a text file changed: FAIL "content differs: notes.md"
 #   exec-bit         the executable loses its executable bit: FAIL "executable bit differs: tool"
@@ -137,7 +142,7 @@ done
 setup swapped
 printf 'PATH=/nix/store/%s-coreutils-9.12/bin:/nix/store/%s-gnugrep-3.12/bin\n' "$H1" "$H2" >"$WORK/cases/swapped/store-old-planted-b/hooks/run.sh" || could_not_run "cannot plant swapped"
 printf 'PATH=/nix/store/%s-gnugrep-3.12/bin:/nix/store/%s-coreutils-9.12/bin\n' "$H2" "$H1" >"$WORK/cases/swapped/store-new-planted-b/hooks/run.sh" || could_not_run "cannot plant swapped"
-run_case swapped 0 "coreutils-9.12 -> gnugrep-3.12"
+run_case swapped 0 "(coreutils-9.12 -> gnugrep-3.12, gnugrep-3.12 -> coreutils-9.12)"
 if grep -qF "same names" "$WORK/cases/swapped.out"; then echo "WRONG: swapped: the output says same names"; problems=$((problems + 1)); fi
 
 setup repeated
@@ -145,6 +150,21 @@ printf '/nix/store/%s-foo /nix/store/%s-foo /nix/store/%s-bar\n' "$H1" "$H1" "$H
 printf '/nix/store/%s-foo /nix/store/%s-bar /nix/store/%s-bar\n' "$H1" "$H1" "$H1" >"$WORK/cases/repeated/store-new-planted-b/hooks/run.sh" || could_not_run "cannot plant repeated"
 run_case repeated 0 "foo -> bar"
 if grep -qF "same names" "$WORK/cases/repeated.out"; then echo "WRONG: repeated: the output says same names"; problems=$((problems + 1)); fi
+
+setup name-chars
+printf '/nix/store/%s-perl5.40-JSON_PP-4.16 /nix/store/%s-libstdc++-14 /nix/store/%s-x?y=1\n' "$H1" "$H1" "$H1" >"$WORK/cases/name-chars/store-old-planted-b/hooks/run.sh" || could_not_run "cannot plant name-chars"
+printf '/nix/store/%s-perl5.40-JSON_PP-4.17 /nix/store/%s-libstdc++-15 /nix/store/%s-x?y=2\n' "$H2" "$H2" "$H2" >"$WORK/cases/name-chars/store-new-planted-b/hooks/run.sh" || could_not_run "cannot plant name-chars"
+run_case name-chars 0 "(perl5.40-JSON_PP-4.16 -> perl5.40-JSON_PP-4.17, libstdc++-14 -> libstdc++-15, x?y=1 -> x?y=2)"
+
+setup placeholder
+printf 'a /nix/store/STORE b\n' >"$WORK/cases/placeholder/store-old-planted-b/hooks/run.sh" || could_not_run "cannot plant placeholder"
+printf 'a /nix/store/%s-foo b\n' "$H1" >"$WORK/cases/placeholder/store-new-planted-b/hooks/run.sh" || could_not_run "cannot plant placeholder"
+run_case placeholder 2 "holds the text /nix/store/STORE"
+
+setup placeholder-swap
+printf '/nix/store/STORE /nix/store/%s-foo\n' "$H1" >"$WORK/cases/placeholder-swap/store-old-planted-b/hooks/run.sh" || could_not_run "cannot plant placeholder-swap"
+printf '/nix/store/%s-foo /nix/store/STORE\n' "$H1" >"$WORK/cases/placeholder-swap/store-new-planted-b/hooks/run.sh" || could_not_run "cannot plant placeholder-swap"
+run_case placeholder-swap 2 "holds the text /nix/store/STORE"
 
 setup text
 printf '# planted notes, changed\n' >"$WORK/cases/text/store-new-planted-a/notes.md" || could_not_run "cannot plant text"

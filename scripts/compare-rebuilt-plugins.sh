@@ -36,9 +36,21 @@ same_bytes() {
   cmp -s -- "$1" "$2" || s=$?
   case $s in 0 | 1) return "$s" ;; *) could_not_run "cmp could not compare $1 with $2 (status $s)" ;; esac
 }
-# masked FILE OUT: FILE with every store path replaced by /nix/store/STORE.
+# masked FILE OUT: FILE with every store path replaced by /nix/store/STORE. A file that already holds that text cannot
+# be compared this way (the text and a store path would look alike), so OUT must hold exactly one placeholder per store
+# path of FILE: otherwise COULD NOT RUN.
 masked() {
+  local s=0 paths places
   LC_ALL=C sed -E "s#${STORE_RE}#/nix/store/STORE#g" -- "$1" >"$2" || could_not_run "sed could not read $1"
+  # grep exits 1 when it finds nothing: a count of 0, not a failure.
+  LC_ALL=C grep -aoE -- "$STORE_RE" "$1" >"$2.paths" || s=$?
+  case $s in 0 | 1) ;; *) could_not_run "grep could not read $1 (status $s)" ;; esac
+  s=0
+  LC_ALL=C grep -aoF -- /nix/store/STORE "$2" >"$2.places" || s=$?
+  case $s in 0 | 1) ;; *) could_not_run "grep could not read $2 (status $s)" ;; esac
+  paths=$(wc -l <"$2.paths") && places=$(wc -l <"$2.places") || could_not_run "cannot count the store paths of $1"
+  [ "$paths" -eq "$places" ] \
+    || could_not_run "$1 holds the text /nix/store/STORE itself ($places placeholders for $paths store paths): it cannot be compared store paths aside"
 }
 # store_names FILE OUT: the names of the store paths FILE holds, without their hashes, in their order in FILE, one per
 # path (a name held twice is listed twice).
@@ -108,9 +120,8 @@ for n in "${NAMES[@]}"; do
     store_only=$((store_only + 1))
     store_names "$o/$p" "$WORK/names-old"
     store_names "$w/$p" "$WORK/names-new"
-    # The masked copies are equal, so both hold the same number of store paths; checked all the same.
-    [ "$(wc -l <"$WORK/names-old")" -eq "$(wc -l <"$WORK/names-new")" ] \
-      || could_not_run "$n: $p: the two copies hold different numbers of store paths, though equal once masked"
+    # masked checked one placeholder per store path in each copy, and the masked copies are equal: so both copies hold
+    # the same number of store paths, and paste pairs them one to one.
     if same_bytes "$WORK/names-old" "$WORK/names-new"; then
       echo "$n: $p differs only in store paths (same names, new hashes)"
     else
