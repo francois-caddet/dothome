@@ -621,8 +621,8 @@ refused "in the environment" "$(at notes.txt 3)" "$repo" commit -q -m "docs: all
 GC_ENV=()
 finish
 
-# gitleaks reads a text in parts of some 100,000 bytes. This one has about 350,000, with an old token in its first part
-# and one near its end, and a new one between that and the end.
+# gitleaks reads a text in parts of some 100,000 bytes. This one has several, with an old token in the first, and near its
+# end another old one and then a new one.
 start long-text
 repo=$(new_repo long-text)
 token
@@ -980,11 +980,13 @@ echo "    a commit of a binary file of 20 MB takes $took ms"
 if [ "$took" -gt 3000 ]; then bad "it takes $took ms, more than 3 seconds"; fi
 finish
 
-# The names, in all, are longer than a command may take.
+# The names, in all, are longer than a command may take: a quarter of the stack limit, which is set to the usual 8 MB, as
+# a machine with a higher one takes more.
 start many-files
 repo=$(new_repo many-files)
 long=$(printf 'folder%.0s' {1..30})
 folder=$long/$long/$long
+ulimit -S -s 8192 || could_not_run "cannot set the stack limit"
 limit=$(getconf ARG_MAX) || could_not_run "getconf does not say how long a command may be"
 name=$folder/$long-10000.txt
 [ "$((3000 * ${#name}))" -gt "$limit" ] || could_not_run "3,000 names of ${#name} bytes fit in a command, of $limit bytes"
@@ -1157,17 +1159,21 @@ declare -A REASONS=(
   [oddMode]="git lists a staged file with the mode 100600, which the check does not know"
 )
 start broken
+echo "docs: clean" >"$WORK/message"
 for variant in missing errorStatus otherStatus errorLine fatalLine noReport emptyReport cutReport silentFinding noCount; do
   configuration=$(gc_index ".broken.$variant")
   if [ -z "$configuration" ]; then bad "$variant: fcaddet has no git-checks to break"; CHECKS=1; continue; fi
   variant_home=$(new_home "broken-$variant" "$configuration")
   with_old_token "broken-$variant"
-  GC_HOME=$variant_home cannot "$variant, at pre-commit" "${REASONS[$variant]}" "$repo" commit -q -m "docs: clean"
-  must "$repo" reset -q --hard
-  GC_HOME=$variant_home cannot "$variant, at commit-msg" "${REASONS[$variant]}" \
-    "$repo" commit -q --allow-empty -m "docs: clean"
+  program=$(GC_HOME=$variant_home g "$repo" config --get hook.dothome-secrets.command) || could_not_run "$variant has no hook"
+  # Started without git: in a commit, one hook could accept and the other refuse in its place, with the same reason.
+  PROGRAM=${program%% *} direct "$repo" secrets
+  cannot_said "$variant, at pre-commit" "${REASONS[$variant]}"
+  PROGRAM=${program%% *} direct "$repo" secrets "$WORK/message"
+  cannot_said "$variant, at commit-msg" "${REASONS[$variant]}"
 done
-# A gitleaks that reads less than it was given, then one that does so only when it is given several files.
+# In real commits: a gitleaks that reads less than it was given, where the reason tells which hook refused, then one that
+# does so only when it is given several files, which commit-msg never gives.
 for variant in skippedFile skippedTogether; do
   configuration=$(gc_index ".broken.$variant")
   if [ -z "$configuration" ]; then bad "$variant: fcaddet has no git-checks to break"; continue; fi

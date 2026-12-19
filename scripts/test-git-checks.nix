@@ -6,21 +6,21 @@
 #   checks              the package of the hooks that fcaddet declares, null when it declares none
 #   gitleaks, rules     the gitleaks that this package runs, and the configuration it gives it, null without it
 #   broken.VARIANT      config.fcaddet with a package where one tool is a stand-in. Each passes the work on to the real
-#                       tool and spoils what is said here:
+#                       tool and spoils what is said here. gitleaks ends with its real status where no other is named:
 #                         missing        there is no gitleaks
 #                         errorStatus    gitleaks writes an error line and ends with status 1
 #                         otherStatus    it ends with status 3, with no error line
-#                         errorLine      it writes an error line and ends with status 0
-#                         fatalLine      the same with a fatal line
+#                         errorLine      it writes an error line
+#                         fatalLine      it writes a fatal line
 #                         noReport       it ends with the status for findings and gives no report
 #                         emptyReport    it ends with that status and its report names no finding
-#                         cutReport      it ends with status 0 and its report cannot be read
+#                         cutReport      its report cannot be read
 #                         silentFinding  it ends with status 0 and its report names a finding
 #                         nameRule       it ends with the status for findings and its report names a rule that gives no
 #                                        line, for the first file
-#                         skippedFile    it ends with status 0 and says that it read fewer bytes
+#                         skippedFile    it says that it read fewer bytes
 #                         skippedTogether  the same, but only when it is given more than one file
-#                         noCount        it ends with status 0 and does not say how much it read
+#                         noCount        it does not say how much it read
 #                         git            one call of git ends with status 128 after its work: the one whose number is
 #                                        in GIT_CHECKS_TEST_FAIL; the file GIT_CHECKS_TEST_CALLS gets the name of the
 #                                        command, one line for each call
@@ -126,10 +126,11 @@ let
       errorLine = ''echo "8:00PM ERR planted" >>"$folder/log"'';
       fatalLine = ''echo "8:00PM FTL planted" >>"$folder/log"'';
       noReport = ''echo -n >"$folder/report"; status=42'';
-      emptyReport = "status=42";
+      emptyReport = ''echo "[]" >"$folder/report"; status=42'';
       cutReport = ''echo "[" >"$folder/report"'';
       silentFinding = ''
         echo '[{"RuleID": "planted", "File": "scan/0/planted", "StartLine": 2, "EndLine": 2}]' >"$folder/report"
+        status=0
       '';
       nameRule = ''
         echo '[{"RuleID": "planted", "File": "scan/0/planted", "StartLine": 0, "EndLine": 0}]' >"$folder/report"
