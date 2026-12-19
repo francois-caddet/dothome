@@ -1,9 +1,11 @@
-# gitleaks' configuration: its own defaults, with the list of file names it never reads replaced by the one of
-# rules.toml, and the rules of rules.toml added. It is built from the defaults instead of extending them: a configuration
-# that extends them can only add names to that list. The defaults come from the source of the same gitleaks, so an update
-# of gitleaks updates them.
+# gitleaks' configuration: its own defaults, with their list of file names never read replaced by the one of rules.toml,
+# and the rules of rules.toml added. It is built from the defaults instead of extending them: a configuration that
+# extends them can only add names to that list. The defaults come from the source of the same gitleaks, so an update of
+# gitleaks updates them. Whatever the list, gitleaks skips a file of a folder that its name makes an archive (see
+# rules.toml).
 # The build fails, rather than give a configuration that misses secrets in silence, when the defaults have no such list
-# where it is expected, when two rules have the same name, and when gitleaks then misses a token in a lock file.
+# where it is expected, when two rules have the same name, and when gitleaks then misses a token in a file that its own
+# list skips: one is tried for each kind, a lock file, an image and a package of node_modules.
 # Tested by scripts/test-git-checks-rules.sh.
 {
   runCommand,
@@ -22,6 +24,7 @@ runCommand "gitleaks.toml"
   }
   ''
     python3 - <<'END'
+    import json
     import os
     import random
     import string
@@ -58,14 +61,18 @@ runCommand "gitleaks.toml"
 
     token = "ghp_" + "".join(random.choices(string.digits + "BCDFGHJKLMNPQRSTVWXZ", k=36))
     folder = Path("planted")
-    folder.mkdir()
-    (folder / "package-lock.json").write_text(f'{{ "resolved": "https://packages.example/?token={token}" }}\n')
-    status = subprocess.run(
-        ["gitleaks", "dir", folder, "--config", out, "--no-banner", "--exit-code", "3"]
-    ).returncode
-    if status == 0:
-        stop("gitleaks misses a token in package-lock.json with this configuration")
-    if status != 3:
+    planted = {str(folder / name) for name in ("package-lock.json", "logo.svg", "node_modules/example/index.js")}
+    for path in map(Path, planted):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Only the rule for the token finds it: no word such as "token" stands before it, which generic-api-key looks for.
+        path.write_text(f"https://packages.example/{token}\n")
+    report = Path("report.json")
+    command = ["gitleaks", "dir", folder, "--config", out, "--no-banner", "--exit-code", "3"]
+    status = subprocess.run([*command, "--report-format", "json", "--report-path", report]).returncode
+    if status not in (0, 3):
         stop(f"gitleaks cannot run with this configuration (status {status})")
+    missed = planted - {finding["File"] for finding in json.loads(report.read_text())}
+    if missed:
+        stop(f"gitleaks misses a token in {len(missed)} of {len(planted)} files: {', '.join(sorted(missed))}")
     END
   ''

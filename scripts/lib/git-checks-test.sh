@@ -8,13 +8,17 @@
 
 # The address of every commit the tests make: the .gitconfig of each test HOME holds it.
 GC_NAME="Test Author" GC_EMAIL="author@example.org"
-# Letters without the vowels a, e, i, o, u, and y, so that no value spells a word that gitleaks takes for an example.
-_gc_alphabet=BCDFGHJKLMNPQRSTVWXZbcdfghjklmnpqrstvwxz0123456789
+# The letters and digits of made-up values. a, e, i, o, u, y, m and p are left out, so that a value spells none of the
+# words that gitleaks takes for an example, but for 000000 and xxxxxx. No case should rest on gitleaks' rule
+# generic-api-key all the same: it also refuses a value without a digit, which comes up now and then.
+_gc_alphabet=BCDFGHJKLNQRSTVWXZbcdfghjklnqrstvwxz0123456789
 
 declare -A _gc_ended=()
-# Each case ends once: ok NAME, or wrong NAME REASON, which may come again for another reason.
+# Each case ends once: ok NAME, or wrong NAME REASON, which may come again for another reason. In a subshell or a
+# pipeline it would be lost, so there it is COULD NOT RUN, as a verdict is.
 _gc_case() {
   local name
+  _verdict_here "the end of the case $1"
   for name in "${CASES[@]}"; do
     if [ "$name" = "$1" ]; then return 0; fi
   done
@@ -64,6 +68,9 @@ gc_index() { jq -r "$1 // empty" "$WORK/index.json" || could_not_run "cannot rea
 #   GC_HOME                    the HOME that g uses; empty when fcaddet has no git configuration file
 # To run g with another HOME: GC_HOME=$(new_home NAME CONFIGURATION) once, or GC_HOME=FOLDER before one g.
 gc_setup() {
+  local twice
+  twice=$(printf '%s\n' "${CASES[@]}" | sort | uniq -d | paste -sd ' ') || could_not_run "cannot read the names in CASES"
+  [ -z "$twice" ] || could_not_run "CASES names a case twice: $twice"
   command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
   need_jq
   make_workdir
@@ -123,6 +130,16 @@ fake_text() {
   [ "${#text}" -eq "$1" ] || could_not_run "cannot make up a text of $1 characters"
   echo "$text"
 }
+# fake_shape PATTERN [CHARACTERS]: each digit of PATTERN becomes a character drawn from CHARACTERS (letters and digits),
+# the same digit the same character, two digits two characters. The pattern so sets the entropy, which chance could
+# bring under a rule's limit in a short text: 012345 gives six different characters, 00001122 three.
+fake_shape() {
+  local drawn text="" i
+  drawn=$(fold -w 1 <<<"${2:-$_gc_alphabet}" | shuf -n 10 | tr -d '\n') || could_not_run "cannot make up a text"
+  for ((i = 0; i < ${#1}; i++)); do text+=${drawn:${1:i:1}:1}; done
+  [ "${#text}" -eq "${#1}" ] || could_not_run "cannot make up a text of the shape $1"
+  echo "$text"
+}
 # fake_token: a text in the form of a GitHub personal access token.
 fake_token() {
   local text
@@ -133,20 +150,37 @@ fake_token() {
 # The two checks of a text for the user. Each returns 0, or 1 with the reason in GC_WHY, which quotes nothing of the
 # text: if by_ear FILE; then ...; else wrong CASE "$GC_WHY"; fi
 # by_ear FILE [FINGERPRINT]...: the text is readable by ear: it is not empty, it holds only printable ASCII and line
-# breaks, and no punctuation mark three times in a row. Each FINGERPRINT must be in the text as given, and its letters,
-# nothing else of it, may be outside ASCII: a file name may have an accent.
+# breaks, and no punctuation mark three times in a row. Each FINGERPRINT must end a line of the text, alone there or
+# after a space. Its letters may be outside ASCII, nothing else of it: a file name may have an accent, which macOS writes
+# as a mark of its own after the letter (U+0300 to U+036F).
 by_ear() {
-  local file=$1 text fingerprint plain
+  local file=$1 text="" line before start fingerprint letters
+  local -A shown=()
   shift
   GC_WHY=""
-  # A NUL byte, which bash would drop, becomes another control character.
-  text=$(tr '\000' '\001' <"$file") || could_not_run "by_ear cannot read $file"
   for fingerprint in "$@"; do
     [ -n "$fingerprint" ] || could_not_run "by_ear: an empty fingerprint"
-    case $text in *"$fingerprint"*) ;; *) GC_WHY="it does not hold the fingerprint"; return 1 ;; esac
-    # shellcheck disable=SC2001 # bash would read the letters in the caller's locale
-    plain=$(LC_ALL=C.UTF-8 sed 's/[[:alpha:]]/x/g' <<<"$fingerprint") || could_not_run "by_ear: sed failed"
-    text=${text//"$fingerprint"/"$plain"}
+  done
+  # A NUL byte, which bash would drop, becomes another control character.
+  tr '\000' '\001' <"$file" >"$WORK/by-ear" || could_not_run "by_ear cannot read $file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    before=$line
+    for fingerprint in "$@"; do
+      case $line in
+        "$fingerprint" | *" $fingerprint")
+          shown[$fingerprint]=yes
+          start=${line%"$fingerprint"}
+          if [ "${#start}" -lt "${#before}" ]; then before=$start; fi
+          ;;
+      esac
+    done
+    # The marks first, as bytes: sed knows no range of them as characters.
+    letters=$(LC_ALL=C sed -E $'s/\314[\200-\277]|\315[\200-\257]/x/g' <<<"${line#"$before"}" \
+      | LC_ALL=C.UTF-8 sed 's/[[:alpha:]]/x/g') || could_not_run "by_ear: sed failed"
+    text+=$before$letters$'\n'
+  done <"$WORK/by-ear"
+  for fingerprint in "$@"; do
+    if [ -z "${shown[$fingerprint]+set}" ]; then GC_WHY="no line ends with the fingerprint, whole"; return 1; fi
   done
   if [ -z "${text//[[:space:]]/}" ]; then GC_WHY="it is empty"; return 1; fi
   if gc_grep -aE '[^ -~]' <<<"$text"; then
@@ -158,15 +192,25 @@ by_ear() {
     return 1
   fi
 }
-# no_value FILE VALUE...: none of the values, each of one line, is in the text.
+# no_value FILE VALUE...: none of the values is in the text, nor 8 characters in a row of one. Only letters and digits
+# count, in the value and in the text. So a value cut over two lines is seen, and a VALUE may be a list of numbers, seen
+# whether spaces, commas or line breaks stand between them in the text.
 no_value() {
-  local file=$1 value
+  local file=$1 text value pieces i
   shift
   GC_WHY=""
   [ $# -gt 0 ] || could_not_run "no_value: no value given"
+  text=$(LC_ALL=C tr -cd '[:alnum:]' <"$file") || could_not_run "no_value cannot read $file"
   for value in "$@"; do
-    case $value in "" | *$'\n'*) could_not_run "no_value: a value is empty or has several lines" ;; esac
-    if gc_grep -aF -e "$value" -- "$file"; then GC_WHY="it holds a value that must not be shown"; return 1; fi
+    value=$(LC_ALL=C tr -cd '[:alnum:]' <<<"$value") || could_not_run "no_value: tr failed"
+    [ -n "$value" ] || could_not_run "no_value: a value has no letter and no digit"
+    # grep takes each line of its pattern as a text to look for.
+    pieces=${value:0:8}
+    for ((i = 1; i + 8 <= ${#value}; i++)); do pieces+=$'\n'${value:i:8}; done
+    if gc_grep -F -e "$pieces" <<<"$text"; then
+      GC_WHY="it holds a value that must not be shown, or a part of it"
+      return 1
+    fi
   done
 }
 # gc_grep ARGUMENT...: whether grep finds something. A grep that fails is COULD NOT RUN, never "not found".
@@ -176,22 +220,31 @@ gc_grep() {
   [ "$status" -le 1 ] || could_not_run "grep failed (status $status)"
   return "$status"
 }
-# Each reason of by_ear and no_value is seen once, and a good text passes, before any test relies on them.
+# Each reason of by_ear and no_value is seen, and good texts pass, before any test relies on them.
 _gc_try_text_checks() {
-  local file=$WORK/text name=$'d\303\251p\303\264t' bad
-  printf 'Found in %s.txt, line 3.\n' "$name" >"$file"
-  by_ear "$file" "$name.txt" || could_not_run "by_ear refuses a good text: $GC_WHY"
-  no_value "$file" "line 4" || could_not_run "no_value refuses a good text"
-  if no_value "$file" "line 4" "line 3"; then could_not_run "no_value misses a value"; fi
+  local file=$WORK/text name=$'d\303\251p\303\264t.txt' from_macos=$'de\314\201po\314\202t.txt' value list bad
+  printf 'Refused.\nFingerprint: %s:1\nFingerprint: %s:12\nFingerprint: %s:1\n' "$name" "$name" "$from_macos" >"$file"
+  by_ear "$file" "$name:1" "$name:12" "$name:1" "$from_macos:1" || could_not_run "by_ear refuses a good text: $GC_WHY"
   if by_ear "$file"; then could_not_run "by_ear accepts an accent outside a fingerprint"; fi
-  if by_ear "$file" "other.txt"; then could_not_run "by_ear accepts a text without the fingerprint"; fi
+  printf 'Fingerprint: depot.txt:12\n' >"$file"
+  for bad in depot.txt:1 pot.txt:12 other.txt:12; do
+    if by_ear "$file" "$bad"; then could_not_run "by_ear accepts a text without the fingerprint $bad"; fi
+  done
   for bad in '' ' \n' 'a\tb' 'a\033[31mb' 'a\0b' 'a \342\200\246' 'a...' 'a\n---\n'; do
     # shellcheck disable=SC2059 # each text is a printf format
     printf "$bad" >"$file"
     if by_ear "$file"; then could_not_run "by_ear accepts a bad text: $bad"; fi
   done
   for bad in $'\303\251\342\200\246' $'\303\251\e' $'\303\251---'; do
-    printf 'Found in %s.\n' "$bad" >"$file"
+    printf 'Fingerprint: %s\n' "$bad" >"$file"
     if by_ear "$file" "$bad"; then could_not_run "by_ear accepts more than a letter in a fingerprint"; fi
+  done
+
+  value=$(fake_text 12) list=$(fake_numbers 16 | paste -sd ' ')
+  printf 'A value, %s, is at line 3.\n' "${value:0:7}" >"$file"
+  no_value "$file" "$value" "$list" || could_not_run "no_value refuses a good text"
+  for bad in "$value" "${value:0:8}" "${value:4}" "${value:0:6}"$'\n  '"${value:6}" "$list" "${list// /, }" "${list// /$'\n'}"; do
+    printf 'It is %s.\n' "$bad" >"$file"
+    if no_value "$file" "no such value" "$value" "$list"; then could_not_run "no_value misses a value or a part of one"; fi
   done
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Test what git-checks.nix installs, with the test set scripts/test-git-checks.nix:
 # - files: fcaddet and f_caddet each install ~/.config/git/config, and neither declares ~/.gitconfig or
-#   ~/.config/git/ignore, which are the user's own files;
+#   ~/.config/git/ignore, which are the user's own files. Neither sets core.hooksPath, which would turn off the hooks in
+#   a repository's own .git/hooks;
 # - both-read: with the files fcaddet installs and a .gitconfig in HOME, a commit has the author of .gitconfig; and git
 #   reads a setting of the installed file beside it (fcaddet with one setting added, as the file may hold none);
 # - old-git, no-git: fcaddet with git 2.53.0, or with no git, does not evaluate: exactly one assertion fails, its message
@@ -20,7 +21,18 @@ for name in fcaddet f_caddet; do
   [ -z "$declared" ] || issues+="; $name declares $declared"
   installed=$(gc_index ".inHome.$name | map(select(. == \".config/git/config\")) | length")
   file=$(gc_index ".config.$name")
-  if [ "$installed" != 1 ] || [ ! -f "$file" ]; then issues+="; $name installs no ~/.config/git/config"; fi
+  if [ "$installed" != 1 ] || [ ! -f "$file" ]; then
+    issues+="; $name installs no ~/.config/git/config"
+  elif [ -z "$GC_GIT" ]; then
+    issues+="; fcaddet installs no git, which would read the file of $name"
+  else
+    home=$(new_home "files-$name" "$file")
+    # git config ends with status 1 when no file it reads has the setting.
+    status=0
+    GC_HOME=$home g "$WORK" config --get core.hooksPath >"$WORK/hooks-path" || status=$?
+    [ "$status" -le 1 ] || could_not_run "git config failed on the file of $name (status $status)"
+    if [ "$status" -eq 0 ]; then issues+="; $name sets core.hooksPath"; fi
+  fi
 done
 if [ -z "$issues" ]; then ok files; else wrong files "${issues#; }"; fi
 

@@ -4,8 +4,9 @@
 #   withSetting         the same file for fcaddet with one git setting added, git-checks-test.marker
 #   git                 the git that fcaddet installs, null when it installs none
 #   gitleaks, rules     gitleaks, and the configuration it is given
-#   badDefaults.CASE    that configuration built from defaults it must refuse: noList, where the list of names never read
-#                       is not in its place, and sameName, where a default rule has the name of one of ours
+#   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
+#                       names never read is not in its place or is empty; sameName, where a default rule has the name of
+#                       one of ours; missesToken, where the rule for the token the build plants skips two of its files
 #   plants.PLANT        the activation package of fcaddet with a git the module must refuse: oldGit and noGit
 #   all                 what the tests build before they start, beside what must not build
 #   index               what the tests read: the paths of the above, and the files each configuration declares in HOME
@@ -36,6 +37,18 @@ let
     noList = configure {
       defaults = pkgs.runCommand "gitleaks-defaults-without-the-list" { } ''
         substitute ${defaults} $out --replace-fail '[allowlist]' '[[allowlists]]'
+      '';
+    };
+    emptyList = configure {
+      # The names are the lines between "[allowlist]" and the first bracket that closes a list.
+      defaults = pkgs.runCommand "gitleaks-defaults-with-an-empty-list" { } ''
+        sed '/^\[allowlist\]$/,/^\]$/ { /^    /d }' ${defaults} >$out
+      '';
+    };
+    missesToken = configure {
+      # The rule github-pat allows one file name already, which is replaced here.
+      defaults = pkgs.runCommand "gitleaks-defaults-that-skip-a-token" { } ''
+        sed '/^id = "github-pat"$/,/^\[\[rules\]\]$/ s,.*README.*,"svg$"\, "node_modules"\,,' ${defaults} >$out
       '';
     };
     sameName = configure {

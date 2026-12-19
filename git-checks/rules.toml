@@ -1,35 +1,50 @@
 # What dothome adds to gitleaks' default configuration. gitleaks-config.nix reads this file: it takes the names never
 # read and the rules, nothing else. The names of the rules are part of every recorded exception (a fingerprint), so they
-# must not change. gitleaks reads each regex as Go does: no look-ahead and no back-reference.
+# must not change. gitleaks reads each regex as Go does: no look-ahead and no back-reference. It runs a rule only on a
+# text that holds one of its keywords, in capitals or not: this saves time, and the keywords must cover every form that
+# the regex finds.
 
-# The file names gitleaks never reads, in place of its own list of lock files, images, node_modules and others, where a
-# secret can be too. go.sum holds only checksums, which the default rules take for keys.
+# The file names never read, in place of gitleaks' own list of lock files, images, node_modules and others, where a
+# secret can be too. go.sum holds only checksums, which the default rules take for keys. This list is not all that
+# gitleaks skips: when it reads a folder, it also skips each file that its name alone makes an archive, such as
+# notes.zip or app.broker.yaml (for its .br), whatever the configuration.
 [allowlist]
 paths = ['''(?:^|/)go\.sum$''']
 
-# A name that contains key, psk, secret or passw, given a list of 16 numbers or more: between brackets (Nix, Rust, JSON,
-# inline YAML), or with one dash line per number (YAML). A comment may follow the opening of the list. The finding is at
-# the line of the name, and a comment gitleaks:allow on that line counts.
+# A name that contains key, psk, secret or passw, given 16 numbers or more, each up to 999 or 0xff: in brackets (Nix,
+# Rust, C, Python, JSON, inline YAML), or with one dash line per number (YAML). Between the name and the sign may stand
+# the size of a C array or the type of a Rust constant; a type needs its equals sign. Comments may follow the sign, the
+# bracket and each number. The finding is at the line of the name, and a comment gitleaks:allow on that line counts.
 [[rules]]
 id = "key-as-number-list"
 description = "A key written as a list of 16 or more numbers"
-regex = '''(?i)[\w.-]*(?:key|psk|secret|passw)[\w.-]*["']?\s*(?::[^=\n]{0,40})?[=:]\s*(?:&|new\s+)?(?:[\[({]\s*(?:(?:#|//)[^\n]*\n\s*)?((?:(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?(?:\s*,\s*|\s+)){15,}(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?)|(?:#[^\n]*\n)?((?:\n?[ \t]*-[ \t]+(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?[ \t]*\n){15,}[ \t]*-[ \t]+(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?))'''
+keywords = ["key", "psk", "secret", "passw"]
+regex = '''(?i)(?:key|psk|secret|passw)[\w.-]*["']?\s*(?:\[[^\]\n]*\]\s*)?(?:(?::[^=\n]{0,40})?=|:)\s*(?:#[^\n]*\s*)*&?[\[({-]((?:(?:[\s,-]|(?:#|//)[^\n]*|/\*[^*]*\*/)*(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?\b){16,})'''
 
-# The password of scheme://name:password@host. A variable or a placeholder in its place ($, braces or angle brackets)
-# is no secret, nor are the two words that stand for one in examples and local test databases.
+# The password of scheme://name:password@host, where the name and the host may be absent or a variable. A password that
+# holds a $, a brace or an angle bracket is taken for a variable or a placeholder. Nor are these secrets: the two words
+# that stand for a password in examples and local test databases, and the port of an address without a password, with the
+# question mark after it (http://localhost:8080?email=joe@example.com). An entropy over 2.5 takes six different
+# characters or more: a shorter password is not found.
 [[rules]]
 id = "password-in-url"
 description = "A password inside an address"
-regex = '''(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@"'<>${}]{1,64}:([^\s@/"'<>${}]{6,128})@[\w.-]+'''
-secretGroup = 1
+keywords = ["://"]
+regex = '''://[^\s:/@"']*:([^\s@/"'<>${}]+)@'''
 entropy = 2.5
 [[rules.allowlists]]
-regexes = ['''^(?:postgres|password)$''']
+regexes = ['''^(?:postgres|password)$''', '''^\d+\?''']
 
-# A Wi-Fi password or another pre-shared key: between quotes after its name, or as NetworkManager writes it, psk=VALUE
-# without quotes, alone on its line.
+# A Wi-Fi password or another pre-shared key, of 8 to 64 characters. A value that starts with a $, a brace or an angle
+# bracket is a variable or a placeholder. The regex has three parts:
+# - between quotes, after a name that ends in psk, passphrase or wpa_pass, wpa_password or wpa_passwd, and after the size
+#   of a C array or a type, as above; it may hold spaces;
+# - without quotes and alone on its line, psk= as NetworkManager writes it, wpa_passphrase= and wpa_psk= as in
+#   hostapd.conf; it holds no space;
+# - the same, indented, only for a key of 64 hexadecimal digits, as the tool wpa_passphrase prints it.
 [[rules]]
 id = "wifi-or-shared-key"
 description = "A pre-shared key or passphrase given as text"
-regex = '''(?i)\b(?:[\w-]*psk|passphrase|wpa_?pass\w*)\b["']?\s*[:=]\s*["']([^"'\s${}<>]{8,63})["']|(?m-i:^psk=([^"'\s${}<>]{8,63})$)'''
-entropy = 2.5
+keywords = ["psk", "passphrase", "wpa_pass", "wpapass"]
+regex = '''(?i)(?:psk|passphrase|wpa_?pass(?:word|wd)?)\b["']?\s*(?:\[[^\]\n]*\]\s*)?(?:(?::[^=<\n]{0,40})?=|:)\s*(?:"([^"\s${}<>][^"\n]{7,63})"|'([^'\s${}<>][^'\n]{7,63})')|(?m-i:^(?:psk|wpa_psk|wpa_passphrase)=([^"'\s${}<>]{8,64})\r?$|^[ \t]+psk=([0-9a-f]{64})\r?$)'''
+entropy = 1.5
