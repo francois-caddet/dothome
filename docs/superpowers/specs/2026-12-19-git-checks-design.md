@@ -64,10 +64,12 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
   private key is refused, a certificate is accepted.
 - The three added rules:
   1. a key written as a list of 16 or more numbers, on one line or several, when the name it is given contains key, psk,
-     secret or passw: a Nix list, a YAML list (inline and with dashes), a Rust array. This is the form of the key that
-     leaked into tool output on 2026-12-10;
+     secret or passw: a Nix list, a YAML list (inline and with dashes), a Rust array, a C array such as
+     `key[16] = { ... }` (USER, 2026-12-19, during Task 1). This is the form of the key that leaked into tool output on
+     2026-12-10;
   2. a password inside an address, as in a database URL;
-  3. a pre-shared key or passphrase given as text, such as a Wi-Fi password.
+  3. a pre-shared key or passphrase given as text, such as a Wi-Fi password; between quotes it may hold spaces (USER,
+     2026-12-19, during Task 1).
 - **At commit**, each added or changed file is read whole, as staged, and only the findings that touch a line the commit
   changes are reported (CALL). Reading whole files catches a key whose numbers change while its name line does not, and
   leaves nothing for the repository's `.gitattributes` to hide.
