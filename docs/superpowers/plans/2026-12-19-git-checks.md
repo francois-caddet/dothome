@@ -108,7 +108,7 @@ Five things the design does not mention, each tested in the task named.
   - `staged_files() -> list[StagedFile]`: `path`, `content`, `changed` (the line numbers the commit changes).
   - `scan_folder(files: dict[str, bytes], allow_comment: bool) -> list[Finding]`, `allow_comment` false for messages.
   - `refuse(text)` and `could_not_run(reason)`, which end the program.
-- In the test set: `checks` (the package), and `broken.VARIANT` (the configuration file with a package whose gitleaks is a stand-in): `missing`, `errorStatus` (an error line, status 1), `errorLine` (an error line, status 0), `noReport` (the finding status, no report).
+- In the test set: `checks` (the package), and `broken.VARIANT` (the configuration file with a package whose gitleaks is a stand-in): `missing`, `errorStatus` (an error line, status 1), `errorLine` (an error line, status 0), `noReport` (the finding status, no report), `skippedFile` (status 0, fewer bytes scanned than written).
 
 **Decisions:**
 - The list of staged files comes from `git diff-index --cached --ita-invisible-in-index --raw -z`; without that option it holds files added with `git add -N`, which the commit does not. No name is read from a patch, where git quotes it even with `-z`. A file and its patch are matched by path, never by order, since a file that becomes a link is one entry and two parts: the patch is asked for by path, with `--literal-pathspecs`, and with both paths for a rename. Content comes from `git cat-file`, never from the working folder or through filters. Submodules, symbolic links, deletions and binary files are left out. Binary means a NUL byte in the first 8,000, read by the program itself, so no attribute or setting decides it.
@@ -117,6 +117,7 @@ Five things the design does not mention, each tested in the task named.
 - A finding is reported when one of its lines is changed; on line 0, when the commit adds or changes the file.
 - Every `.p12` and `.pfx` file, in any case, that `git diff-index --cached --ita-invisible-in-index -z --no-renames --name-only --diff-filter=d` lists is a finding of the rule `pkcs12-file` at line 0: binary, text, link or moved. While a merge is being finished, only when it is listed against every parent. gitleaks' own finding of that rule counts as the same one.
 - `scan_folder` writes each file under its own path in a subfolder of a private temporary folder, after one empty line that it takes off the line numbers again, and removes the folder at the end.
+- Reading a folder, gitleaks takes a file for an archive, and skips it without a word, when the last part of its path holds `.br`, `.gz`, `.zip`, `.tar` or another such mark anywhere, as `app.broker.yaml` does (found in Task 1's review; reading a history, it does not). Such a file is written under a name without the mark that keeps its extension where that is not the mark itself, since some default rules look at it, and its findings get the real path back. Whatever the names, the number of bytes gitleaks says it scanned must be the number written, `go.sum` left out: a difference is COULD NOT RUN.
 - gitleaks runs with dothome's configuration, `--redact=100`, a JSON report and the status 42 for findings. Accepted: status 0, no ` ERR ` or ` FTL ` line, a readable report. Findings: 42 and a report that names at least one. Anything else: COULD NOT RUN.
 - The message is read down to the first line that ends with ` ------------------------ >8 ------------------------`, whatever the comment mark before it. gitleaks gets `--ignore-gitleaks-allow` for it.
 
@@ -133,7 +134,7 @@ Five things the design does not mention, each tested in the task named.
   - `numbers-changed`: a list on several lines committed with `--no-verify`, then one number changed under the unchanged name, refused. `old-line`: another line of that file changed, accepted.
   - `allow`: `gitleaks:allow` on the line, and on a list's first line, accepted.
   - `attributes`: files marked `-diff` and `binary` in `.gitattributes`, `-diff` in `.git/info/attributes` and in a `core.attributesFile`, and `core.bigFileThreshold=10`, refused.
-  - `skipped-names`: a token in `package-lock.json`, in `yarn.lock`, in an `.svg` and below `node_modules/`, and a password in the address of a `resolved` line of `package-lock.json`, refused. Task 1's `go.sum`, accepted.
+  - `skipped-names`: a token in `package-lock.json`, in `yarn.lock`, in an `.svg`, below `node_modules/`, in `app.broker.yaml` and in a text file named `notes.zip`, and a password in the address of a `resolved` line of `package-lock.json`, refused. Task 1's `go.sum`, accepted.
   - `p12`: a binary `.p12`, one whose name has an accent, a binary `.PFX`, and another file renamed to `.p12`, refused; one deleted, one that a merged branch holds, and a tracked one changed but not staged, accepted.
   - `pem`: with a private key, refused; with only a certificate, accepted.
   - `own-config`: a `.gitleaks.toml` that allows everything, and a `.gitleaksignore` that names the finding, staged then untracked, change nothing: refused.
@@ -155,6 +156,7 @@ Five things the design does not mention, each tested in the task named.
   - Findings not limited to changed lines: `old-line`, `merge-conflict`, `not-files`. Only a finding's first line compared: `numbers-changed`.
   - The working folder read: `partial`. No `--text`: `attributes`. Binary files not left out: `large`. The default list of names left in, as in Task 1: `skipped-names`. No check of names, then no `--cached` in it, then no `-z`: `p12`. Nothing checked before the first commit: `token`. No `--config`, with the files at the root of the scanned folder: `own-config`.
   - The cut line ignored, then the added empty line left out: `message`.
+  - Files with an archive's mark written under their own names: `skipped-names`. The number of bytes not compared: `broken`, `skippedFile`.
   - Error lines ignored: `broken`, `errorLine`. gitleaks' report printed, without `--redact`: `token`.
 - [ ] **Step 5: Run Task 1's tests again, commit** (`feat(git-checks): refuse a secret at commit`). **Review.**
 
