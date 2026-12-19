@@ -1,0 +1,165 @@
+# Git checks: no secret, formatted Nix files, conventional titles
+
+Design, 2026-12-19. Decisions marked USER are the user's; those marked CALL are the author's, open to correction.
+
+## Intent
+
+Git itself refuses a commit that contains a secret, has unformatted Nix files, or has a title outside Conventional
+Commits. A leak "must never be committed" (USER, 2026-12-15); today only a scan run by hand before a push stands in the
+way. The two other rules should hold without anyone having to remember them.
+
+## Goals
+
+1. Secrets are checked in every repository of the user's account, with nothing to set up in a repository (USER).
+2. Formatting and titles are checked only in repositories that ask for it, dothome first (USER).
+3. A repository's own hooks keep working, unchanged.
+4. Every refusal can be read by ear: short plain sentences, no colour, no box, no banner. It says what is wrong, where,
+   and what to do next. It never shows the secret.
+
+## Non-goals
+
+- Stopping someone who wants to skip the checks: `git commit --no-verify` exists.
+- Cleaning secrets out of commits that already exist.
+- Checks for people who do not use dothome. A project that gets other contributors can add git-hooks.nix later; its hooks
+  run beside these.
+- A rule on titles in the global CLAUDE.md: later, when the user says so (USER).
+
+## What would make it a failure
+
+- A check that cannot run and stays silent. It must refuse and say COULD NOT RUN.
+- False alarms frequent enough that the user turns it off.
+- A repository that loses its own hooks, such as the git-lfs hooks of `llms/supertonic`.
+
+## Approaches
+
+1. **Hooks in git's own configuration, installed by home-manager. Chosen (USER, "Ok for now").** Git 2.54 and later run
+   hooks declared as `hook.NAME.event` and `hook.NAME.command`, in addition to the repository's own. Trades off: an older
+   git ignores them without a word.
+2. **A global `core.hooksPath`.** Works with older versions. Git then ignores every repository's `.git/hooks` unless ours
+   call them, and the repositories that set their own `core.hooksPath` (`bcbl`, `mcus/alif-b1`) escape the checks.
+3. **git-hooks.nix in each repository.** The checks travel with the project. It needs a development shell in each one,
+   entered once per clone; a new or forgotten repository has no secret check.
+
+## What happens, and when
+
+1. **Commit or amend** (`pre-commit`): secrets in the staged content; formatting, if asked for.
+2. **Commit, amend or merge** (`commit-msg`): secrets in the message; title, if asked for.
+3. **Push** (`pre-push`): secrets in the content and the messages of every commit about to be published.
+
+A cherry-pick, a revert or a rebase that meets no conflict runs none of the commit events (measured), and neither does
+`--no-verify`. The check at push is what catches those.
+
+### Secrets
+
+- Tool: gitleaks, with its default rules and three more (CALL, after a comparison with trufflehog that the user asked
+  about; see Measured). It never contacts another service. trufflehog, which by default tries each candidate with the service it seems to belong to, stays
+  a tool to run by hand, to learn whether a leaked key still works.
+- The three added rules:
+  1. a key written as a list of 16 or more numbers, on one line or several, when the name it is given contains key, psk,
+     secret or passw: a Nix list, a YAML list (inline and with dashes), a Rust array. This is the form of the key that
+     leaked into tool output on 2026-12-10;
+  2. a password inside an address, as in a database URL;
+  3. a pre-shared key or passphrase given as text, such as a Wi-Fi password.
+- **At commit**, each added or changed file is read whole, as staged, and only the findings that touch a line the commit
+  changes are reported (CALL). Reading whole files catches a key whose numbers change while its name line does not, and
+  leaves nothing for the repository's `.gitattributes` to hide.
+- **At push**, the commits checked are those that no branch known from a remote already has. For a repository with no
+  remote yet, that is its whole history. Content added by the merge itself is checked too, and `.gitattributes` must not be
+  able to hide a file (measured: `--remerge-diff` and `--text` do this). A branch deletion checks nothing.
+- The message is checked whole, lines starting with `#` included, down to the cut line under which `git commit -v` puts the
+  diff.
+- The configuration is always dothome's, never a `.gitleaks.toml` found in the repository: a project must not be able to
+  weaken the check (CALL).
+- Exceptions (CALL), only two forms, both committed and so visible:
+  1. the comment `gitleaks:allow` on the line, or on the first line of a list of numbers;
+  2. for a commit that already exists, its fingerprint, which names the commit, the file, the rule and the line, in
+     `.gitleaksignore`. It is read from the last commit, never from the working folder. An entry without a commit is
+     ignored: it would exempt whatever is later written on that line. The refusal at push prints the fingerprint.
+  A message has no exception: it is reworded.
+- A repository where the check makes no sense: `git config hook.NAME.enabled false` in that repository. The refusal does
+  not suggest it.
+
+### Formatting
+
+- `nixfmt --check` on the staged content of each added or changed `.nix` file, not on the file in the working folder: a
+  partial commit is judged on what it commits.
+- The refusal names the files and says to run `nix fmt`, then to stage them again. The hook changes no file (CALL).
+
+### Titles
+
+- Conventional Commits 1.0.0, checked by the tool `committed`. Types: build, chore, ci, docs, feat, fix, perf, refactor,
+  revert, style, test. `scripts`, used 42 times in dothome, becomes a scope: `feat(scripts): ...` (CALL, told to the user
+  on 2026-12-19). No rule on length, capitals or mood (CALL).
+- Titles git writes itself are accepted: `Merge ...`, `Revert "..."`, `Reapply "..."`, `fixup!`, `squash!` and `amend!`
+  (CALL). The text `merge --squash` proposes is not a title and is refused.
+- Titles are checked when a commit is made, not at push, and not while a cherry-pick, a revert or a rebase is under way
+  (CALL): commits that already exist are left alone. A title reworded during a rebase is therefore not checked.
+
+### Asking for a check
+
+- A file named `.git-checks` at the top of the repository, committed, one check per line: `formatting`, `titles`. Empty
+  lines and lines starting with `#` are ignored.
+- It is read from the staged content, so that the commit that adds it is already checked.
+- An unknown word refuses the commit and names the word: a typing mistake must not turn a check off.
+- It can only add checks. Nothing in it can turn off the secret check.
+- dothome gets one with both words.
+
+## Where it lives
+
+- A module of its own, in `homeModules.fcaddet`, so that fcaddet and f_caddet, on NixOS or not, both get it (CALL).
+- It declares the hooks through home-manager's `programs.git`, which also installs a recent git. `~/.gitconfig`, which
+  home-manager does not manage (name, email, git-lfs), stays as it is: git reads both files. `~/.config/git/ignore` is the
+  user's file too, so `programs.git.ignores` stays unset.
+- The module refuses to evaluate when the git it installs is older than 2.54.
+- Every program the hooks run comes from the Nix store by its full path, the `git` that gitleaks looks for on its PATH
+  included.
+- gitleaks can fail without saying so: on a wrong range it prints "no leaks found" and exits 0, and without git it exits
+  1, its usual code for a finding (measured). A finding therefore gets an exit code of its own, and any error line or any
+  other code is COULD NOT RUN.
+- A hook's name must not be the name of a git event: git then stops with an error (measured).
+
+## Measured on 2026-12-19
+
+- Git 2.56.1 runs a hook from the global configuration beside a hook in `.git/hooks` and beside one in a local
+  `core.hooksPath`. At push, each receives the list of commits. A failure of one does not stop the others from running, and
+  the push is refused.
+- gitleaks 8.30.1 with trial versions of the three rules, on every commit the user made in 2026 on any branch (`--all`,
+  by author, 25 repositories under `~/Devel`, 4,140 commits, content and messages): 3 findings, all false. Two are in
+  `mcus/alif-b1`, `tools/ahi-probe/src/main.rs`, test patterns of numbers counting up by one in variables named KEY; one is
+  in `llms/tts/burn-tts`, an old `CLAUDE.md`, a sentence about "Key settings". `alif-b1` has no remote: its first push
+  will be refused until its two fingerprints are recorded.
+- 90 secrets made up for the test, five each of 18 common kinds: gitleaks with its default rules caught 74, trufflehog
+  3.100.1 without its online test 55, gitleaks with the three rules 89. The rules were written after seeing what was missed,
+  so 89 flatters them. trufflehog knows services that were not among the 18 kinds. On the user's commits it raised one
+  finding, false, in `burn-tts`.
+- About 20 ms for each gitleaks run and for nixfmt, 2 ms for `committed`.
+
+## Limits, stated
+
+- A git older than 2.54, for example from a project's development shell, runs none of this and says nothing.
+- gitleaks does not see short random values without a telling name, author names and addresses, file names, or the inside
+  of a file that holds a NUL byte, which it takes for a binary file.
+- At push only added lines are read, so a list of numbers changed under an unchanged name, in a commit that skipped the
+  first check, is not seen.
+- The hooks use the nixfmt of the installed configuration. If a repository locks another version, `nix flake check` and the
+  hook can disagree until both are updated.
+
+## How it is proven
+
+- A test in `scripts/`, in throwaway repositories with their own HOME, in the repository's usual form: PASS, FAIL or COULD
+  NOT RUN.
+- Each check is seen refusing a planted defect and accepting a clean commit, through a real `git commit` or `git push`.
+  Planted secrets are made up when the test runs and never written in this repository.
+- Covered at least: a secret in a file, in a message, in a commit made with `--no-verify` then pushed, in a cherry-picked
+  commit, in a merge commit; a secret in a file that `.gitattributes` hides; new numbers under an unchanged name; an
+  untracked `.gitleaksignore`; a first push to a new remote; a partial commit of a file whose other part is unformatted; a
+  cherry-pick finished after a conflict; a wrong word in `.git-checks`;
+  a repository without `.git-checks`; a repository with its own hook in `.git/hooks` and one with its own `core.hooksPath`;
+  a tool that cannot run; a refusal that does not contain the secret.
+- The secret check is replayed on the same commits before it is installed, chosen by the same rule: no finding beyond the
+  three above.
+
+## Left to the builder
+
+The number of scripts and their language, the hooks' names, the exact text of the three rules, how messages are handed to
+gitleaks at push, and the exact wording of the refusals within goal 4.
