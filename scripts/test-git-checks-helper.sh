@@ -4,6 +4,7 @@
 # status wanted, and prints the text wanted.
 # - ended-in-...: an ok or a wrong in a subshell, a pipeline or a substitution, where it would be lost, is COULD NOT RUN;
 # - named-twice: so is a name that is twice in CASES, which would count for two cases;
+# - environment: g gives git what GC_ENV holds and nothing else that it does not name;
 # - value-..., list-...: no_value refuses a text that holds a value, a part of one, or a list of numbers in any form;
 # - ear-...: by_ear wants each fingerprint whole, and takes an accent in it, nowhere else;
 # - letters: made-up values spell none of the words that gitleaks takes for an example, but for one letter repeated.
@@ -47,6 +48,14 @@ try ended-in-pipeline 2 "$misplaced" \
 try ended-in-substitution 2 "$misplaced" 'CASES=(a b); text=$(wrong a reason) || true; ok a; ok b; gc_end good'
 try ended-in-pipeline-ok 2 "$misplaced" 'CASES=(a b); echo x | ok a; ok b; gc_end good'
 try ended-in-place 0 "PASS: good (2 cases)" 'CASES=(a b); ok a; ok b; gc_end good'
+# Here env stands for git, which takes -C too, and printenv for its command.
+try environment 0 "PASS: as wanted" 'export GIT_DIR=/outside; _gc_bash=/bash GC_HOME=/home GC_GIT=$(command -v env)
+shown() { g "$WORK" "$(command -v printenv)" | LC_ALL=C sort; }
+GC_ENV=(VAR_ONE="a b" VAR_TWO=); with=$(shown); GC_ENV=(); without=$(shown)
+always=$(printf "%s\n" GIT_CONFIG_NOSYSTEM=1 HOME=/home PATH=/bash TMPDIR="$WORK/hooks-tmp")
+if [ "$without" != "$always" ]; then fail "without GC_ENV"; fi
+if [ "$with" != "$always"$'"'\nVAR_ONE=a b\nVAR_TWO='"' ]; then fail "with GC_ENV"; fi
+pass "as wanted"'
 try named-twice 2 "CASES names a case twice: a" 'CASES=(a b a); gc_setup; ok a; ok b; gc_end good'
 
 # accepted NAME CHECK PRINT, and refused NAME REASON CHECK PRINT: what CHECK says of the text that PRINT prints.

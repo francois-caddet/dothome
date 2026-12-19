@@ -3,7 +3,27 @@
 #   config.NAME         the ~/.config/git/config that homeConfigurations.NAME installs, null when it installs none
 #   withSetting         the same file for fcaddet with one git setting added, git-checks-test.marker
 #   git                 the git that fcaddet installs, null when it installs none
-#   gitleaks, rules     gitleaks, and the configuration it is given
+#   checks              the package of the hooks that fcaddet declares, null when it declares none
+#   gitleaks, rules     the gitleaks that this package runs, and the configuration it gives it, null without it
+#   broken.VARIANT      config.fcaddet with a package where one tool is a stand-in. Each passes the work on to the real
+#                       tool and spoils one thing of it, so that only the guard against this one thing can see it:
+#                         missing        there is no gitleaks
+#                         errorStatus    gitleaks writes an error line and ends with status 1
+#                         otherStatus    it ends with status 3, with no error line
+#                         errorLine      it writes an error line and ends with status 0
+#                         fatalLine      the same with a fatal line
+#                         noReport       it ends with the status for findings and gives no report
+#                         emptyReport    it ends with that status and its report names no finding
+#                         cutReport      it ends with status 0 and its report cannot be read
+#                         silentFinding  it ends with status 0 and its report names a finding
+#                         skippedFile    it ends with status 0 and says that it read fewer bytes
+#                         noCount        it ends with status 0 and does not say how much it read
+#                         git            one call of git ends with status 128 after its work: the one whose number is
+#                                        in GIT_CHECKS_TEST_FAIL, counted in the file GIT_CHECKS_TEST_COUNT
+#                         emptyPatch     git diff prints nothing
+#                         doublePatch    git diff prints its patch twice
+#                         cutContent     git cat-file stops after 70 bytes
+#                         oddMode        git diff-index gives each file a mode that git does not use
 #   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
 #                       one of ours; missesToken, where the rule for the token the build plants skips two of its files
@@ -14,7 +34,7 @@
 let
   dothome = builtins.getFlake "git+file://${repo}";
   pkgs = dothome.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
-  inherit (pkgs) lib gitleaks;
+  inherit (pkgs) lib;
   homes = { inherit (dothome.homeConfigurations) fcaddet f_caddet; };
   gitConfigOf = home: home.config.xdg.configFile."git/config".source or null;
   fcaddetWith = module: homes.fcaddet.extendModules { modules = [ module ]; };
@@ -29,9 +49,84 @@ let
     else
       null;
 
-  defaults = "${gitleaks.src}/config/gitleaks.toml";
+  checks = homes.fcaddet.config.fcaddet.gitChecks.package or null;
+  gitleaks = if checks == null then null else checks.gitleaks;
+  rules = if checks == null then null else checks.rules;
+  broken =
+    let
+      with_ =
+        variant: args:
+        pkgs.runCommand "gitconfig-${variant}" { } ''
+          substitute ${config.fcaddet} $out --replace-fail ${checks} ${
+            checks.override (_: { inherit rules; } // args)
+          }
+        '';
+      tools = lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.gnused
+      ];
+      # What each stand-in runs after the real gitleaks, whose status, report and lines are in $status, report and log.
+      gitleaksThat =
+        variant: body:
+        with_ variant {
+          gitleaks = pkgs.writeShellScriptBin "gitleaks" ''
+            PATH=${tools}
+            folder=$(mktemp -d -p .)
+            status=0
+            ${lib.getExe gitleaks} "$@" >"$folder/report" 2>"$folder/log" || status=$?
+            ${body}
+            cat "$folder/log" >&2
+            cat "$folder/report"
+            rm -r "$folder"
+            exit "$status"
+          '';
+        };
+      # What each stand-in of git does before it becomes the real git, $real.
+      gitThat =
+        variant: body:
+        with_ variant {
+          git = pkgs.writeShellScriptBin "git" ''
+            PATH=${tools}
+            real=${lib.getExe git}
+            ${body}
+            exec "$real" "$@"
+          '';
+        };
+    in
+    {
+      missing = with_ "missing" { gitleaks = pkgs.runCommand "no-gitleaks" { } "mkdir $out"; };
+    }
+    // lib.mapAttrs gitThat {
+      git = ''
+        count=$(($(<"$GIT_CHECKS_TEST_COUNT") + 1))
+        echo "$count" >"$GIT_CHECKS_TEST_COUNT"
+        status=0
+        "$real" "$@" || status=$?
+        if [ "$count" = "$GIT_CHECKS_TEST_FAIL" ]; then exit 128; fi
+        exit "$status"
+      '';
+      emptyPatch = ''if [ "$1" = diff ]; then "$real" "$@" >/dev/null; exit; fi'';
+      doublePatch = ''if [ "$1" = diff ]; then "$real" "$@"; fi'';
+      cutContent = ''if [ "$1" = cat-file ]; then exec head -c 70 < <("$real" "$@"); fi'';
+      oddMode = ''if [ "$1" = diff-index ]; then "$real" "$@" | sed -z 's/ 100644 / 100600 /'; exit 0; fi'';
+    }
+    // lib.mapAttrs gitleaksThat {
+      errorStatus = ''echo "8:00PM ERR planted" >>"$folder/log"; status=1'';
+      otherStatus = "status=3";
+      errorLine = ''echo "8:00PM ERR planted" >>"$folder/log"'';
+      fatalLine = ''echo "8:00PM FTL planted" >>"$folder/log"'';
+      noReport = ''echo -n >"$folder/report"; status=42'';
+      emptyReport = "status=42";
+      cutReport = ''echo "[" >"$folder/report"'';
+      silentFinding = ''
+        echo '[{"RuleID": "planted", "File": "scan/0/planted", "StartLine": 2, "EndLine": 2}]' >"$folder/report"
+      '';
+      skippedFile = ''sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"'';
+      noCount = ''sed -i /scanned/d "$folder/log"'';
+    };
+
+  defaults = "${pkgs.gitleaks.src}/config/gitleaks.toml";
   configure = pkgs.callPackage (/. + "${repo}/git-checks/gitleaks-config.nix");
-  rules = configure { };
   nameOfOurs = (builtins.head (lib.importTOML (/. + "${repo}/git-checks/rules.toml")).rules).id;
   badDefaults = {
     noList = configure {
@@ -75,9 +170,11 @@ in
     config
     withSetting
     git
+    checks
     gitleaks
     rules
     badDefaults
+    broken
     plants
     ;
   all = lib.filter (x: x != null) (
@@ -89,6 +186,7 @@ in
       rules
       pkgs.bash
     ]
+    ++ lib.optionals (checks != null) (lib.attrValues broken)
   );
   index =
     let
@@ -98,8 +196,9 @@ in
       config = lib.mapAttrs (_: pathOf) config;
       withSetting = pathOf withSetting;
       git = if git == null then null else lib.getExe git;
-      gitleaks = lib.getExe gitleaks;
-      rules = "${rules}";
+      gitleaks = if gitleaks == null then null else lib.getExe gitleaks;
+      rules = pathOf rules;
+      broken = if checks == null then null else lib.mapAttrs (_: pathOf) broken;
       bash = "${pkgs.bash}/bin";
       inHome = lib.mapAttrs (
         _: home: map (file: file.target) (lib.attrValues home.config.home.file)

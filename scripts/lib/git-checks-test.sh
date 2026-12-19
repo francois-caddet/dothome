@@ -64,9 +64,10 @@ gc_index() { jq -r "$1 // empty" "$WORK/index.json" || could_not_run "cannot rea
 
 # gc_setup builds the test set and the test HOME, and sets:
 #   GC_GIT, GC_CONFIG          the git and the git configuration file that fcaddet installs; empty when it has none
-#   GC_GITLEAKS, GC_RULES      gitleaks, and its configuration
+#   GC_GITLEAKS, GC_RULES      the gitleaks that its hooks run, and their configuration; empty when it has no hooks
 #   GC_HOME                    the HOME that g uses; empty when fcaddet has no git configuration file
-# To run g with another HOME: GC_HOME=$(new_home NAME CONFIGURATION) once, or GC_HOME=FOLDER before one g.
+# To run g with another HOME: GC_HOME=$(new_home NAME CONFIGURATION) once, or GC_HOME=FOLDER before one g. To run it
+# with more in its environment: GC_ENV=(NAME=VALUE ...), and GC_ENV=() after it.
 gc_setup() {
   local twice
   twice=$(printf '%s\n' "${CASES[@]}" | sort | uniq -d | paste -sd ' ') || could_not_run "cannot read the names in CASES"
@@ -85,9 +86,9 @@ gc_setup() {
   GC_GITLEAKS=$(gc_index .gitleaks)
   GC_RULES=$(gc_index .rules)
   _gc_bash=$(gc_index .bash)
-  { [ -x "$GC_GITLEAKS" ] && [ -s "$GC_RULES" ] && [ -x "$_gc_bash/bash" ]; } \
-    || could_not_run "gitleaks, its configuration or bash is not where the index says"
-  GC_HOME=""
+  [ -x "$_gc_bash/bash" ] || could_not_run "bash is not where the index says"
+  mkdir "$WORK/hooks-tmp" || could_not_run "cannot make the temporary folder of the hooks"
+  GC_HOME="" GC_ENV=()
   if [ -n "$GC_CONFIG" ]; then GC_HOME=$(new_home declared "$GC_CONFIG"); fi
 }
 # new_home NAME CONFIGURATION: makes a HOME with that git configuration file and a .gitconfig, which holds a name and an
@@ -101,12 +102,13 @@ new_home() {
   echo "$home"
 }
 # g REPO ARGUMENT...: the installed git, in REPO, with nothing in its environment but GC_HOME as HOME, only bash's folder
-# on PATH, and no system configuration.
+# on PATH, no system configuration, and $WORK/hooks-tmp as the temporary folder of the hooks.
 g() {
   local repo=$1
   shift
   { [ -n "$GC_GIT" ] && [ -n "$GC_HOME" ]; } || could_not_run "g: fcaddet installs no git, or there is no test HOME"
-  env -i HOME="$GC_HOME" PATH="$_gc_bash" GIT_CONFIG_NOSYSTEM=1 "$GC_GIT" -C "$repo" "$@"
+  env -i HOME="$GC_HOME" PATH="$_gc_bash" GIT_CONFIG_NOSYSTEM=1 TMPDIR="$WORK/hooks-tmp" "${GC_ENV[@]}" \
+    "$GC_GIT" -C "$repo" "$@"
 }
 # new_repo NAME: makes an empty repository, on the branch main. Prints its path.
 new_repo() {

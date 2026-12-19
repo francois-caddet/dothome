@@ -30,6 +30,8 @@ CASES=(
   none-psk-repeated
 )
 gc_setup
+{ [ -x "$GC_GITLEAKS" ] && [ -s "$GC_RULES" ]; } \
+  || could_not_run "fcaddet has no git-checks, whose gitleaks and configuration this test reads"
 
 # scan CASE FILE: gitleaks reads the text on stdin as FILE, the one file of a new folder, from inside that folder. Sets
 # FOUND to its findings, one "RULE at line LINE" each, joined with ", ", and READ to yes when gitleaks read the whole
