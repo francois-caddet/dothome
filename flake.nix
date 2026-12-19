@@ -47,6 +47,7 @@
               inputs.nixvim.homeModules.nixvim
               ./nvim.nix
               ./screen-reader.nix
+              ./git-checks.nix
               (flake-parts.lib.importApply ./claude-code.nix { inherit inputs; })
             ];
           };

@@ -1,0 +1,35 @@
+# What dothome adds to gitleaks' default configuration. gitleaks-config.nix reads this file: it takes the names never
+# read and the rules, nothing else. The names of the rules are part of every recorded exception (a fingerprint), so they
+# must not change. gitleaks reads each regex as Go does: no look-ahead and no back-reference.
+
+# The file names gitleaks never reads, in place of its own list of lock files, images, node_modules and others, where a
+# secret can be too. go.sum holds only checksums, which the default rules take for keys.
+[allowlist]
+paths = ['''(?:^|/)go\.sum$''']
+
+# A name that contains key, psk, secret or passw, given a list of 16 numbers or more: between brackets (Nix, Rust, JSON,
+# inline YAML), or with one dash line per number (YAML). A comment may follow the opening of the list. The finding is at
+# the line of the name, and a comment gitleaks:allow on that line counts.
+[[rules]]
+id = "key-as-number-list"
+description = "A key written as a list of 16 or more numbers"
+regex = '''(?i)[\w.-]*(?:key|psk|secret|passw)[\w.-]*["']?\s*(?::[^=\n]{0,40})?[=:]\s*(?:&|new\s+)?(?:[\[({]\s*(?:(?:#|//)[^\n]*\n\s*)?((?:(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?(?:\s*,\s*|\s+)){15,}(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?)|(?:#[^\n]*\n)?((?:\n?[ \t]*-[ \t]+(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?[ \t]*\n){15,}[ \t]*-[ \t]+(?:0x[0-9a-f]{1,2}|\d{1,3})(?:u8)?))'''
+
+# The password of scheme://name:password@host. A variable or a placeholder in its place ($, braces or angle brackets)
+# is no secret, nor are the two words that stand for one in examples and local test databases.
+[[rules]]
+id = "password-in-url"
+description = "A password inside an address"
+regex = '''(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@"'<>${}]{1,64}:([^\s@/"'<>${}]{6,128})@[\w.-]+'''
+secretGroup = 1
+entropy = 2.5
+[[rules.allowlists]]
+regexes = ['''^(?:postgres|password)$''']
+
+# A Wi-Fi password or another pre-shared key: between quotes after its name, or as NetworkManager writes it, psk=VALUE
+# without quotes, alone on its line.
+[[rules]]
+id = "wifi-or-shared-key"
+description = "A pre-shared key or passphrase given as text"
+regex = '''(?i)\b(?:[\w-]*psk|passphrase|wpa_?pass\w*)\b["']?\s*[:=]\s*["']([^"'\s${}<>]{8,63})["']|(?m-i:^psk=([^"'\s${}<>]{8,63})$)'''
+entropy = 2.5
