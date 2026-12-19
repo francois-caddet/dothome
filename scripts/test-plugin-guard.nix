@@ -24,7 +24,11 @@ let
   # A plugin dothome declares, other than plugin-guard, derived so that this file names none of them.
   first = builtins.head (lib.remove "plugin-guard" names);
   # plugin-guard as declared, with its own derivation's arguments changed.
-  withArgs = args: guard.override (old: { src = old.src.override args; });
+  withArgs =
+    args:
+    guard.override (old: {
+      src = old.src.override args;
+    });
   stand-in =
     case: body:
     pkgs.writeShellScript "planted-claude-${case}" ''
@@ -39,32 +43,54 @@ let
     enabled = true;
     installPath = "/planted/home/.claude/skills/${n}";
   };
-  rust = scope: extra: {
-    id = "rust-analyzer-lsp@claude-plugins-official";
-    version = "1.0.0";
-    inherit scope;
-    enabled = true;
-    installPath = "/planted/cache/rust-analyzer-lsp";
-  } // extra;
+  rust =
+    scope: extra:
+    {
+      id = "rust-analyzer-lsp@claude-plugins-official";
+      version = "1.0.0";
+      inherit scope;
+      enabled = true;
+      installPath = "/planted/cache/rust-analyzer-lsp";
+    }
+    // extra;
   allowed = [
     (rust "user" { })
     (rust "project" { projectPath = "/planted/project-1"; })
     (rust "project" { projectPath = "/planted/project-2"; })
     (rust "local" { projectPath = "/planted/project-3"; })
-    { id = "cc-plugin-you-should-know@builtin"; version = "unknown"; scope = "user"; enabled = true; }
-    { id = "anthropic-skills@synced"; version = "1.0.0"; scope = "synced"; enabled = true; installPath = "/planted/synced"; }
+    {
+      id = "cc-plugin-you-should-know@builtin";
+      version = "unknown";
+      scope = "user";
+      enabled = true;
+    }
+    {
+      id = "anthropic-skills@synced";
+      version = "1.0.0";
+      scope = "synced";
+      enabled = true;
+      installPath = "/planted/synced";
+    }
   ];
   clean = map own names ++ allowed;
   # The rows without the first plugin's own row.
   others = map own (lib.remove first names) ++ allowed;
-  market = id: scope: enabled: { inherit id scope enabled; version = "1.0.0"; installPath = "/planted/cache/x"; };
+  market = id: scope: enabled: {
+    inherit id scope enabled;
+    version = "1.0.0";
+    installPath = "/planted/cache/x";
+  };
   prefix = "plugin-guard: Claude Code lists a plugin outside dothome's decision 8 check, or one of dothome's plugins is not loaded: ";
   suffix = ". The same lines: dothome's scripts/check-plugin-list.sh steady.";
   # A case with a list: the lines of rows.jq it must give, sorted as rows.jq sorts them (by code point).
   listCase = rows: lines: {
     inherit rows;
     lines = lib.sort lib.lessThan lines;
-    message = if lines == [ ] then null else prefix + lib.concatStringsSep "; " (lib.sort lib.lessThan lines) + suffix;
+    message =
+      if lines == [ ] then
+        null
+      else
+        prefix + lib.concatStringsSep "; " (lib.sort lib.lessThan lines) + suffix;
     steady = if lines == [ ] then "pass" else "fail";
   };
   cannot = "plugin-guard: could not run: ";
@@ -75,23 +101,49 @@ let
       "${first}@claude-plugins-official (user scope): a marketplace plugin outside decision 8's check"
     ];
     # Listed in two projects: two rows, one line (rows.jq gives each line once).
-    otherMarketplace = listCase (clean ++ [
-      (market "planted@planted-marketplace" "project" false // { projectPath = "/planted/p"; })
-      (market "planted@planted-marketplace" "project" false // { projectPath = "/planted/q"; })
-    ]) [
-      "planted@planted-marketplace (project scope): a marketplace plugin outside decision 8's check"
+    otherMarketplace =
+      listCase
+        (
+          clean
+          ++ [
+            (market "planted@planted-marketplace" "project" false // { projectPath = "/planted/p"; })
+            (market "planted@planted-marketplace" "project" false // { projectPath = "/planted/q"; })
+          ]
+        )
+        [
+          "planted@planted-marketplace (project scope): a marketplace plugin outside decision 8's check"
+        ];
+    rustElsewhere =
+      listCase (clean ++ [ (market "rust-analyzer-lsp@planted-marketplace" "user" true) ])
+        [
+          "rust-analyzer-lsp@planted-marketplace (user scope): a marketplace plugin outside decision 8's check"
+        ];
+    hidden =
+      listCase
+        (
+          others
+          ++ [
+            (
+              own first
+              // {
+                enabled = false;
+                errors = [ "Not loaded: planted" ];
+              }
+            )
+          ]
+        )
+        [
+          "${first}@skills-dir: not loaded"
+        ];
+    disabled = listCase (others ++ [ (own first // { enabled = false; }) ]) [
+      "${first}@skills-dir: disabled"
     ];
-    rustElsewhere = listCase (clean ++ [ (market "rust-analyzer-lsp@planted-marketplace" "user" true) ]) [
-      "rust-analyzer-lsp@planted-marketplace (user scope): a marketplace plugin outside decision 8's check"
-    ];
-    hidden = listCase (others ++ [ (own first // { enabled = false; errors = [ "Not loaded: planted" ]; }) ]) [
-      "${first}@skills-dir: not loaded"
-    ];
-    disabled = listCase (others ++ [ (own first // { enabled = false; }) ]) [ "${first}@skills-dir: disabled" ];
     withError = listCase (others ++ [ (own first // { errors = [ "planted" ]; }) ]) [
       "${first}@skills-dir: enabled, with an error"
     ];
-    missing = listCase (lib.filter (r: r.id != "plugin-guard@skills-dir") clean) [ "plugin-guard@skills-dir: not listed" ];
+    missing = listCase (lib.filter (r: r.id != "plugin-guard@skills-dir") clean) [
+      "plugin-guard@skills-dir: not listed"
+    ];
     twice = listCase (clean ++ [ (own first) ]) [ "${first}@skills-dir: listed 2 times at user scope" ];
     projectCopy = listCase (clean ++ [ (own first // { scope = "project"; }) ]) [
       "${first}@skills-dir (project scope): a second copy of one of dothome's plugins"
@@ -99,12 +151,41 @@ let
     undeclared = listCase (clean ++ [ (own "planted") ]) [
       "planted@skills-dir (user scope): a skills-directory plugin dothome does not declare"
     ];
-    inline = listCase (clean ++ [ { id = "planted@inline"; version = "1.0.0"; scope = "session"; enabled = true; installPath = "/planted"; } ]) [
-      "planted@inline (session scope): a plugin of --plugin-dir or --plugin-url"
-    ];
-    noSource = listCase (clean ++ [ { id = "inline[planted]"; version = "unknown"; scope = "session"; enabled = false; installPath = ""; errors = [ "planted" ]; } ]) [
-      "inline[planted] (session scope): a row whose id names no source"
-    ];
+    inline =
+      listCase
+        (
+          clean
+          ++ [
+            {
+              id = "planted@inline";
+              version = "1.0.0";
+              scope = "session";
+              enabled = true;
+              installPath = "/planted";
+            }
+          ]
+        )
+        [
+          "planted@inline (session scope): a plugin of --plugin-dir or --plugin-url"
+        ];
+    noSource =
+      listCase
+        (
+          clean
+          ++ [
+            {
+              id = "inline[planted]";
+              version = "unknown";
+              scope = "session";
+              enabled = false;
+              installPath = "";
+              errors = [ "planted" ];
+            }
+          ]
+        )
+        [
+          "inline[planted] (session scope): a row whose id names no source"
+        ];
     # 2000 problems: a message of over 128 KiB, an argument jq could not start with. The hook gives its text to jq on
     # jq's input and prints it whole. The assert keeps the case at that size: below it, the index does not evaluate.
     manyRows =
@@ -114,25 +195,45 @@ let
           map (id: "${id} (user scope): a marketplace plugin outside decision 8's check") ids
         );
       in
-      assert lib.assertMsg (builtins.stringLength c.message >= 131072) "manyRows: its message is under 128 KiB";
+      assert lib.assertMsg (
+        builtins.stringLength c.message >= 131072
+      ) "manyRows: its message is under 128 KiB";
       c;
     # Text a warning must not carry: an error, paths, a project and an MCP server of a listed plugin.
-    leak = listCase (clean ++ [
-      (market "planted@planted-marketplace" "project" true // {
-        projectPath = "/PLANTED-SECRET/project";
-        installPath = "/PLANTED-SECRET/install";
-        errors = [ "PLANTED-SECRET in an error" ];
-        mcpServers.PLANTED-SECRET = { };
-      })
-    ]) [ "planted@planted-marketplace (project scope): a marketplace plugin outside decision 8's check" ];
-    two = listCase (lib.filter (r: r.id != "plugin-guard@skills-dir") clean ++ [ (market "${first}@claude-plugins-official" "user" true) ]) [
-      "${first}@claude-plugins-official (user scope): a marketplace plugin outside decision 8's check"
-      "plugin-guard@skills-dir: not listed"
-    ];
+    leak =
+      listCase
+        (
+          clean
+          ++ [
+            (
+              market "planted@planted-marketplace" "project" true
+              // {
+                projectPath = "/PLANTED-SECRET/project";
+                installPath = "/PLANTED-SECRET/install";
+                errors = [ "PLANTED-SECRET in an error" ];
+                mcpServers.PLANTED-SECRET = { };
+              }
+            )
+          ]
+        )
+        [ "planted@planted-marketplace (project scope): a marketplace plugin outside decision 8's check" ];
+    two =
+      listCase
+        (
+          lib.filter (r: r.id != "plugin-guard@skills-dir") clean
+          ++ [ (market "${first}@claude-plugins-official" "user" true) ]
+        )
+        [
+          "${first}@claude-plugins-official (user scope): a marketplace plugin outside decision 8's check"
+          "plugin-guard@skills-dir: not listed"
+        ];
     # The cases where the hook cannot check; steady says COULD NOT RUN, except for `slow` (steady has no time limit).
     fails = {
       body = ''echo "PLANTED-SECRET on stderr" >&2; exit 3'';
-      message = cannot + "`claude plugin list --json` ended with status 3 (124 or 137 when it took over ${toString guard.limit} s)" + noCheck;
+      message =
+        cannot
+        + "`claude plugin list --json` ended with status 3 (124 or 137 when it took over ${toString guard.limit} s)"
+        + noCheck;
       steady = "could-not-run";
     };
     empty = {
@@ -168,7 +269,10 @@ let
       {
         body = "trap '' TERM; ${pkgs.coreutils}/bin/sleep ${toString sleep}; exec ${pkgs.coreutils}/bin/cat ${listFile "slow" clean}";
         inherit limit;
-        message = cannot + "`claude plugin list --json` ended with status 137 (124 or 137 when it took over ${toString limit} s)" + noCheck;
+        message =
+          cannot
+          + "`claude plugin list --json` ended with status 137 (124 or 137 when it took over ${toString limit} s)"
+          + noCheck;
         steady = null;
       };
     # One blank name, which passes the Nix assert (names != [ ]): the hook reads no name, says so, and runs no claude.
@@ -196,34 +300,43 @@ let
     else
       stand-in case s.body;
   # The arguments of plugin-guard's derivation a case may change beside claude.
-  caseArgs = [ "limit" "names" "jq" ];
+  caseArgs = [
+    "limit"
+    "names"
+    "jq"
+  ];
   cases = lib.mapAttrs (
-    case: s: withArgs ({ claude = "${claudeOf case s}"; } // lib.filterAttrs (k: _: lib.elem k caseArgs) s)
+    case: s:
+    withArgs ({ claude = "${claudeOf case s}"; } // lib.filterAttrs (k: _: lib.elem k caseArgs) s)
   ) specs;
 in
 {
   inherit guard cases bash;
-  index = if guard == null then { hasGuard = false; } else {
-    hasGuard = true;
-    inherit names;
-    inherit (guard) claude limit;
-    # The guard runs the Claude Code the configuration installs, and knows every plugin it declares.
-    claudeIsInstalled = guard.claude == "${cfg.finalPackage}/bin/claude";
-    namesAreDeclared = lib.sort lib.lessThan names == builtins.attrNames cfg.plugins;
-    # claude-code/plugin-guard.nix refuses an empty list of names: its assert stops the evaluation. With one name the
-    # same evaluation must succeed (the control), or refusesNoNames would hold whatever the assert does.
-    oneNameEvaluates = (builtins.tryEval (withArgs { names = [ "x" ]; }).drvPath).success;
-    refusesNoNames = !(builtins.tryEval (withArgs { names = [ ]; }).drvPath).success;
-    guardOut = "${guard}";
-    bashFolder = "${bash}/bin";
-    # The jq that claude-code/plugin-guard.nix writes into the hook (callPackage's jq). The test checks that the hook
-    # names it, then runs the rule's checks with it.
-    hookJq = "${pkgs.jq}/bin/jq";
-    cases = lib.mapAttrs (case: s: {
-      out = "${cases.${case}}";
-      claude = "${claudeOf case s}";
-      inherit (s) message steady;
-      lines = s.lines or [ ];
-    }) specs;
-  };
+  index =
+    if guard == null then
+      { hasGuard = false; }
+    else
+      {
+        hasGuard = true;
+        inherit names;
+        inherit (guard) claude limit;
+        # The guard runs the Claude Code the configuration installs, and knows every plugin it declares.
+        claudeIsInstalled = guard.claude == "${cfg.finalPackage}/bin/claude";
+        namesAreDeclared = lib.sort lib.lessThan names == builtins.attrNames cfg.plugins;
+        # claude-code/plugin-guard.nix refuses an empty list of names: its assert stops the evaluation. With one name the
+        # same evaluation must succeed (the control), or refusesNoNames would hold whatever the assert does.
+        oneNameEvaluates = (builtins.tryEval (withArgs { names = [ "x" ]; }).drvPath).success;
+        refusesNoNames = !(builtins.tryEval (withArgs { names = [ ]; }).drvPath).success;
+        guardOut = "${guard}";
+        bashFolder = "${bash}/bin";
+        # The jq that claude-code/plugin-guard.nix writes into the hook (callPackage's jq). The test checks that the hook
+        # names it, then runs the rule's checks with it.
+        hookJq = "${pkgs.jq}/bin/jq";
+        cases = lib.mapAttrs (case: s: {
+          out = "${cases.${case}}";
+          claude = "${claudeOf case s}";
+          inherit (s) message steady;
+          lines = s.lines or [ ];
+        }) specs;
+      };
 }

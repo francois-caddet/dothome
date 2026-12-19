@@ -71,9 +71,18 @@ let
     [ "policyHelpers" ]
     [ "processWrapper" ]
     [ "proxyAuthHelper" ]
-    [ "sandbox" "bwrapPath" ]
-    [ "sandbox" "ripgrep" ]
-    [ "sandbox" "socatPath" ]
+    [
+      "sandbox"
+      "bwrapPath"
+    ]
+    [
+      "sandbox"
+      "ripgrep"
+    ]
+    [
+      "sandbox"
+      "socatPath"
+    ]
     [ "sshHostCommands" ]
     [ "statusLine" ]
     [ "subagentStatusLine" ]
@@ -89,16 +98,24 @@ let
       value = "allowed";
     }
     {
-      path = [ "permissions" "allow" ];
+      path = [
+        "permissions"
+        "allow"
+      ];
       value = [ ];
     }
     {
-      path = [ "sandbox" "enabled" ];
+      path = [
+        "sandbox"
+        "enabled"
+      ];
       value = true;
     }
   ];
   # The settings value the allowed case plants, read by the plant and by the index's allowedRefused alike.
-  allowedSettingsValue = lib.foldl' lib.recursiveUpdate { } (map (s: lib.setAttrByPath s.path s.value) allowedSettings);
+  allowedSettingsValue = lib.foldl' lib.recursiveUpdate { } (
+    map (s: lib.setAttrByPath s.path s.value) allowedSettings
+  );
   allowed = configurations.fcaddet.extendModules {
     modules = [
       (
@@ -166,7 +183,8 @@ let
       holds = [ "holds planted-lsp." ];
     };
     skills = {
-      module.programs.claude-code.skills.planted-skill = "---\nname: planted-skill\ndescription: planted\n---\n\nPlanted.\n";
+      module.programs.claude-code.skills.planted-skill =
+        "---\nname: planted-skill\ndescription: planted\n---\n\nPlanted.\n";
       starts = "programs.claude-code.skills holds ";
       holds = [ "holds planted-skill." ];
     };
@@ -203,10 +221,17 @@ let
       holds = map (p: "`${lib.concatStringsSep "." p}`") settingsKeys;
     };
   };
-  plants = lib.mapAttrs (_: s: configurations.fcaddet.extendModules { modules = [ s.module ]; }) plantSpecs;
+  plants = lib.mapAttrs (
+    _: s: configurations.fcaddet.extendModules { modules = [ s.module ]; }
+  ) plantSpecs;
 in
 {
-  inherit configurations plants allowed allowedReached;
+  inherit
+    configurations
+    plants
+    allowed
+    allowedReached
+    ;
   index = {
     configurations = builtins.attrNames configurations;
     plants = lib.mapAttrs (_: s: { inherit (s) starts holds; }) plantSpecs;

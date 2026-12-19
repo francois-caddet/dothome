@@ -49,20 +49,68 @@ let
   };
   plantSpecs = {
     # Task 7's five, on ralph-loop.
-    ralph-loop-stop-hook-env = { copy = "ralph-loop"; file = "hooks/stop-hook.sh"; line1 = "#!/usr/bin/env bash"; };
-    ralph-loop-setup-sh = { copy = "ralph-loop"; file = "scripts/setup-ralph-loop.sh"; line1 = "#!/bin/sh"; };
-    ralph-loop-stop-hook-crlf = { copy = "ralph-loop"; file = "hooks/stop-hook.sh"; line1 = "#!/bin/bash\r"; };
-    ralph-loop-setup-missing = { copy = "ralph-loop"; file = "scripts/setup-ralph-loop.sh"; line1 = null; };
-    ralph-loop-stop-hook-missing = { copy = "ralph-loop"; file = "hooks/stop-hook.sh"; line1 = null; };
+    ralph-loop-stop-hook-env = {
+      copy = "ralph-loop";
+      file = "hooks/stop-hook.sh";
+      line1 = "#!/usr/bin/env bash";
+    };
+    ralph-loop-setup-sh = {
+      copy = "ralph-loop";
+      file = "scripts/setup-ralph-loop.sh";
+      line1 = "#!/bin/sh";
+    };
+    ralph-loop-stop-hook-crlf = {
+      copy = "ralph-loop";
+      file = "hooks/stop-hook.sh";
+      line1 = "#!/bin/bash\r";
+    };
+    ralph-loop-setup-missing = {
+      copy = "ralph-loop";
+      file = "scripts/setup-ralph-loop.sh";
+      line1 = null;
+    };
+    ralph-loop-stop-hook-missing = {
+      copy = "ralph-loop";
+      file = "hooks/stop-hook.sh";
+      line1 = null;
+    };
     # plugin-dev: three listed files, from its three skill folders.
-    plugin-dev-missing = { copy = "plugin-dev"; file = "skills/plugin-settings/scripts/validate-settings.sh"; line1 = null; };
-    plugin-dev-sh = { copy = "plugin-dev"; file = "skills/hook-development/scripts/test-hook.sh"; line1 = "#!/bin/sh"; };
-    plugin-dev-crlf = { copy = "plugin-dev"; file = "skills/agent-development/scripts/validate-agent.sh"; line1 = "#!/bin/bash\r"; };
+    plugin-dev-missing = {
+      copy = "plugin-dev";
+      file = "skills/plugin-settings/scripts/validate-settings.sh";
+      line1 = null;
+    };
+    plugin-dev-sh = {
+      copy = "plugin-dev";
+      file = "skills/hook-development/scripts/test-hook.sh";
+      line1 = "#!/bin/sh";
+    };
+    plugin-dev-crlf = {
+      copy = "plugin-dev";
+      file = "skills/agent-development/scripts/validate-agent.sh";
+      line1 = "#!/bin/bash\r";
+    };
     # superpowers: its one file, missing, with a carriage return, with the other form, and already patched.
-    superpowers-missing = { copy = "superpowers"; file = "hooks/session-start"; line1 = null; };
-    superpowers-crlf = { copy = "superpowers"; file = "hooks/session-start"; line1 = "#!/bin/sh\r"; };
-    superpowers-bash = { copy = "superpowers"; file = "hooks/session-start"; line1 = "#!/bin/bash"; };
-    superpowers-env = { copy = "superpowers"; file = "hooks/session-start"; line1 = "#!/usr/bin/env sh"; };
+    superpowers-missing = {
+      copy = "superpowers";
+      file = "hooks/session-start";
+      line1 = null;
+    };
+    superpowers-crlf = {
+      copy = "superpowers";
+      file = "hooks/session-start";
+      line1 = "#!/bin/sh\r";
+    };
+    superpowers-bash = {
+      copy = "superpowers";
+      file = "hooks/session-start";
+      line1 = "#!/bin/bash";
+    };
+    superpowers-env = {
+      copy = "superpowers";
+      file = "hooks/session-start";
+      line1 = "#!/usr/bin/env sh";
+    };
   };
   plant =
     name: s:

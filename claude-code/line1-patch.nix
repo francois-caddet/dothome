@@ -27,11 +27,14 @@ let
   };
   other = lib.filterAttrs (_: line: !(builtins.hasAttr line rewrite)) files;
 in
-assert lib.assertMsg (files != { })
-  "${name}: the set of files to patch is empty; line1-patch.nix patches at least one file";
+assert lib.assertMsg (
+  files != { }
+) "${name}: the set of files to patch is empty; line1-patch.nix patches at least one file";
 assert lib.assertMsg (other == { }) (
   "${name}: "
-  + lib.concatStringsSep "; " (lib.mapAttrsToList (file: line: "the line 1 expected for ${file} is ${line}") other)
+  + lib.concatStringsSep "; " (
+    lib.mapAttrsToList (file: line: "the line 1 expected for ${file} is ${line}") other
+  )
   + "; line1-patch.nix rewrites only #!/bin/bash and #!/bin/sh"
 );
 runCommand "claude-plugin-${name}" { } ''
@@ -55,7 +58,13 @@ runCommand "claude-plugin-${name}" { } ''
   }
   ${lib.concatStrings (
     lib.mapAttrsToList (file: line: ''
-      check ${lib.escapeShellArgs [ file line rewrite.${line} ]}
+      check ${
+        lib.escapeShellArgs [
+          file
+          line
+          rewrite.${line}
+        ]
+      }
     '') files
   )}
 ''

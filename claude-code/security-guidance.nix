@@ -9,15 +9,26 @@
 # security-guidance-patch.py refuses to build when an upstream file no longer has the shape it expects, so an upstream
 # change cannot leave another Python, the end-of-turn review or an old instruction in place.
 # Tested by scripts/test-security-guidance-patch.sh.
-{ lib, runCommand, python3, src, hookPython, claude, promptHook }:
-assert lib.assertMsg (promptHook == "keep" || promptHook == "drop" || (builtins.isInt promptHook && promptHook > 0))
-  "security-guidance: promptHook must be \"keep\", \"drop\" or a whole number of seconds above 0";
-runCommand "claude-plugin-security-guidance" {
-  nativeBuildInputs = [ python3 ];
-  # Read by scripts/check-security-guidance.sh (configured) and by the plan's checks, without a build.
-  passthru = { inherit hookPython claude promptHook; };
-} ''
-  cp -r ${src} $out
-  chmod -R u+w $out
-  python3 ${./security-guidance-patch.py} "$out" ${hookPython}/bin/python3 ${lib.escapeShellArg claude} ${lib.escapeShellArg (toString promptHook)}
-''
+{
+  lib,
+  runCommand,
+  python3,
+  src,
+  hookPython,
+  claude,
+  promptHook,
+}:
+assert lib.assertMsg (
+  promptHook == "keep" || promptHook == "drop" || (builtins.isInt promptHook && promptHook > 0)
+) "security-guidance: promptHook must be \"keep\", \"drop\" or a whole number of seconds above 0";
+runCommand "claude-plugin-security-guidance"
+  {
+    nativeBuildInputs = [ python3 ];
+    # Read by scripts/check-security-guidance.sh (configured) and by the plan's checks, without a build.
+    passthru = { inherit hookPython claude promptHook; };
+  }
+  ''
+    cp -r ${src} $out
+    chmod -R u+w $out
+    python3 ${./security-guidance-patch.py} "$out" ${hookPython}/bin/python3 ${lib.escapeShellArg claude} ${lib.escapeShellArg (toString promptHook)}
+  ''

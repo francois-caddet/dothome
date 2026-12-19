@@ -8,7 +8,12 @@
 # read yet; what it does not see is under "Known limits" in claude-code/check-plugin-programs.sh. The sources are in
 # claude-code/plugins.nix, which the check's test reads too: 14 from upstream and dothome's own plugin-guard.
 { inputs }:
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   # The plugin's tree through decision 8's check, named claude-plugin-NAME.
   checked = name: src: pkgs.callPackage ./claude-code/check-plugin-programs.nix { inherit name src; };
@@ -26,11 +31,16 @@ let
   # Each plugin value with its name; the list form, which home-manager still accepts, by its place.
   pluginEntries =
     if builtins.isList cfg.plugins then
-      lib.imap1 (i: value: { name = "list entry ${toString i}"; inherit value; }) cfg.plugins
+      lib.imap1 (i: value: {
+        name = "list entry ${toString i}";
+        inherit value;
+      }) cfg.plugins
     else
       lib.mapAttrsToList lib.nameValuePair cfg.plugins;
   # The values that are not one of the trees above, compared by store path.
-  unchecked = map (e: e.name) (lib.filter (e: !(builtins.elem (toString e.value) checkedPaths)) pluginEntries);
+  unchecked = map (e: e.name) (
+    lib.filter (e: !(builtins.elem (toString e.value) checkedPaths)) pluginEntries
+  );
   names = set: lib.concatStringsSep ", " (lib.attrNames set);
   # The keys of programs.claude-code.settings that make Claude Code 2.1.353 run a command, or load a plugin, a
   # marketplace or an MCP server, one per line; `env` among them, since it can set CLAUDE_CODE_SHELL_PREFIX, the program
@@ -69,14 +79,25 @@ let
     [ "policyHelpers" ]
     [ "processWrapper" ]
     [ "proxyAuthHelper" ]
-    [ "sandbox" "bwrapPath" ]
-    [ "sandbox" "ripgrep" ]
-    [ "sandbox" "socatPath" ]
+    [
+      "sandbox"
+      "bwrapPath"
+    ]
+    [
+      "sandbox"
+      "ripgrep"
+    ]
+    [
+      "sandbox"
+      "socatPath"
+    ]
     [ "sshHostCommands" ]
     [ "statusLine" ]
     [ "subagentStatusLine" ]
   ];
-  settingsFound = map (p: "`${lib.concatStringsSep "." p}`") (lib.filter (p: lib.hasAttrByPath p cfg.settings) settingsKeys);
+  settingsFound = map (p: "`${lib.concatStringsSep "." p}`") (
+    lib.filter (p: lib.hasAttrByPath p cfg.settings) settingsKeys
+  );
   rule =
     "dothome adds nothing through programs.claude-code that Claude Code would load or run beyond the plugins of "
     + "claude-code/plugins.nix through decision 8's check, since home-manager would link or start it outside that check "

@@ -29,22 +29,20 @@ let
     "explanatory-output-style"
     "hookify"
   ];
-  upstream =
-    pkgs.lib.genAttrs asIs (name: "${official}/plugins/${name}")
-    // {
-      superpowers = pkgs.callPackage ./superpowers.nix { src = "${inputs.superpowers}"; };
-      ralph-loop = pkgs.callPackage ./ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };
-      # Patched for dothome (design decision 12): hooks under a Nix Python with claude-agent-sdk, no end-of-turn
-      # review, findings reported to the user and never fixed unasked; the prompt hook as the user chose (phase 2).
-      security-guidance = pkgs.callPackage ./security-guidance.nix {
-        src = "${official}/plugins/security-guidance";
-        hookPython = pkgs.python3.withPackages (ps: [ ps.claude-agent-sdk ]);
-        claude = "${package}/bin/claude";
-        promptHook = 5;
-      };
-      plugin-dev = pkgs.callPackage ./plugin-dev.nix { src = "${official}/plugins/plugin-dev"; };
-      huggingface-skills = "${inputs.huggingface-skills}";
+  upstream = pkgs.lib.genAttrs asIs (name: "${official}/plugins/${name}") // {
+    superpowers = pkgs.callPackage ./superpowers.nix { src = "${inputs.superpowers}"; };
+    ralph-loop = pkgs.callPackage ./ralph-loop.nix { src = "${official}/plugins/ralph-loop"; };
+    # Patched for dothome (design decision 12): hooks under a Nix Python with claude-agent-sdk, no end-of-turn
+    # review, findings reported to the user and never fixed unasked; the prompt hook as the user chose (phase 2).
+    security-guidance = pkgs.callPackage ./security-guidance.nix {
+      src = "${official}/plugins/security-guidance";
+      hookPython = pkgs.python3.withPackages (ps: [ ps.claude-agent-sdk ]);
+      claude = "${package}/bin/claude";
+      promptHook = 5;
     };
+    plugin-dev = pkgs.callPackage ./plugin-dev.nix { src = "${official}/plugins/plugin-dev"; };
+    huggingface-skills = "${inputs.huggingface-skills}";
+  };
 in
 upstream
 // {

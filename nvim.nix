@@ -1,9 +1,9 @@
 { pkgs, ... }:
 
 {
-#  imports = [
-#    nixneovim.nixosModules.default
-#  ];
+  #  imports = [
+  #    nixneovim.nixosModules.default
+  #  ];
 
   programs.nixvim = {
     enable = true;
@@ -18,8 +18,8 @@
 
     extraPlugins = with pkgs.vimPlugins; [
       mini-completion
-        mini-snippets
-        ];
+      mini-snippets
+    ];
 
     extraPackages = with pkgs; [
       yarn
@@ -34,12 +34,12 @@
       mini-keymap.luaConfig.content = builtins.readFile ./nvim/keys.lua;
 
       # Icons
-      mini.modules.icons = {};
+      mini.modules.icons = { };
       mini.mockDevIcons = true;
-# cmp
-#blink-cmp.enable = true;
+      # cmp
+      #blink-cmp.enable = true;
       mini-pairs.enable = true;
-      mini.modules.completion = {};
+      mini.modules.completion = { };
       mini.modules.snippets = {
         snippets = [
           "gen_loader.from_lang()"
@@ -80,7 +80,7 @@
     plugins.lsp-signature.enable = true;
     #plugins.lspkind.enable = true;
     # Buggy with screenreader:
-     #plugins.lspsaga.enable = true;
+    #plugins.lspsaga.enable = true;
 
     # Lean4
     plugins.lean = {
@@ -111,7 +111,7 @@
       settings.indent.enable = true;
       settings.auto_install = true;
     };
-      plugins.luasnip.enable = true;
+    plugins.luasnip.enable = true;
 
     # testing
     plugins.neotest = {

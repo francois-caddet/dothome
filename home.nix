@@ -7,9 +7,14 @@
     homeDirectory = "/home/${config.home.username}";
   };
 
-    programs.vscodium = {
-      enable = true;
-      profiles.default.extensions = with pkgs.vscode-marketplace-release; with pkgs.vscode-marketplace; with pkgs.open-vsx-release; with pkgs.open-vsx; [
+  programs.vscodium = {
+    enable = true;
+    profiles.default.extensions =
+      with pkgs.vscode-marketplace-release;
+      with pkgs.vscode-marketplace;
+      with pkgs.open-vsx-release;
+      with pkgs.open-vsx;
+      [
         rust-lang.rust-analyzer
         masterustacean.cargo-runner
         vscodevim.vim
@@ -17,10 +22,10 @@
         arrterian.nix-env-selector
         continue.continue
       ];
-    };
+  };
 
-    programs.thunderbird.enable = true;
-    programs.thunderbird.profiles.default.isDefault = true;
+  programs.thunderbird.enable = true;
+  programs.thunderbird.profiles.default.isDefault = true;
 
   programs.firefox = {
     enable = true;

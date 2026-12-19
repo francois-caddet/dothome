@@ -6,7 +6,12 @@
 # it (EnableUnitFilesWithFlags; StopUnit + DisableUnitFilesWithFlags when it turns off). Only if no such unit can be
 # started does it run `orca` from PATH. systemd picks the first `orca.service` in its unit folders, ~/.config/systemd/user
 # first, so PATH never decides which Orca runs while some orca.service exists.
-{ config, lib, pkgs, ... }@args:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}@args:
 
 let
   cfg = config.fcaddet.screenReader;
@@ -14,7 +19,10 @@ let
   # The system's Orca when home-manager runs as a NixOS module (it then passes `osConfig`) and the system has Orca on;
   # null under standalone home-manager.
   systemOrca =
-    if args ? osConfig && args.osConfig.services.orca.enable then args.osConfig.services.orca.package else null;
+    if args ? osConfig && args.osConfig.services.orca.enable then
+      args.osConfig.services.orca.package
+    else
+      null;
 
   # The speech server Orca talks to (its own Python part is not needed).
   speechd = pkgs.speechd;
@@ -23,7 +31,10 @@ let
   # build on NixOS (the same file the system links), this configuration's under useNixOrca. A standalone machine
   # with its distribution's speech-dispatcher keeps that one.
   systemSpeechd =
-    if args ? osConfig && args.osConfig.services.speechd.enable then args.osConfig.services.speechd.package else null;
+    if args ? osConfig && args.osConfig.services.speechd.enable then
+      args.osConfig.services.speechd.package
+    else
+      null;
   ownSpeechdUnit = systemSpeechd != null || cfg.useNixOrca;
   ownedSpeechd = if systemSpeechd != null && !cfg.useNixOrca then systemSpeechd else speechd;
 
@@ -57,7 +68,11 @@ let
   systemctl = config.systemd.user.systemctlPath;
   resetSpeechDispatcher = pkgs.writeShellApplication {
     name = "reset-speech-dispatcher";
-    runtimeInputs = [ ownedSpeechd pkgs.espeak-ng pkgs.coreutils ];
+    runtimeInputs = [
+      ownedSpeechd
+      pkgs.espeak-ng
+      pkgs.coreutils
+    ];
     text = ''
       ${systemctl} --user kill --signal=SIGKILL speech-dispatcher.service || true
       if timeout -k 5 30 ${systemctl} --user restart speech-dispatcher.service \
@@ -98,7 +113,17 @@ let
     keybindings = {
       # Orca+Shift+Space cycles the profiles: modifiers 257 are Orca (1 << 8) and Shift (1), keybindings.py.
       entries = [
-        (lib.hm.gvariant.mkDictionaryEntry [ "cycleSettingsProfileHandler" [ [ "space" "461" "257" "1" ] ] ])
+        (lib.hm.gvariant.mkDictionaryEntry [
+          "cycleSettingsProfileHandler"
+          [
+            [
+              "space"
+              "461"
+              "257"
+              "1"
+            ]
+          ]
+        ])
       ];
       keyboard-layout = "desktop";
     };
@@ -141,13 +166,30 @@ let
   # Orca 51 reads each voice type from `voice-sets/primary/<type>/` (gsettings_registry.py, voice_set_sub_path);
   # Orca 50 read `voices/<type>/`, and 51 has NO reader of that folder. Measured 2026-11-09: the update to 51.0 left
   # both profiles on espeak-ng's default voice at the default rate while every declared key still sat under `voices/`.
-  orcaProfile = name: { label, synthesizer, voice, voices }:
+  orcaProfile =
+    name:
+    {
+      label,
+      synthesizer,
+      voice,
+      voices,
+    }:
     let
       dir = "org/gnome/orca/${lib.replaceStrings [ "_" ] [ "-" ] name}";
-      sections = orcaShared // {
-        metadata = { display-name = label; internal-name = name; };
-        speech = orcaShared.speech // { inherit synthesizer; };
-      } // lib.mapAttrs' (type: keys: lib.nameValuePair "voice-sets/primary/${type}" (voice // keys)) voices;
+      sections =
+        orcaShared
+        // {
+          metadata = {
+            display-name = label;
+            internal-name = name;
+          };
+          speech = orcaShared.speech // {
+            inherit synthesizer;
+          };
+        }
+        // lib.mapAttrs' (
+          type: keys: lib.nameValuePair "voice-sets/primary/${type}" (voice // keys)
+        ) voices;
     in
     lib.mapAttrs' (section: keys: lib.nameValuePair "${dir}/${section}" keys) sections;
 in
@@ -196,14 +238,15 @@ in
       dconf.settings."org/gnome/settings-daemon/plugins/media-keys".custom-keybindings = [
         "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/reset-speech-dispatcher/"
       ];
-      dconf.settings."org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/reset-speech-dispatcher" = {
-        name = "Restart speech-dispatcher";
-        binding = "<Shift><Alt><Super>s";
-        command = "${systemctl} --user start --no-block reset-speech-dispatcher.service";
-        # Also on the lock screen, which the session's own Orca reads (GNOME Shell 51 key, off by default). Harmless
-        # there: the command is fixed and only restarts speech.
-        enable-in-lockscreen = true;
-      };
+      dconf.settings."org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/reset-speech-dispatcher" =
+        {
+          name = "Restart speech-dispatcher";
+          binding = "<Shift><Alt><Super>s";
+          command = "${systemctl} --user start --no-block reset-speech-dispatcher.service";
+          # Also on the lock screen, which the session's own Orca reads (GNOME Shell 51 key, off by default). Harmless
+          # there: the command is fixed and only restarts speech.
+          enable-in-lockscreen = true;
+        };
 
       # GNOME's enable of a unit whose file lives in the Nix store (NixOS's /etc/systemd/user/orca.service, or a
       # home-manager-installed Orca) writes links to that day's store path into ~/.config/systemd/user; the link then
@@ -254,14 +297,16 @@ in
     {
       # Runs where home-manager's own dconf step does, and the same way: through a private D-Bus when the activation
       # has no session bus (at boot).
-      home.activation.orcaSettingsFromNixOnly = lib.hm.dag.entryBetween [ "dconfSettings" ] [ "installPackages" ] ''
-        if [[ -v DBUS_SESSION_BUS_ADDRESS ]]; then
-          run ${pkgs.dconf}/bin/dconf reset -f /org/gnome/orca/
-        else
-          run ${pkgs.dbus}/bin/dbus-run-session --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon \
-            ${pkgs.dconf}/bin/dconf reset -f /org/gnome/orca/
-        fi
-      '';
+      home.activation.orcaSettingsFromNixOnly =
+        lib.hm.dag.entryBetween [ "dconfSettings" ] [ "installPackages" ]
+          ''
+            if [[ -v DBUS_SESSION_BUS_ADDRESS ]]; then
+              run ${pkgs.dconf}/bin/dconf reset -f /org/gnome/orca/
+            else
+              run ${pkgs.dbus}/bin/dbus-run-session --dbus-daemon=${pkgs.dbus}/bin/dbus-daemon \
+                ${pkgs.dconf}/bin/dconf reset -f /org/gnome/orca/
+            fi
+          '';
 
       # speech-dispatcher's voice modules inherit its environment, and it reads that environment and looks for modules
       # only when it starts. home-manager's switch tool (sd-switch) restarts a running unit when its unit file or a
@@ -293,7 +338,10 @@ in
             volume = orcaNormalVolume;
           };
           voices = {
-            default = { established = true; pitch = 5.0; };
+            default = {
+              established = true;
+              pitch = 5.0;
+            };
             uppercase.pitch = 7.0;
             hyperlink.established = false;
             system.established = false;
@@ -311,10 +359,16 @@ in
             volume = orcaNormalVolume;
           };
           voices = {
-            default = { established = true; pitch = 7.4; };
+            default = {
+              established = true;
+              pitch = 7.4;
+            };
             uppercase.pitch = 7.0;
             hyperlink.established = false;
-            system = { established = true; pitch = 6.5; };
+            system = {
+              established = true;
+              pitch = 6.5;
+            };
           };
         })
       ];
@@ -337,7 +391,10 @@ in
     })
 
     (lib.mkIf cfg.useNixOrca {
-      home.packages = [ pkgs.orca speechd ];
+      home.packages = [
+        pkgs.orca
+        speechd
+      ];
       # The packages' own units (full paths to these builds); Orca's unit pulls in speech-dispatcher.socket. The
       # speech-dispatcher service comes from the block above.
       xdg.configFile."systemd/user/orca.service".source = "${pkgs.orca}/share/systemd/user/orca.service";

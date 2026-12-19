@@ -17,7 +17,9 @@
   claude,
   limit ? 8,
 }:
-assert lib.assertMsg (names != [ ]) "plugin-guard: the list of the plugins dothome declares is empty";
+assert lib.assertMsg (
+  names != [ ]
+) "plugin-guard: the list of the plugins dothome declares is empty";
 runCommand "plugin-guard"
   {
     passthru = { inherit claude names limit; };
