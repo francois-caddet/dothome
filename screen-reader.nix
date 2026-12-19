@@ -16,14 +16,6 @@ let
   systemOrca =
     if args ? osConfig && args.osConfig.services.orca.enable then args.osConfig.services.orca.package else null;
 
-  # speech-dispatcher's Python module (`speechd`), which Orca needs to speak, is missing from nixpkgs builds after
-  # 75f645ed "speechd: stricter deps" (fix: nixpkgs PR #576062). Python is added to the build tools only where it is
-  # missing, so this turns into a no-op once nixpkgs carries the fix.
-  withPython = drv: drv.overrideAttrs (old: {
-    nativeBuildInputs = old.nativeBuildInputs
-      ++ lib.optional (!lib.elem pkgs.python3Packages.python old.nativeBuildInputs) pkgs.python3Packages.python;
-  });
-  orca = pkgs.orca.override { speechd-minimal = withPython pkgs.speechd-minimal; };
   # The speech server Orca talks to (its own Python part is not needed).
   speechd = pkgs.speechd;
 
@@ -345,10 +337,10 @@ in
     })
 
     (lib.mkIf cfg.useNixOrca {
-      home.packages = [ orca speechd ];
+      home.packages = [ pkgs.orca speechd ];
       # The packages' own units (full paths to these builds); Orca's unit pulls in speech-dispatcher.socket. The
       # speech-dispatcher service comes from the block above.
-      xdg.configFile."systemd/user/orca.service".source = "${orca}/share/systemd/user/orca.service";
+      xdg.configFile."systemd/user/orca.service".source = "${pkgs.orca}/share/systemd/user/orca.service";
       xdg.configFile."systemd/user/speech-dispatcher.socket".source =
         "${speechd}/share/systemd/user/speech-dispatcher.socket";
     })
