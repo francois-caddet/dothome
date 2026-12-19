@@ -44,14 +44,17 @@ let
     starts = "programs.claude-code.${option} is the folder ";
     holds = [ "is the folder ${folderPath}." ];
   };
-  # The keys of programs.claude-code.settings that make Claude Code 2.1.337 run a command, or load a plugin, a
-  # marketplace or an MCP server (phase 2 plan, fact 15). This list is the test's own, not the module's: each key is
-  # planted, and the refusal must name each one, so that a key the module loses is found.
+  # The keys of programs.claude-code.settings that make Claude Code 2.1.353 run a command, or load a plugin, a
+  # marketplace or an MCP server: the 24 of the phase 2 plan's fact 15, read for 2.1.337, and customHeadersHelper,
+  # which 2.1.341 added and reads from user settings (read again for 2.1.353 on 2026-12-19). This list is the test's
+  # own, not the module's: each key is planted, and the refusal must name each one, so that a key the module loses is
+  # found.
   settingsKeys = [
     [ "additionalMarketplaces" ]
     [ "apiKeyHelper" ]
     [ "awsAuthRefresh" ]
     [ "awsCredentialExport" ]
+    [ "customHeadersHelper" ]
     [ "enableAllProjectMcpServers" ]
     [ "enabledMcpjsonServers" ]
     [ "enabledPlugins" ]
@@ -74,7 +77,7 @@ let
     [ "subagentStatusLine" ]
   ];
   # The allowed case (the user's decision of 2026-12-17): fcaddet with what the assertions leave alone set away from its
-  # default, context, configDir, mutableSettings, and settings outside the 24 keys (sandbox.enabled sits beside the
+  # default, context, configDir, mutableSettings, and settings outside the 25 keys (sandbox.enabled sits beside the
   # refused sandbox keys on purpose). Each setting is a path and its value; none may hold one of settingsKeys (the
   # index's allowedRefused).
   allowedContext = "Allowed context.\n";

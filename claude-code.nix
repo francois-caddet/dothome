@@ -32,17 +32,21 @@ let
   # The values that are not one of the trees above, compared by store path.
   unchecked = map (e: e.name) (lib.filter (e: !(builtins.elem (toString e.value) checkedPaths)) pluginEntries);
   names = set: lib.concatStringsSep ", " (lib.attrNames set);
-  # The keys of programs.claude-code.settings that make Claude Code 2.1.337 run a command, or load a plugin, a
-  # marketplace or an MCP server, read in its settings schema and its documentation (phase 2 plan, fact 15), one per
-  # line; `env` among them, since it can set CLAUDE_CODE_SHELL_PREFIX, the program that wraps every command Claude Code
-  # starts. Known limit, as for decision 8's check: the list holds for 2.1.337, and is read again in the schema and the
-  # documentation of any newer Claude Code before this module installs it, since a key added since then would pass
-  # unrefused.
+  # The keys of programs.claude-code.settings that make Claude Code 2.1.353 run a command, or load a plugin, a
+  # marketplace or an MCP server, one per line; `env` among them, since it can set CLAUDE_CODE_SHELL_PREFIX, the program
+  # that wraps every command Claude Code starts. The 24 of the phase 2 plan's fact 15 were read in 2.1.337's settings
+  # schema and its documentation. For 2.1.353 (2026-12-19) the list was read again in three sources: the settings type
+  # of the Agent SDK built for each version (0.3.337 and 0.3.353, every key compared), the settings documentation and
+  # the program's own texts. One key was added: customHeadersHelper (2.1.341), a command whose output adds headers to
+  # model requests, read from user settings. Known limit, as for decision 8's check: the list holds for 2.1.353, and is
+  # read again in those sources before this module installs a newer Claude Code, since a key added since then would
+  # pass unrefused.
   settingsKeys = [
     [ "additionalMarketplaces" ]
     [ "apiKeyHelper" ]
     [ "awsAuthRefresh" ]
     [ "awsCredentialExport" ]
+    [ "customHeadersHelper" ]
     [ "enableAllProjectMcpServers" ]
     [ "enabledMcpjsonServers" ]
     [ "enabledPlugins" ]

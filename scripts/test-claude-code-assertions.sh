@@ -12,10 +12,10 @@
 #   example), is WRONG.
 # - A configuration or a plant that fails without that list is WRONG only while nix still evaluates the index, which
 #   evaluated at the start; when nix no longer does (its store, its daemon), the failure is nix's: COULD NOT RUN.
-# - The settings plant names the 24 keys of the test set's own list, each once: another number is COULD NOT RUN.
+# - The settings plant names the 25 keys of the test set's own list, each once: another number is COULD NOT RUN.
 # - The allowed case (the user's decision of 2026-12-17), fcaddet with context, configDir, mutableSettings and settings
-#   outside the 24 keys set away from their defaults, builds: the assertions leave those alone. Each value it sets must
-#   then be in its configuration, and none of its settings may hold one of the 24 keys; otherwise COULD NOT RUN. A failed
+#   outside the 25 keys set away from their defaults, builds: the assertions leave those alone. Each value it sets must
+#   then be in its configuration, and none of its settings may hold one of the 25 keys; otherwise COULD NOT RUN. A failed
 #   assertion there, whichever it is, is WRONG: "allowed is refused: MESSAGE".
 # The plants are small: each changes a few small derivations of fcaddet. When an assertion is missing, its plant builds
 # (the plan's TEMPORARY mutations rely on this).
@@ -33,9 +33,10 @@ IDX=$WORK/index.json
 # The test set's sizes: the home configurations flake.nix declares; one plant per assertion, two for the plugins
 # assertion (its attribute set and list forms) and two for the skills assertion (its attribute set and folder forms,
 # the folder one by the user's decision of 2026-12-17); and the keys the settings plant names, each once: the test
-# set's own list of the 24 of fact 15, so that a key left out of that list is seen; and the values the allowed case
-# sets, context, configDir, mutableSettings and three settings. The guards and the messages below use them.
-expected_configurations="f_caddet fcaddet" expected_plants=18 expected_settings_keys=24 expected_allowed_values=6
+# set's own list of the 25 (fact 15's 24 and customHeadersHelper), so that a key left out of that list is seen; and the
+# values the allowed case sets, context, configDir, mutableSettings and three settings. The guards and the messages
+# below use them.
+expected_configurations="f_caddet fcaddet" expected_plants=18 expected_settings_keys=25 expected_allowed_values=6
 # The sentence that ends every message of claude-code.nix's assertions, the end of its `rule`: the plan's step 8a counts
 # the module's assertions by it.
 message_end="(claude-code.nix; the user's decisions of 2026-12-16)"
