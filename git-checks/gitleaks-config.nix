@@ -5,7 +5,7 @@
 # rules.toml).
 # The build fails, rather than give a configuration that misses secrets in silence, when the defaults have no such list
 # where it is expected, when two rules have the same name, and when gitleaks then misses a token in a file that its own
-# list skips: one is tried for each kind, a lock file, an image and a package of node_modules.
+# list skips. Three kinds of its list are tried: a lock file, an image and a package of node_modules.
 # Tested by scripts/test-git-checks-rules.sh.
 {
   runCommand,

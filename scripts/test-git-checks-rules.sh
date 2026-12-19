@@ -10,11 +10,12 @@ source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(d
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-rules.sh (no argument)"
 CASES=(
-  nix-one-line nix-one-per-line nix-comment nix-comments yaml-inline yaml-dashes yaml-dashes-comment
-  yaml-dashes-comments yaml-dashes-crlf rust-hexadecimal rust-decimal rust-comment rust-comments rust-reference
-  c-one-line c-one-per-line python json hexadecimal-one-digit long-list name-psk name-secret name-passw name-psk-capitals
-  name-secret-capitals name-passw-capitals name-with-marks
+  nix-one-line nix-one-per-line nix-comment nix-comments nix-commented-out yaml-inline yaml-dashes yaml-dashes-comment
+  yaml-dashes-comments yaml-dashes-crlf rust-hexadecimal rust-decimal rust-comment rust-comments rust-commented-out
+  rust-reference c-one-line c-one-per-line python json hexadecimal-one-digit long-list
+  name-psk name-secret name-passw name-psk-capitals name-secret-capitals name-passw-capitals name-with-marks
   url-database url-web url-no-user url-user-variable url-hosts url-200 url-shortest url-allowed-word-inside
+  url-digits-question-mark url-token-as-user
   psk-nix psk-json psk-networkmanager psk-crlf psk-rust psk-c psk-go psk-shortest psk-longest psk-spaces psk-signs
   psk-digits psk-hexadecimal-indented passphrase-yaml passphrase-prefixes wpa-passphrase wpa-passphrase-hostapd
   wpa-password wpa-passwd
@@ -23,9 +24,10 @@ CASES=(
   build-no-list build-empty-list build-same-name build-misses-token
   none-15-numbers none-15-dashes none-go-sum none-package-lock none-pins none-key-beside-list none-key-in-code
   none-larger-numbers none-allow-line none-allow-nix none-allow-yaml none-url-variable none-url-token none-url-placeholder
-  none-url-interpolated none-url-postgres none-url-password none-url-ssh none-url-port none-url-too-short
-  none-url-repeated none-psk-file none-psk-substituted none-psk-interpolated none-psk-variable none-psk-unquoted
-  none-psk-in-text none-psk-beside-text none-psk-lengths none-psk-repeated
+  none-url-interpolated none-url-postgres none-url-password none-url-oauth-basic none-url-ssh none-url-port
+  none-url-too-short none-url-repeated none-psk-file none-psk-substituted none-psk-interpolated none-psk-variable
+  none-psk-unquoted none-psk-in-text none-psk-beside-text none-psk-parameter none-psk-prompt none-psk-lengths
+  none-psk-repeated
 )
 gc_setup
 
@@ -98,6 +100,14 @@ found nix-one-per-line key-as-number-list 3 radio.nix <<<"$(nix_list "")"
 found nix-comment key-as-number-list 3 radio.nix <<<"$(nix_list " # the key of the radio network")"
 found nix-comments key-as-number-list 3 radio.nix \
   <<<"$(nix_list $'\n    # The key of the radio network.\n    # It has 16 numbers.' " # one of them")"
+found nix-commented-out key-as-number-list 3 radio.nix <<END
+{
+  channel = 15;
+  # network_key = [
+$(one_per_line '  #   ')
+  # ];
+}
+END
 found yaml-inline key-as-number-list 3 radio.yaml <<END
 advanced:
   channel: 15
@@ -139,6 +149,13 @@ const PSK: [u8; 16] = [
     // It has 16 numbers.
 $(one_per_line '    ' ", // one of them")
 ];
+END
+found rust-commented-out key-as-number-list 3 main.rs <<END
+//! The radio.
+const CHANNEL: u8 = 15;
+// const PSK: [u8; 16] = [
+$(one_per_line '//     ' ,)
+// ];
 END
 found rust-reference key-as-number-list "3 4" main.rs <<END
 //! The radio.
@@ -256,6 +273,19 @@ service:
   name: app
   first: postgres://app:password$(fake_shape 01234)@db.example/app
   last: postgres://app:$(fake_shape 01234)password@db.example/app
+END
+# Digits and a question mark are a port only up to five digits.
+found url-digits-question-mark password-in-url "3 4" service.yaml <<END
+service:
+  name: app
+  six: postgres://app:$(fake_shape 012345 0123456789)?$(fake_shape 01234)@db.example/app
+  nine: postgres://app:$(fake_shape 012345678 0123456789)?$(fake_shape 01234)@db.example/app
+END
+# The fixed word x-oauth-basic says that the name is the token.
+found url-token-as-user password-in-url 3 notes.md <<END
+# Notes
+
+The packages are at https://$value$value:x-oauth-basic@git.example/team/api for now.
 END
 found psk-nix wifi-or-shared-key 3 wifi.nix <<END
 {
@@ -527,10 +557,18 @@ END
 address none-url-placeholder 'https://user:<password>@host.example/'
 address none-url-postgres 'postgres://postgres:postgres@localhost:5432/test'
 address none-url-password 'postgres://user:password@localhost/db'
+none none-url-oauth-basic clone.sh <<'END'
+git clone https://${GITHUB_TOKEN}:x-oauth-basic@github.com/team/api
+git clone https://$TOKEN:x-oauth-basic@github.com/team/api
+git clone https://<token>:x-oauth-basic@github.com/team/api
+git clone https://{token}:x-oauth-basic@github.com/team/api
+git clone https://%s:x-oauth-basic@github.com/team/api
+END
 address none-url-ssh 'ssh://git@github.com:22/x'
 # The text before the at sign is no password: a port, and what follows it.
 none none-url-port notes.md <<'END'
 Open http://localhost:8080?email=joe@example.com or
+http://localhost:65535?email=joe@example.com or
 http://localhost:8080/users/joe@example.com.
 ["http://localhost:8080","joe@example.com"]
 END
@@ -574,7 +612,8 @@ psk={wifi_password}
 psk=<wifi-password>
 psk=$PSK_5GHZ
 END
-# Without quotes, only NetworkManager's own form counts: psk in small letters, at the start of a line that it fills.
+# Without quotes, psk= counts in small letters only, at the start of a line that it fills. An indented one counts only
+# with 64 hexadecimal digits after it.
 none none-psk-in-text notes.txt <<END
 connect(
     psk=wifi_password
@@ -587,9 +626,20 @@ END
 none none-psk-beside-text wifi.jsx <<'END'
 const label = <p>Passphrase: <input type="password" /></p>;
 const mode = open ? psk : mode == "wpa2-personal";
-const hint = psk: the name of your own wireless network, such as name="living-room";
+const hint = psk: the name of your own wireless network as in name="living-room";
 wifi.psk:
   file = "/run/secrets/wifi";
+END
+# The type of a parameter ends at its comma: the text is the value of the next one.
+none none-psk-parameter wifi.py <<'END'
+def connect(passphrase: str, cipher: str = "aes-256-gcm"):
+def join(psk: str, mode="wpa2-personal"):
+END
+# The quote that closes a label opens no value.
+none none-psk-prompt prompt.sh <<'END'
+echo -n "Enter passphrase: "; read -s pass; echo "done"
+input('Passphrase: '); print('thanks')
+console.log("psk:", value, "from", source)
 END
 none none-psk-lengths wifi.conf <<END
 psk="$(fake_shape 0123456)"

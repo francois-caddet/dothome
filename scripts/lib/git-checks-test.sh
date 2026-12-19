@@ -4,7 +4,7 @@
 #   source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
 # A test names its cases in the array CASES, calls gc_setup, runs each case, which ends in ok or wrong, and ends with
 # gc_end. Nothing here reads the user's own git configuration, and no secret is written in this file: each one is made
-# up when a test runs.
+# up when a test runs. Tested by scripts/test-git-checks-helper.sh.
 
 # The address of every commit the tests make: the .gitconfig of each test HOME holds it.
 GC_NAME="Test Author" GC_EMAIL="author@example.org"
@@ -194,7 +194,8 @@ by_ear() {
 }
 # no_value FILE VALUE...: none of the values is in the text, nor 8 characters in a row of one. Only letters and digits
 # count, in the value and in the text. So a value cut over two lines is seen, and a VALUE may be a list of numbers, seen
-# whether spaces, commas or line breaks stand between them in the text.
+# whether spaces, commas or line breaks stand between them in the text. Give it made-up values, not words: one that
+# holds "password" is also seen in the rule's name, password-in-url.
 no_value() {
   local file=$1 text value pieces i
   shift
