@@ -86,14 +86,37 @@
           "x86_64-linux"
           # ...
         ];
-        perSystem = { config, pkgs, ... }: {
-          # Recommended: move all package definitions here.
-          # e.g. (assuming you have a nixpkgs input)
-          # packages.foo = pkgs.callPackage ./foo/package.nix { };
-          # packages.bar = pkgs.callPackage ./bar/package.nix {
-          #   foo = config.packages.foo;
-          # };
-        };
+        perSystem =
+          {
+            config,
+            pkgs,
+            lib,
+            ...
+          }:
+          {
+            # Recommended: move all package definitions here.
+            # e.g. (assuming you have a nixpkgs input)
+            # packages.foo = pkgs.callPackage ./foo/package.nix { };
+            # packages.bar = pkgs.callPackage ./bar/package.nix {
+            #   foo = config.packages.foo;
+            # };
+
+            # `nix fmt` formats every .nix file of the repository; `nix flake check` fails when one is not formatted.
+            formatter = pkgs.nixfmt-tree;
+            checks.nixfmt =
+              pkgs.runCommand "nixfmt-check"
+                {
+                  nativeBuildInputs = [ pkgs.nixfmt ];
+                  src = lib.fileset.toSource {
+                    root = ./.;
+                    fileset = lib.fileset.fileFilter (file: file.hasExt "nix") ./.;
+                  };
+                }
+                ''
+                  find "$src" -name '*.nix' -print0 | xargs -0 nixfmt --check
+                  touch "$out"
+                '';
+          };
       }
     );
 }

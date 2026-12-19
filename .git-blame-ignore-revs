@@ -1,0 +1,5 @@
+# Commits that only format code. GitHub's blame skips them; for a local clone, run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: format every .nix file with nixfmt
+4f7db5341aa7e076d6356aefdc6fa77d904de8b6
