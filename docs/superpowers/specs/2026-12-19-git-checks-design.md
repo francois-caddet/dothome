@@ -48,8 +48,8 @@ way. The two other rules should hold without anyone having to remember them.
 2. **Commit, amend or merge** (`commit-msg`): secrets in the message; its form, if asked for.
 3. **Push** (`pre-push`): secrets in the content and the messages of every commit about to be published.
 
-A cherry-pick, a revert or a rebase that meets no conflict runs none of the commit events (measured), and neither does
-`--no-verify`. The check at push is what catches those.
+A cherry-pick or a revert that meets no conflict runs none of the commit events; a rebase and `git am` run none, with or
+without a conflict (measured again during Task 2); and neither does `--no-verify`. The check at push is what catches those.
 
 ### Secrets
 
