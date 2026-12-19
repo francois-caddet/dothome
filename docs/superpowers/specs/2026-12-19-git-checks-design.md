@@ -1,17 +1,17 @@
-# Git checks: no secret, formatted Nix files, conventional titles
+# Git checks: no secret, formatted Nix files, conventional commit messages
 
-Design, 2026-12-19. Decisions marked USER are the user's; those marked CALL are the author's, open to correction.
+Design, 2026-12-19, approved by the user that day with the check of the whole commit message. Decisions marked USER are the user's; those marked CALL are the author's, open to correction.
 
 ## Intent
 
-Git itself refuses a commit that contains a secret, has unformatted Nix files, or has a title outside Conventional
+Git itself refuses a commit that contains a secret, has unformatted Nix files, or has a message outside Conventional
 Commits. A leak "must never be committed" (USER, 2026-12-15); today only a scan run by hand before a push stands in the
 way. The two other rules should hold without anyone having to remember them.
 
 ## Goals
 
 1. Secrets are checked in every repository of the user's account, with nothing to set up in a repository (USER).
-2. Formatting and titles are checked only in repositories that ask for it, dothome first (USER).
+2. Formatting and commit messages are checked only in repositories that ask for it, dothome first (USER).
 3. A repository's own hooks keep working, unchanged.
 4. Every refusal can be read by ear: short plain sentences, no colour, no box, no banner. It says what is wrong, where,
    and what to do next. It never shows the secret.
@@ -22,7 +22,7 @@ way. The two other rules should hold without anyone having to remember them.
 - Cleaning secrets out of commits that already exist.
 - Checks for people who do not use dothome. A project that gets other contributors can add git-hooks.nix later; its hooks
   run beside these.
-- A rule on titles in the global CLAUDE.md: later, when the user says so (USER).
+- A rule on commit messages in the global CLAUDE.md: later, when the user says so (USER).
 
 ## What would make it a failure
 
@@ -43,7 +43,7 @@ way. The two other rules should hold without anyone having to remember them.
 ## What happens, and when
 
 1. **Commit or amend** (`pre-commit`): secrets in the staged content; formatting, if asked for.
-2. **Commit, amend or merge** (`commit-msg`): secrets in the message; title, if asked for.
+2. **Commit, amend or merge** (`commit-msg`): secrets in the message; its form, if asked for.
 3. **Push** (`pre-push`): secrets in the content and the messages of every commit about to be published.
 
 A cherry-pick, a revert or a rebase that meets no conflict runs none of the commit events (measured), and neither does
@@ -85,19 +85,23 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
   partial commit is judged on what it commits.
 - The refusal names the files and says to run `nix fmt`, then to stage them again. The hook changes no file (CALL).
 
-### Titles
+### Commit messages
 
-- Conventional Commits 1.0.0, checked by the tool `committed`. Types: build, chore, ci, docs, feat, fix, perf, refactor,
-  revert, style, test. `scripts`, used 42 times in dothome, becomes a scope: `feat(scripts): ...` (CALL, told to the user
-  on 2026-12-19). No rule on length, capitals or mood (CALL).
-- Titles git writes itself are accepted: `Merge ...`, `Revert "..."`, `Reapply "..."`, `fixup!`, `squash!` and `amend!`
-  (CALL). The text `merge --squash` proposes is not a title and is refused.
-- Titles are checked when a commit is made, not at push, and not while a cherry-pick, a revert or a rebase is under way
-  (CALL): commits that already exist are left alone. A title reworded during a rebase is therefore not checked.
+- The whole message is checked against Conventional Commits 1.0.0, not only its first line: type, scope, description, the
+  blank line before the body, the footers and the breaking change footer.
+- Two tools from nixpkgs run, `committed` and `convco`, and both must accept the message (USER, 2026-12-19): each refuses
+  faults the other lets through (see Measured). Their configuration is dothome's, never one found in the repository.
+- Types: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test. `scripts`, used 42 times in dothome,
+  becomes a scope: `feat(scripts): ...` (CALL, told to the user on 2026-12-19). No rule on length, capitals or mood (CALL).
+- Messages whose first line git writes itself are accepted: `Merge ...`, `Revert "..."`, `Reapply "..."`, `fixup!`,
+  `squash!` and `amend!` (CALL). The text `merge --squash` proposes is refused: it is a draft to rewrite. Both tools refuse
+  the first three forms and `convco` the last three as well (measured), so the hook recognises all six itself.
+- Messages are checked when a commit is made, not at push, and not while a cherry-pick, a revert or a rebase is under way
+  (CALL): commits that already exist are left alone. A message reworded during a rebase is therefore not checked.
 
 ### Asking for a check
 
-- A file named `.git-checks` at the top of the repository, committed, one check per line: `formatting`, `titles`. Empty
+- A file named `.git-checks` at the top of the repository, committed, one check per line: `formatting`, `commits`. Empty
   lines and lines starting with `#` are ignored.
 - It is read from the staged content, so that the commit that adds it is already checked.
 - An unknown word refuses the commit and names the word: a typing mistake must not turn a check off.
@@ -132,7 +136,11 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
   3.100.1 without its online test 55, gitleaks with the three rules 89. The rules were written after seeing what was missed,
   so 89 flatters them. trufflehog knows services that were not among the 18 kinds. On the user's commits it raised one
   finding, false, in `burn-tts`.
-- About 20 ms for each gitleaks run and for nixfmt, 2 ms for `committed`.
+- `committed` 1.1.12 and `convco` 0.7.2, on 6 correct messages and 8 faulty ones: both accept the 6. `committed` misses a
+  missing space after the colon; `convco` misses a body with no blank line before it and a breaking change footer without
+  text; neither refuses "breaking change" in lowercase, which the specification makes ordinary text. On dothome's 281
+  commits, both accept the 207 whose first line follows the specification and refuse the 74 others.
+- About 20 ms for each gitleaks run and for nixfmt, 2 ms for `committed`; `convco` was not timed.
 
 ## Limits, stated
 
@@ -153,7 +161,8 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
 - Covered at least: a secret in a file, in a message, in a commit made with `--no-verify` then pushed, in a cherry-picked
   commit, in a merge commit; a secret in a file that `.gitattributes` hides; new numbers under an unchanged name; an
   untracked `.gitleaksignore`; a first push to a new remote; a partial commit of a file whose other part is unformatted; a
-  cherry-pick finished after a conflict; a wrong word in `.git-checks`;
+  cherry-pick finished after a conflict; a fault that only `committed` sees and one that only
+  `convco` sees; a wrong word in `.git-checks`;
   a repository without `.git-checks`; a repository with its own hook in `.git/hooks` and one with its own `core.hooksPath`;
   a tool that cannot run; a refusal that does not contain the secret.
 - The secret check is replayed on the same commits before it is installed, chosen by the same rule: no finding beyond the
