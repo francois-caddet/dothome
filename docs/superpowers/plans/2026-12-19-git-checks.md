@@ -38,7 +38,7 @@ Five things the design does not mention, each tested in the task named.
 
 1. Git does not tell a hook its event, but the number of arguments does: none at `pre-commit`, one (the message file) at `commit-msg`, two at `pre-push`. `GIT_INDEX_FILE` may be a relative path or a temporary index.
 2. `--remerge-diff` skips a merge with three parents or more, with no error. `--diff-merges=separate` shows it once against each parent: a secret typed into the merge comes once per parent, one that a merged branch already holds comes fewer times. `first-parent` would report the second too, under a new fingerprint.
-3. Settings can blind gitleaks without an error (`color.ui=always` gives "0 commits scanned" and status 0) or spoil its fingerprints. Two things prevent it; with both, none of some 50 settings hid a finding in silence. First, these `--log-opts`, split at single spaces: `--no-color --no-textconv --no-ext-diff --default-prefix --root --pretty=medium --date=default --no-show-signature --no-abbrev-commit`. Second, for `core.bigFileThreshold`, `core.attributesFile`, `git replace`, `git -c` and `GIT_TRACE`, the environment Task 3 gives. At commit, `git diff-index -p` needs `--text --no-ext-diff --no-textconv`; with `--numstat`, `--text` does nothing.
+3. Settings can blind gitleaks without an error (`color.ui=always` gives "0 commits scanned" and status 0) or spoil its fingerprints. Two things prevent it; with both, none of some 50 settings hid a finding in silence or changed its line. First, these `--log-opts`, split at single spaces: `--no-color --no-textconv --no-ext-diff --default-prefix --root --pretty=medium --date=default --no-show-signature --no-abbrev-commit --inter-hunk-context=0`. Second, for `core.bigFileThreshold`, `core.attributesFile`, `git replace`, `git -c` and `GIT_TRACE`, the environment Task 3 gives. At commit, `git diff-index --cached -p` needs `--text --no-ext-diff --no-textconv`; with `--numstat`, `--text` does nothing.
 4. `--text` costs 2 min 44 s for a 100 MB binary file. With `GIT_ATTR_SOURCE` set to the empty tree's name instead (from `git hash-object -t tree /dev/null`, as SHA-256 repositories have another), git ignores every `.gitattributes` and still skips what it takes for binary itself (a NUL byte in the first 8,000): 0.2 s. Only `.git/info/attributes` still counts then: `--text` is added in a repository that has one.
 5. gitleaks reads `.gitleaksignore` in its source folder and accepts entries without a commit. Run from an empty folder with `GIT_DIR` absolute, it reads none.
 6. For a merge that had a conflict, gitleaks gives the path as `b/PATH`, in the fingerprint too.
@@ -111,11 +111,11 @@ Five things the design does not mention, each tested in the task named.
 - In the test set: `checks` (the package), and `broken.VARIANT` (the configuration file with a package whose gitleaks is a stand-in): `missing`, `errorStatus` (an error line, status 1), `errorLine` (an error line, status 0), `noReport` (the finding status, no report).
 
 **Decisions:**
-- Staged content comes from `git cat-file`, never from the working folder or through filters. Submodules, symbolic links, deletions and binary files are left out. Binary means a NUL byte in the first 8,000, read by the program itself, so no attribute or setting decides it.
+- The list of staged files comes from `git diff-index --cached --raw -z`; no name is read from a patch, where git quotes it even with `-z`. Content comes from `git cat-file`, never from the working folder or through filters. Submodules, symbolic links, deletions and binary files are left out. Binary means a NUL byte in the first 8,000, read by the program itself, so no attribute or setting decides it.
 - A line is changed when the commit adds or changes it (measured item 3), compared with the empty tree before the first commit; while a merge is being finished, when it differs from every parent. Moving a file changes no line.
 - Every git call has `GIT_NO_REPLACE_OBJECTS=1` and no `GIT_TRACE` variable.
 - A finding is reported when one of its lines is changed; on line 0, when the commit adds or changes the file.
-- Every `.p12` and `.pfx` file, in any case, that `git diff-index --no-renames --name-only --diff-filter=d` lists is a finding of the rule `pkcs12-file` at line 0: binary, text, link or moved. While a merge is being finished, only when it is listed against every parent. gitleaks' own finding of that rule counts as the same one.
+- Every `.p12` and `.pfx` file, in any case, that `git diff-index --cached -z --no-renames --name-only --diff-filter=d` lists is a finding of the rule `pkcs12-file` at line 0: binary, text, link or moved. While a merge is being finished, only when it is listed against every parent. gitleaks' own finding of that rule counts as the same one.
 - `scan_folder` writes each file under its own path in a subfolder of a private temporary folder, after one empty line that it takes off the line numbers again, and removes the folder at the end.
 - gitleaks runs with dothome's configuration, `--redact=100`, a JSON report and the status 42 for findings. Accepted: status 0, no ` ERR ` or ` FTL ` line, a readable report. Findings: 42 and a report that names at least one. Anything else: COULD NOT RUN.
 - The message is read down to the first line that ends with ` ------------------------ >8 ------------------------`, whatever the comment mark before it. gitleaks gets `--ignore-gitleaks-allow` for it.
@@ -124,7 +124,7 @@ Five things the design does not mention, each tested in the task named.
 - `Commit refused: 1 possible secret.` (or `2 possible secrets.`), then `File PATH, line N, rule RULE.` or `The message, line N, rule RULE.` for each.
 - For a file: take the secret out, or, if it is not one, put the comment `gitleaks:allow` on that line or on the first line of a list; then stage the file again.
 - For a `.p12` or `.pfx` file, a sentence without a line: such a file usually holds a private key; take it out of the commit. If it belongs in the repository, such as a test certificate, commit it with `--no-verify`; the push then prints the fingerprint to record.
-- For a message: reword it; git kept it. Run the same `git commit` again, with its own options and `-e -F PATH` in place of the message, and `-v` too when the file holds the cut line. When the file is `MERGE_MSG`: `git commit -e -F PATH`. PATH is absolute and quoted for the shell, as `$'...'` when it is not ASCII.
+- For a message: reword it; git kept it. Run the same `git commit` again, with its own options and `-e -F PATH` in place of the message, and `-v` too when the file holds the cut line. When the file is `MERGE_MSG`: `git commit -e -F PATH`, and a message typed in the editor must be typed again. PATH is absolute and quoted for the shell, as `$'...'` when it is not ASCII.
 - `COULD NOT RUN: `, the reason, then: nothing was checked, so git refuses; the fault is in dothome's checks.
 - Findings come in the order of commit, path and line; gitleaks gives them in none. Control and non-ASCII characters in a name are printed as escapes.
 
@@ -134,7 +134,7 @@ Five things the design does not mention, each tested in the task named.
   - `allow`: `gitleaks:allow` on the line, and on a list's first line, accepted.
   - `attributes`: files marked `-diff` and `binary` in `.gitattributes`, `-diff` in `.git/info/attributes` and in a `core.attributesFile`, and `core.bigFileThreshold=10`, refused.
   - `skipped-names`: a token in `package-lock.json`, in `yarn.lock`, in an `.svg` and below `node_modules/`, and a password in the address of a `resolved` line of `package-lock.json`, refused. Task 1's `go.sum`, accepted.
-  - `p12`: a binary `.p12`, a binary `.PFX`, and another file renamed to `.p12`, refused; one deleted, and one that a merged branch holds, accepted.
+  - `p12`: a binary `.p12`, one whose name has an accent, a binary `.PFX`, and another file renamed to `.p12`, refused; one deleted, one that a merged branch holds, and a tracked one changed but not staged, accepted.
   - `pem`: with a private key, refused; with only a certificate, accepted.
   - `own-config`: a `.gitleaks.toml` that allows everything, and a `.gitleaksignore` that names the finding, staged then untracked, change nothing: refused.
   - `message`: a token in the body, in a `#` line, beside `gitleaks:allow`, and in a message starting with `MZ`, refused. Below the cut line of `git commit -v`, accepted, also with `core.commentChar` set to `;`.
@@ -153,7 +153,7 @@ Five things the design does not mention, each tested in the task named.
 - [ ] **Step 3: Write the package, the program and the hook. Run the test.** Expected: PASS.
 - [ ] **Step 4: Plant.**
   - Findings not limited to changed lines: `old-line`, `merge-conflict`, `not-files`. Only a finding's first line compared: `numbers-changed`.
-  - The working folder read: `partial`. No `--text`: `attributes`. Binary files not left out: `large`. The default list of names left in, as in Task 1: `skipped-names`. No check of names: `p12`. Nothing checked before the first commit: `token`. No `--config`, with the files at the root of the scanned folder: `own-config`.
+  - The working folder read: `partial`. No `--text`: `attributes`. Binary files not left out: `large`. The default list of names left in, as in Task 1: `skipped-names`. No check of names, then no `--cached` in it, then no `-z`: `p12`. Nothing checked before the first commit: `token`. No `--config`, with the files at the root of the scanned folder: `own-config`.
   - The cut line ignored, then the added empty line left out: `message`.
   - Error lines ignored: `broken`, `errorLine`. gitleaks' report printed, without `--redact`: `token`.
 - [ ] **Step 5: Run Task 1's tests again, commit** (`feat(git-checks): refuse a secret at commit`). **Review.**
@@ -164,7 +164,7 @@ Five things the design does not mention, each tested in the task named.
 
 **Files:**
 - Create: `scripts/test-git-checks-push.sh`, `scripts/replay-git-checks.sh`
-- Modify: `git-checks/git-checks.py`, `git-checks.nix` (event `pre-push`), `scripts/test-git-checks.nix` (variant `sawNothing`: "0 commits scanned", status 0)
+- Modify: `git-checks/git-checks.py`, `git-checks.nix` (event `pre-push`), `scripts/test-git-checks.nix` (variants with status 0: `sawNothing`, "0 commits scanned"; `noCount`, no such line)
 
 **Interfaces:**
 - Consumes: `Finding`, `scan_folder`, `refuse`, `could_not_run`.
@@ -172,10 +172,10 @@ Five things the design does not mention, each tested in the task named.
 
 **Decisions:**
 - The revisions are the local object of each line git gives, except deletions, then `--not --remotes`. No line left: accepted.
-- `git rev-list` runs on them first; if it fails, COULD NOT RUN. gitleaks reads the content as measured items 3 to 5 say, in two runs over the same revisions: `--max-parents=2 --remerge-diff`, then `--min-parents=3 --diff-merges=separate`. A finding of the second run counts when the same place (path, rule, line, column) comes once for each parent. The messages, read whole, go through one `scan_folder` call, one file per commit.
-- `.p12` and `.pfx` names are looked for with `git log --no-renames --name-only --diff-filter=d -z`, in the same two runs: same revisions, options, environment and rule for three parents. The fingerprint is `COMMIT:PATH:pkcs12-file:0`, as gitleaks gives it for a text file; a finding of both counts once. The exceptions apply.
+- `git rev-list` runs on them first; if it fails, COULD NOT RUN. gitleaks reads the content as measured items 3 to 5 say, in two runs over the same revisions: `--max-parents=2 --remerge-diff`, then `--min-parents=3 --diff-merges=separate`. A finding of the second run counts, once, when the same path, rule and line come at least as many times as the commit has parents. The column is left out: it changes with the lines around. The cost: a line with two tokens that a merged branch already holds is reported again, with a fingerprint to record. The messages, read whole, go through one `scan_folder` call, one file per commit.
+- `.p12` and `.pfx` names are looked for with `git log --no-renames --name-only --diff-filter=d -z`, in the same two runs: same revisions, options (with a format of its own in place of `--pretty`), environment and rule for three parents. The fingerprint is `COMMIT:PATH:pkcs12-file:0`, as gitleaks gives it for a text file; a finding of both counts once. The exceptions apply.
 - The environment of both runs: only the installed git on PATH; `GIT_NO_REPLACE_OBJECTS=1`; no `GIT_TRACE` variable and no `GIT_CONFIG_PARAMETERS`; `core.bigFileThreshold=512m` and `core.attributesFile=/dev/null`, added through `GIT_CONFIG_COUNT`.
-- A run reports "0 commits scanned" while `git log --numstat`, with the same options and environment, shows added lines: COULD NOT RUN.
+- A run gives no count of commits, or "0 commits scanned" while `git log --numstat`, with the same options and environment, shows added lines: COULD NOT RUN.
 - The exceptions are the lines of `.gitleaksignore` in HEAD that start with a full commit name. They never apply to a message.
 - The fingerprint is printed as gitleaks gives it, accents included, with only control characters escaped; the sentence has the real path: without `b/` (measured item 6) when the commit has no file at the printed one.
 
@@ -185,7 +185,7 @@ Five things the design does not mention, each tested in the task named.
   - `clean`: a first push, accepted.
   - `no-verify`: a token committed with `--no-verify`, refused at the first push to a new remote with its fingerprint; the same when a later commit took the token out.
   - `cherry-pick`: a token brought by a cherry-pick, refused.
-  - `merge`: a token typed while resolving a conflict, added to a clean merge, and added to a merge of three branches, refused with the real path. A merge of three branches, one of which holds a token with its exception: accepted.
+  - `merge`: a token typed while resolving a conflict, added to a clean merge, and added to a merge of three branches, refused with the real path. So is one typed at the end of a file that only one of three merged branches has, and one at the end of a known file in a saved stash (`git stash -u`) made into a branch. A merge of three branches, one of which holds a token with its exception: accepted.
   - `message`: refused, without a fingerprint. `attributes`: files that only `.gitattributes` hides, refused.
   - `exceptions`: the fingerprint in an untracked or only staged `.gitleaksignore`, or committed without its commit name, refused; committed whole, accepted, also for both kinds of merge, a file name with an accent and a SHA-256 repository.
   - `skipped-names` and `pem`: Task 2's files, committed with `--no-verify`, the same results.
@@ -193,18 +193,18 @@ Five things the design does not mention, each tested in the task named.
   - `own-config`: a committed `.gitleaks.toml` that allows everything, refused.
   - `known`: commits a remote-tracking branch already has, accepted.
   - `refs`: `--all` with several branches, a tag, a linked worktree and a bare repository, refused; a deletion and a push with nothing new, accepted.
-  - `settings`: refused, with the whole fingerprint, under each of `color.ui=always`, `format.pretty=oneline`, `log.date=relative`, `log.showRoot=false`, `log.abbrevCommit=true`, `log.showSignature=true` with a signed commit, `core.bigFileThreshold=10` (set, and given with `git -c`), `-diff` in a `core.attributesFile` and in `.git/info/attributes`, a commit that `git replace` hides, and `GIT_TRACE=1`.
+  - `settings`: refused, with the whole fingerprint, under each of `color.ui=always`, `format.pretty=oneline`, `log.date=relative`, `log.showRoot=false`, `log.abbrevCommit=true`, `diff.interHunkContext=50` with two changes in one known file, `log.showSignature=true` with a signed commit, `core.bigFileThreshold=10` (set, and given with `git -c`), `-diff` in a `core.attributesFile` and in `.git/info/attributes`, a commit that `git replace` hides, and `GIT_TRACE=1`.
   - `large`: Task 2's file, pushed within 10 seconds.
   - `own-hooks`: a `pre-push` in `.git/hooks`, and one in a local `core.hooksPath`, each receive the list of commits.
-  - `broken`: every variant, `sawNothing` included. `history`: its lines and three statuses.
+  - `broken`: every variant, the two new ones included. `history`: its lines and three statuses.
 - [ ] **Step 2: See it fail:** the refused cases, because the push went through.
 - [ ] **Step 3: Write the push check and `history`. Run the test.** Expected: PASS.
 - [ ] **Step 4: Plant.**
-  - No `--remerge-diff`, then no second run, then `first-parent` in it: `merge`. Each option and each part of the environment that `settings` names left out in turn: `settings`. No `--not --remotes`: `known`.
+  - No `--remerge-diff`, then no second run, then `first-parent` in it, then the column kept in the comparison: `merge`. Each option and each part of the environment that `settings` names left out in turn: `settings`. No `--not --remotes`: `known`.
   - The default list of names left in, as in Task 1: `skipped-names`. No check of names, then no `--diff-filter`: `p12`.
   - No empty attribute source: `attributes`, whose repository has `attr.tree=HEAD`; without that setting, git reads no `.gitattributes` from an empty folder.
   - gitleaks run in the repository's folder, then entries without a commit kept: `exceptions`. The first one without `--config` too: `own-config`.
-  - No "0 commits" guard: `broken`, `sawNothing`. The empty tree's SHA-1 name written in: `exceptions`.
+  - No "0 commits" guard: `broken`, `sawNothing` and `noCount`. The empty tree's SHA-1 name written in: `exceptions`.
 - [ ] **Step 5: Write `replay-git-checks.sh ROOT`.** It finds the repositories below ROOT, linked worktrees left out, and runs `git-checks history --all --since=2026-01-01 --author=[Cc]addet` in each that has such commits, six at a time. It writes nothing in them and never prints a value. First it must find a token planted in a throwaway repository. PASS when nothing is found beyond the three known findings: two in `mcus/alif-b1`, `tools/ahi-probe/src/main.rs`, one in `llms/tts/burn-tts`, `CLAUDE.md`. No repository, no commit or no planted token found: COULD NOT RUN.
 - [ ] **Step 6: Run it on `/home/francois/Devel`** through heavy-job. Expected: PASS. A new false finding goes back to the rules, with a case in Task 1's test. A real secret stops the work: tell the user its place and rule at once.
 - [ ] **Step 7: Run the earlier tests again, commit** (`feat(git-checks): refuse a secret at push`). **Review.**
@@ -257,7 +257,7 @@ Five things the design does not mention, each tested in the task named.
   - One `section` missing: the build fails; without the build's check too: `good`. The default `scopeRegex`: `good`.
   - Unknown words skipped: `words`. `.git-checks` read from the working folder: `index`. committed run in the repository without `--config`: `own-config`. nixfmt given the working file: `formatting`.
   - Operations under way not looked for: `under-way`; looked for as files: `reftable`. No `--ref-format`: `reftable`. The real name given to nixfmt: `formatting`. A tool's output printed: `quiet`.
-- [ ] **Step 5: Add dothome's `.git-checks`,** both words and a comment line that points to `git-checks.nix`, and complete the module's header comment. It gives the way to commit a `.p12` that belongs there, the design's limits, and three more: with a `.git/info/attributes`, a push reads binary files too, slowly; a push of more than about 3,200 references ends with COULD NOT RUN; a finding in a file whose name holds a line break cannot be exempted.
+- [ ] **Step 5: Add dothome's `.git-checks`,** both words and a comment line that points to `git-checks.nix`, and complete the module's header comment. It gives the way to commit a `.p12` that belongs there, the design's limits, and four more: with a `.git/info/attributes`, a push reads binary files too, slowly; a push of more than about 3,200 references ends with COULD NOT RUN; a finding in a file whose name holds a line break cannot be exempted; a `.p12` that two merged branches both changed, settled by taking one side, is refused at push under a new fingerprint.
 - [ ] **Step 6: Run the earlier tests again, commit** (`feat(git-checks): check formatting and messages where asked`). **Review.**
 
 ---
