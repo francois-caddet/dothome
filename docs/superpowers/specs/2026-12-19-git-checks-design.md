@@ -1,6 +1,8 @@
 # Git checks: no secret, formatted Nix files, conventional commit messages
 
-Design, 2026-12-19, approved by the user that day with the check of the whole commit message. Decisions marked USER are the user's; those marked CALL are the author's, open to correction.
+Design, 2026-12-19, approved by the user that day with the check of the whole commit message (`2bde884`).
+Amended the same day after the review of the plan: files gitleaks skips by name, `.p12` files, merges of three branches or
+more, and the limits found by trial. The amendment is approved with the plan. Decisions marked USER are the user's; those marked CALL are the author's, open to correction.
 
 ## Intent
 
@@ -54,6 +56,12 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
 - Tool: gitleaks, with its default rules and three more (CALL, after a comparison with trufflehog that the user asked
   about; see Measured). It never contacts another service. trufflehog, which by default tries each candidate with the service it seems to belong to, stays
   a tool to run by hand, to learn whether a leaked key still works.
+- gitleaks has a list of file names it never reads (lock files, `go.sum`, SVG images, `node_modules` and others). It is not
+  used, except for `go.sum`, which holds only checksums (USER, 2026-12-19): a tool that writes a lock file can put the
+  password of a private package server in it.
+- A file named `.p12` or `.pfx` is refused at commit and at push, whatever it holds (USER, 2026-12-19): it is the usual
+  container of a private key, and nothing can read it without its password. A `.pem` file is judged on its content: a
+  private key is refused, a certificate is accepted.
 - The three added rules:
   1. a key written as a list of 16 or more numbers, on one line or several, when the name it is given contains key, psk,
      secret or passw: a Nix list, a YAML list (inline and with dashes), a Rust array. This is the form of the key that
@@ -64,8 +72,9 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
   changes are reported (CALL). Reading whole files catches a key whose numbers change while its name line does not, and
   leaves nothing for the repository's `.gitattributes` to hide.
 - **At push**, the commits checked are those that no branch known from a remote already has. For a repository with no
-  remote yet, that is its whole history. Content added by the merge itself is checked too, and `.gitattributes` must not be
-  able to hide a file (measured: `--remerge-diff` and `--text` do this). A branch deletion checks nothing.
+  remote yet, that is its whole history. Content added by the merge itself is checked too, also when
+  it joins three branches or more, and neither `.gitattributes` nor a git setting may hide a file or stop the check without
+  a word. The plan says how: `--text`, which an earlier version named here, took almost three minutes on a file of 100 MB. A branch deletion checks nothing.
 - The message is checked whole, lines starting with `#` included, down to the cut line under which `git commit -v` puts the
   diff.
 - The configuration is always dothome's, never a `.gitleaks.toml` found in the repository: a project must not be able to
@@ -75,7 +84,8 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
   2. for a commit that already exists, its fingerprint, which names the commit, the file, the rule and the line, in
      `.gitleaksignore`. It is read from the last commit, never from the working folder. An entry without a commit is
      ignored: it would exempt whatever is later written on that line. The refusal at push prints the fingerprint.
-  A message has no exception: it is reworded.
+  A message has no exception: it is reworded. A `.p12` file that really belongs in a repository, such as a test certificate,
+  cannot hold a comment: it is committed with `--no-verify`, and its fingerprint is recorded before the push (CALL).
 - A repository where the check makes no sense: `git config hook.NAME.enabled false` in that repository. The refusal does
   not suggest it.
 
@@ -130,8 +140,12 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
 - gitleaks 8.30.1 with trial versions of the three rules, on every commit the user made in 2026 on any branch (`--all`,
   by author, 25 repositories under `~/Devel`, 4,140 commits, content and messages): 3 findings, all false. Two are in
   `mcus/alif-b1`, `tools/ahi-probe/src/main.rs`, test patterns of numbers counting up by one in variables named KEY; one is
-  in `llms/tts/burn-tts`, an old `CLAUDE.md`, a sentence about "Key settings". `alif-b1` has no remote: its first push
-  will be refused until its two fingerprints are recorded.
+  in `llms/tts/burn-tts`, an old `CLAUDE.md`, a sentence about "Key settings". Neither project has a
+  remote: the first push of each will be refused until its fingerprints are recorded.
+- The skipped names: of 7 planted secrets, 6 of them in such files, gitleaks finds 1 with its list and 7 without. On the 307
+  text files with such names in the repositories under `~/Devel`, reading them raises findings in one file only, nixpkgs'
+  `go.sum`, present twice. No repository there holds a `.p12` or `.pfx` file; 71 `.pem` files hold no private key, 59 do,
+  all in other people's projects.
 - 90 secrets made up for the test, five each of 18 common kinds: gitleaks with its default rules caught 74, trufflehog
   3.100.1 without its online test 55, gitleaks with the three rules 89. The rules were written after seeing what was missed,
   so 89 flatters them. trufflehog knows services that were not among the 18 kinds. On the user's commits it raised one
@@ -146,7 +160,13 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
 
 - A git older than 2.54, for example from a project's development shell, runs none of this and says nothing.
 - gitleaks does not see short random values without a telling name, author names and addresses, file names, or the inside
-  of a file that holds a NUL byte, which it takes for a binary file.
+  of a file that git takes for binary (a NUL byte near its start). Nor does it see a token of unknown form at the end of an
+  address, as in `?token=...`.
+- At commit, a secret that lies across a cut is not seen: a file with no empty line is read in pieces of about 125,000
+  bytes. The check at push reads it whole.
+- The message of an annotated tag is not read, nor a tag that points straight at a file. Of a git-lfs file only the pointer
+  is. A commit that any remote already has, another clone on the same disk included, is not read again.
+- Large text files cost about a third of a second per MB at commit, and half a second at push.
 - At push only added lines are read, so a list of numbers changed under an unchanged name, in a commit that skipped the
   first check, is not seen.
 - The hooks use the nixfmt of the installed configuration. If a repository locks another version, `nix flake check` and the
@@ -160,7 +180,8 @@ A cherry-pick, a revert or a rebase that meets no conflict runs none of the comm
   Planted secrets are made up when the test runs and never written in this repository.
 - Covered at least: a secret in a file, in a message, in a commit made with `--no-verify` then pushed, in a cherry-picked
   commit, in a merge commit; a secret in a file that `.gitattributes` hides; new numbers under an unchanged name; an
-  untracked `.gitleaksignore`; a first push to a new remote; a partial commit of a file whose other part is unformatted; a
+  untracked `.gitleaksignore`; a first push to a new remote; a merge of
+  three branches; a secret in a lock file; a `.p12` file, at commit and at push; a `.pem` file with a key and one without; a partial commit of a file whose other part is unformatted; a
   cherry-pick finished after a conflict; a fault that only `committed` sees and one that only
   `convco` sees; a wrong word in `.git-checks`;
   a repository without `.git-checks`; a repository with its own hook in `.git/hooks` and one with its own `core.hooksPath`;
