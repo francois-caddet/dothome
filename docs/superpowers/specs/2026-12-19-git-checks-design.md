@@ -111,6 +111,11 @@ none (measured again during Task 2). The check at push is what catches those.
   the first three forms and `convco` the last three as well (measured), so the hook recognises all six itself.
 - Messages are checked when a commit is made, not at push, and not while a cherry-pick, a revert or a rebase is under way
   (CALL): commits that already exist are left alone. A message reworded during a rebase is therefore not checked.
+- `nix flake update --commit-lock-file` writes its own first line, `flake.lock: Update`, which is refused. On the NixOS
+  machine the user's nix configuration sets it to `chore(flake): update inputs` (USER, 2026-12-20). Not in `flake.nix`: the
+  setting there wins over a message given on the command line (measured).
+- A merge keeps the first line that git writes. `merge.log` is on in the user's git configuration, so that its message lists
+  the merged commits (USER, 2026-12-20).
 
 ### Asking for a check
 
