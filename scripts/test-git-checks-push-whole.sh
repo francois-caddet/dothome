@@ -2,7 +2,8 @@
 # Test that the check at push reads all that a push would publish, with the hooks that fcaddet declares (git-checks.nix,
 # git-checks/): whatever the settings, the attributes and the size of the push are, and that it says COULD NOT RUN when a
 # tool fails. What a push must do is in scripts/lib/git-checks-push-test.sh, and scripts/test-git-checks-push.sh is the test
-# of where a secret is found and of what is said. The two can run side by side.
+# of where a secret is found and of what is said, and scripts/test-git-checks-push-changed.sh that of a secret that a commit
+# changes in part. The three can run side by side.
 # The cases broken and git-fails give the hook a tool that fails in one way. The case large is timed, with a limit far above
 # what it takes: run nothing that keeps all processors or the disk busy beside this test, such as a build.
 # Usage: test-git-checks-push-whole.sh (no argument).
@@ -11,7 +12,7 @@ source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(
 source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-push-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push-whole.sh (no argument)"
 CASES=(
-  attributes own-config settings merge-program large counted unread odd-commits odd-remote many-commits many-references
+  attributes own-config settings merge-program large cut counted unread odd-commits odd-remote many-commits many-references
   broken git-fails nothing-left
 )
 gc_setup
@@ -205,6 +206,48 @@ accepted "20 MB" "$repo" "${PUSH[@]}"
 took=$(($(now) - before))
 echo "    a push of a binary file of 20 MB takes $took ms"
 if [ "$took" -gt 10000 ]; then bad "it takes $took ms, more than 10 seconds"; fi
+finish
+
+# In a folder, gitleaks reads a text in pieces of about 125,000 bytes when it has no empty line, and does not see a key that
+# lies across two of them. In what a commit adds, it sees every key.
+start cut
+pair cut
+{ ordinary 1 2500; for number in {1..60}; do pem "PRIVATE KEY"; done; } | put "$repo" keys.txt
+record
+mkdir "$WORK/cut" || could_not_run "cannot make a folder"
+VALUES+=("$(sed -n 2502p "$repo/keys.txt")" "$(sed -n 2919p "$repo/keys.txt")")
+cp "$repo/keys.txt" "$WORK/cut" || could_not_run "cannot copy a file"
+status=0
+"$GC_GITLEAKS" dir "$WORK/cut" --config "$GC_RULES" --exit-code 42 --redact=100 --report-format json --report-path "$WORK/cut.json" \
+  >"$WORK/cut.log" 2>&1 || status=$?
+[ "$status" = 42 ] || could_not_run "gitleaks ends with status $status"
+count=$(jq length "$WORK/cut.json") || could_not_run "jq cannot read the report of gitleaks"
+[ "$count" -lt 60 ] || could_not_run "gitleaks sees the $count keys in a folder, so none lies across two pieces"
+# the_keys: sets PLACES to theirs, in the last commit.
+the_keys() {
+  local number
+  PLACES=""
+  for number in {0..59}; do PLACES+=${PLACES:+$NL}$(in_file "$COMMIT" keys.txt $((2501 + 7 * number)) private-key); done
+}
+the_keys
+refused "60 keys" "$PLACES" "$repo" "${PUSH[@]}"
+# In a merge of three, one of them has the lines before such a key. Against that one, gitleaks gives the key another column.
+first=$(jq '[range(2501; 2921; 7)] - [.[].StartLine] | .[0]' "$WORK/cut.json") || could_not_run "jq cannot read the report of gitleaks"
+pair cut-three
+start_with one two
+for branch in one two main; do
+  must "$repo" switch -q "$branch"
+  if [ "$branch" = one ]; then head -n $((first - 1)) "$WORK/cut/keys.txt" | put "$repo" keys.txt; fi
+  put "$repo" "$branch.txt" "Of $branch."
+  past "$repo"
+done
+publish main one two
+three_again
+put "$repo" keys.txt <"$WORK/cut/keys.txt"
+record "Merge one and two"
+the_keys
+PLACES=$(sed -n "$(((first - 2501) / 7 + 1)),\$p" <<<"$PLACES")
+refused "the keys from line $first on, in a merge of three" "$PLACES" "$repo" "${PUSH[@]}"
 finish
 
 # --- Whether all is read. The check compares how much gitleaks reads with how much git says the commits add. Each of
@@ -499,8 +542,8 @@ must "$repo" branch -q -D with-token
 accepted "400 branches" "$repo" push -q --all origin
 finish
 
-# --- A tool that fails. What each stand-in of scripts/test-git-checks.nix makes the check say, of a clean commit with one
-# file. In its place, COMMIT stands for "Commit" and the short name. ELSEWHERE: why a stand-in is not in this table.
+# --- A tool that fails. What each stand-in of scripts/test-git-checks.nix makes the check say, of a clean commit that changes
+# one file. In its place, COMMIT stands for "Commit" and the short name. ELSEWHERE: why a stand-in is not in this table.
 declare -A REASONS=(
   [missing]="gitleaks cannot be started"
   [errorStatus]="gitleaks failed, with status 1"
@@ -518,7 +561,8 @@ declare -A REASONS=(
   [emptyLog]="COMMIT, gitleaks does not read all that it adds"
   [otherNames]="git lists the commits in a form that the check does not know"
   [otherFiles]="git lists the files of the commits in a form that the check does not know"
-  [cutContent]="git stopped in the middle of a commit"
+  [noNames]="COMMIT, file notes.txt, git does not show what changes in it"
+  [cutContent]="git stopped in the middle of a file of a commit"
   [cutLog]="COMMIT, gitleaks does not read all that it adds"
   [gitleaksKilled]="gitleaks was killed"
   [gitKilled]="git rev-list was killed"
@@ -528,6 +572,7 @@ declare -A ELSEWHERE=(
   [git]="the case git-fails"
   [systemFile]="the case attributes"
   [skippedTogether]="needs two commits, below"
+  [largeFolder]="the case large of scripts/test-git-checks-push-changed.sh"
   [nameRule]="its finding has the form of those of a folder, for the test of a commit"
   [emptyPatch]="spoils git diff, which a push does not use"
   [doublePatch]="spoils git diff, which a push does not use"
@@ -544,6 +589,9 @@ if [ "$variants" != "$(printf '%s\n' "${!REASONS[@]}" "${!ELSEWHERE[@]}" | LC_AL
   bad "the stand-ins of scripts/test-git-checks.nix are not those of REASONS and ELSEWHERE"
 fi
 pair broken
+put "$repo" notes.txt "Notes."
+past "$repo"
+publish main
 # hiddenLines hides one of these lines.
 { ordinary 1 12; echo hidden; } | put "$repo" notes.txt
 record
@@ -558,6 +606,10 @@ for name in one two; do put "$repo" "$name.txt" "Clean."; record; done
 if home_of skippedTogether; then
   GC_HOME=$VARIANT_HOME cannot "skippedTogether, two messages" "gitleaks read 1 bytes of the [0-9][0-9] it was given" "$repo" "${PUSH[@]}"
 fi
+VARIANT_HOME=$WORK/homes/$CASE-otherFiles
+if [ -d "$VARIANT_HOME" ]; then
+  GC_HOME=$VARIANT_HOME cannot "otherFiles, two commits" "${REASONS[otherFiles]}" "$repo" "${PUSH[@]}"
+fi
 finish
 
 # Each call of git that the check makes, one after the other, ends with a status that says it failed, after its work.
@@ -567,6 +619,7 @@ start git-fails
 if home_of git; then
   pair git-fails
   three
+  put "$repo" README.md "A repository, changed."
   with_token typed.txt
   put "$repo" .gitleaksignore "$COMMIT:typed.txt:github-pat:3"
   record

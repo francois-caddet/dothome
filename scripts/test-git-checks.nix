@@ -23,6 +23,7 @@
 #                                        line, for the first file
 #                         skippedFile    it says that it read fewer bytes
 #                         skippedTogether  the same, but only when it is given more than one file
+#                         largeFolder    it reports an error when it is given a folder of more than 40 MB
 #                         noCount        it does not say how much it read
 #                         sawNothing     for a history, it says that it read nothing, 0 commits, and found nothing
 #                         git            one call of git ends with status 128 after its work: the one whose number is
@@ -34,12 +35,13 @@
 #                         oddMode        git diff-index gives each file a mode that git does not use
 #                         hiddenLines    git log leaves each added line "hidden" out of its patches, also for gitleaks, but
 #                                        not out of their number
+#                         noNames        git log leaves the names of the two contents out of its patches
 #                         cutLog         git log stops 20 bytes before its end for gitleaks, with status 128
 #                         emptyLog       git log prints nothing, but for gitleaks
 #                         systemFile     git acts as if /etc/gitattributes, which only root can write, took every file
 #                                        for a binary one; not when GIT_ATTR_NOSYSTEM tells it to read none
 #                         otherNames     git rev-list gives more than the names of the commits
-#                         otherFiles     git log --name-only gives its answer without the last byte
+#                         otherFiles     git log --raw gives its answer without the last byte
 #                         noPython       there is no Python for the program
 #                         noNixfmt, noCommitted, noConvco
 #                                        there is no such tool
@@ -212,6 +214,9 @@ let
       hiddenLines = ''
         if [ "$1" = -C ] || [ "$1" = log ]; then "$real" "$@" | sed '/^[+>]hidden$/d'; exit 0; fi
       '';
+      noNames = ''
+        case " $* " in *" --patch "*) "$real" "$@" | sed '/^index /d'; exit 0 ;; esac
+      '';
       cutLog = ''if [ "$1" = -C ]; then "$real" "$@" | head -c -20; exit 128; fi'';
       emptyLog = ''if [ "$1" = log ]; then "$real" "$@" >/dev/null; exit; fi'';
       systemFile = ''
@@ -221,7 +226,7 @@ let
       '';
       otherNames = ''if [ "$1" = rev-list ]; then "$real" "$@" | sed 's/^/commit /'; exit 0; fi'';
       otherFiles = ''
-        case " $* " in *" --name-only "*) "$real" "$@" | head -c -1; exit 0 ;; esac
+        case " $* " in *" --raw "*) "$real" "$@" | head -c -1; exit 0 ;; esac
       '';
     }
     // lib.mapAttrs gitleaksThat {
@@ -245,6 +250,9 @@ let
         if [ -e scan/1 ]; then sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"; fi
       '';
       skippedFile = ''sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"'';
+      largeFolder = ''
+        if [ "$1" = dir ] && [ "$(du -sb scan | cut -f 1)" -gt 40000000 ]; then echo "8:00PM ERR planted" >>"$folder/log"; fi
+      '';
       noCount = ''sed -i /scanned/d "$folder/log"'';
       sawNothing = ''
         if [ "$1" = git ]; then

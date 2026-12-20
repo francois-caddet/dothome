@@ -2,7 +2,8 @@
 # Test that git refuses a secret at push, with the hooks that fcaddet declares (git-checks.nix, git-checks/): where it is
 # found, what is said of it, and which commits are read, for all kinds of commits, repositories and pushes; and that
 # git-checks history reads commits in the same way. What a push must do is in scripts/lib/git-checks-push-test.sh, and
-# scripts/test-git-checks-push-whole.sh is the test that all is read. The two can run side by side.
+# scripts/test-git-checks-push-changed.sh is the test of a secret that a commit changes in part. A third one,
+# scripts/test-git-checks-push-whole.sh, is the test that all is read. The three can run side by side.
 # Usage: test-git-checks-push.sh (no argument).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
@@ -116,6 +117,13 @@ pair merge-three
 three
 with_token typed.txt
 refused "in a new file" "$(in_file "$COMMIT" typed.txt 3)" "$repo" "${PUSH[@]}"
+must "$repo" reset -q --hard HEAD~1
+three_again
+token
+ln -s "$(address "$TOKEN")" "$repo/link" || could_not_run "ln failed"
+must "$repo" add link
+record "Merge one and two"
+refused "in a link" "$(in_file "$COMMIT" link 1)" "$repo" "${PUSH[@]}"
 for file in one.txt main.txt; do
   must "$repo" reset -q --hard HEAD~1
   three_again
@@ -224,7 +232,7 @@ token
 { ordinary 1 100; address "$TOKEN"; } | put "$repo" moved.txt
 must "$repo" rm -q deleted.bin
 token
-{ ordinary 201 300; address "$TOKEN"; } | put "$repo" $'a new\nfile.txt'
+{ address "$TOKEN"; ordinary 201 300; } | put "$repo" $'a new\nfile.txt'
 token
 { random 900; notes "$TOKEN"; } | put "$repo" picture.bin
 token
@@ -234,7 +242,7 @@ token
 record
 unshown 5
 excepted "a file that was in UTF-16" "$(in_file "$COMMIT" settings.ini 3)" "$COMMIT:settings.ini:github-pat:3" \
-  "$(in_file "$COMMIT" moved.txt 101)$NL$(in_file "$COMMIT" 'a new\nfile.txt' 101)"
+  "$(in_file "$COMMIT" moved.txt 101)$NL$(in_file "$COMMIT" 'a new\nfile.txt' 1)"
 pair became-text-merge
 conflicting settings.ini "docs: on other" utf_16
 token
@@ -926,17 +934,6 @@ fi
 finish
 
 # --- The command for a history: one line for each finding, with nothing taken out by .gitleaksignore.
-# read_history WHAT LINES ARGUMENT...: it prints exactly these LINES, in any order.
-read_history() {
-  local what=$1 lines=$2 wanted=1 found
-  shift 2
-  if [ -z "$lines" ]; then wanted=0; fi
-  direct "$repo" history "$@" </dev/null
-  found=$(LC_ALL=C sort "$OUT")
-  if [ "$STATUS" != "$wanted" ]; then said; bad "$what: status $STATUS, not $wanted"; fi
-  if [ "$found" != "$(LC_ALL=C sort <<<"$lines")" ]; then said; bad "$what: the lines are not \"$lines\""; fi
-  if ! no_value "$OUT" "${VALUES[@]}"; then bad "$what: $GC_WHY"; fi
-}
 start history
 if [ -z "$PROGRAM" ]; then
   bad "fcaddet declares no hook"

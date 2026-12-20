@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the variables set here are read by the scripts that source this file
-# What the two tests of the check at push share, scripts/test-git-checks-push.sh and scripts/test-git-checks-push-whole.sh.
+# What the three tests of the check at push share, scripts/test-git-checks-push.sh, scripts/test-git-checks-push-changed.sh
+# and scripts/test-git-checks-push-whole.sh.
 # Sourced after common.sh and git-checks-test.sh, with this line:
 #   source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-push-test.sh"
 # Each makes real pushes from new repositories to new bare ones. Every value is made up there. The secrets are committed
@@ -201,6 +202,17 @@ by_hand() {
     echo "$reference $commit $reference ${commit//?/0}"
   done >"$WORK/references"
   direct "$repo" secrets origin "$remote" <"$WORK/references"
+}
+# read_history WHAT LINES ARGUMENT...: it prints exactly these LINES, in any order.
+read_history() {
+  local what=$1 lines=$2 wanted=1 found
+  shift 2
+  if [ -z "$lines" ]; then wanted=0; fi
+  direct "$repo" history "$@" </dev/null
+  found=$(LC_ALL=C sort "$OUT")
+  if [ "$STATUS" != "$wanted" ]; then said; bad "$what: status $STATUS, not $wanted"; fi
+  if [ "$found" != "$(LC_ALL=C sort <<<"$lines")" ]; then said; bad "$what: the lines are not \"$lines\""; fi
+  if ! no_value "$OUT" "${VALUES[@]}"; then bad "$what: $GC_WHY"; fi
 }
 PUSH=(push -q origin main)
 # home_of VARIANT: sets VARIANT_HOME to a HOME whose hook has that stand-in of scripts/test-git-checks.nix. Returns 1, and
