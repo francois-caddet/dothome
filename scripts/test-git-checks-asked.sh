@@ -641,15 +641,17 @@ conflict 'advice of a merge' commits
 must "$repo" reset -q --hard HEAD~1
 put "$repo" main.txt "A text."
 past "$repo"
+list=$(merged "$repo" other)
 refused "at git merge" "$(form_of_merge "'$repo/.git/MERGE_MSG'" first)" "$repo" merge -q --no-ff -m "feat:a merge" other
-retried "at git merge" "$repo" "$repo" "feat: a merge"
+retried "at git merge" "$repo" "$repo" "feat: a merge$NL$NL$list"
 if [ "$(g "$repo" rev-list --no-walk --parents HEAD | wc -w)" != 3 ]; then bad "at git merge: the commit is no merge"; fi
 # With --continue, git merge starts git commit, and takes none of its options.
 conflict 'advice of --continue' commits
+list=$(merged "$repo" other)
 stopped "merge" "$repo" merge other
 editor typed '1s/.*/feat:typed/'
 refused "at git merge --continue" "$(form_of_begun "'$repo/.git/COMMIT_EDITMSG'" first)" "$repo" -c core.editor="$EDITOR" merge --continue
-retried "at git merge --continue" "$repo" "$repo" "feat: typed"
+retried "at git merge --continue" "$repo" "$repo" "feat: typed$NL$NL$list"
 if [ "$(g "$repo" rev-list --no-walk --parents HEAD | wc -w)" != 3 ]; then bad "at git merge --continue: the commit is no merge"; fi
 finish
 
@@ -731,7 +733,9 @@ put "$repo" side.txt "A text."
 past "$repo"
 refused "a faulty message" "$(form_of_merge "$repo/.git/MERGE_MSG" first)" "$repo" merge -q --no-ff -m whatever main
 must "$repo" reset -q --hard
+list=$(merged "$repo" main)
 accepted "git's own message" "$repo" merge -q --no-ff main
+if [ "$(g "$repo" log -1 --format=%b)" != "$list" ]; then bad "git's own message does not list the merged commits"; fi
 must "$repo" reset -q --hard HEAD~1
 must "$repo" merge -q --squash main
 editor same '1s/^/&/'

@@ -86,3 +86,5 @@ retried() {
   kept=$(g "$repo" log -1 --format=%B)
   if [ "$kept" != "$expected" ]; then bad "$what: the message is not the one that git kept"; fi
 }
+# merged REPO BRANCH: what git adds to the message of a merge of BRANCH, with merge.log.
+merged() { echo "* $2:" && g "$1" log --no-merges --format='  %s' "HEAD..$2" || could_not_run "git log failed"; }

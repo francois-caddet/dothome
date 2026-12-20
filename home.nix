@@ -102,6 +102,9 @@
     # EDITOR = "emacs";
   };
 
+  # The message of a git merge lists the commits that it merges.
+  programs.git.settings.merge.log = true;
+
   # Let Home Manager install and manage itself.
   programs.home-manager.enable = true;
 }

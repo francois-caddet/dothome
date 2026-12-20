@@ -617,10 +617,11 @@ past "$repo"
 must "$repo" switch -q main
 put "$repo" main.txt "Main."
 past "$repo"
+list=$(merged "$repo" other)
 refused "git merge" "$(in_message 3)" "$repo" merge -q -m "$(body "$TOKEN")" other
 holds "git merge" yes "typed in the editor must be typed again"
 if ! gc_grep -E '^git commit -e -F ' "$OUT"; then bad "git merge: it does not give the whole command"; fi
-retried "git merge" "$repo" "$repo" "$(body nothing)"
+retried "git merge" "$repo" "$repo" "$(body nothing)$NL$NL$list"
 parents=$(g "$repo" log -1 --format=%P)
 if [ "$(wc -w <<<"$parents")" != 2 ]; then bad "git merge: the commit is not a merge"; fi
 must "$repo" worktree add -q "$WORK/repos/kept elsewhere" -b elsewhere
@@ -1119,8 +1120,10 @@ else
       GC_HOME=$fails
       git_command="git ${command[0]} --continue, $what, $storage"
       if [ "$what" = message ]; then
-        STATE=begun KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "$git_command" "$reason"           "$repo" -c core.editor="$WORK/editor-typed" merge --continue
-        retried "$git_command" "$repo" "$repo" "docs: typed"
+        list=$(merged "$repo" main)
+        STATE=begun KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "$git_command" "$reason" \
+          "$repo" -c core.editor="$WORK/editor-typed" merge --continue
+        retried "$git_command" "$repo" "$repo" "docs: typed$NL$NL$list"
       else
         STATE=begun cannot "$git_command" "$reason" "$repo" "${command[0]}" --continue
         STATE=begun PROGRAM=$failing direct "$repo" secrets "$WORK/message"
@@ -1136,7 +1139,8 @@ else
     repo=$(new_repo "go-on-reword-$way")
     for text in One Two Three; do put "$repo" notes.txt "$text."; past "$repo" "docs: $text"; done
     GC_HOME=$fails GC_ENV=(GIT_SEQUENCE_EDITOR="$WORK/editor-reword")
-    STATE=reword KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "a reword" "$reason"       "$repo" -c core.editor="$WORK/editor-typed" rebase -q -i HEAD~1
+    STATE=reword KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "a reword" "$reason" \
+      "$repo" -c core.editor="$WORK/editor-typed" rebase -q -i HEAD~1
     GC_ENV=()
     if [ "$way" = plain ]; then
       attempt "$repo" -c core.editor="$WORK/editor-typed" commit -q --amend --no-verify

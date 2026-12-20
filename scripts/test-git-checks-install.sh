@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Test what git-checks.nix installs, with the test set scripts/test-git-checks.nix:
 # - files: fcaddet and f_caddet each install ~/.config/git/config, and neither declares ~/.gitconfig,
-#   ~/.config/git/ignore or ~/.config/nix/nix.conf, which are the user's own files. Neither sets core.hooksPath, which would turn off the hooks in
-#   a repository's own .git/hooks;
+#   ~/.config/git/ignore or ~/.config/nix/nix.conf, which are the user's own files. Neither sets core.hooksPath, which
+#   would turn off the hooks in a repository's own .git/hooks. Both set merge.log, for a merge message that lists the
+#   merged commits;
 # - both-read: with the files fcaddet installs and a .gitconfig in HOME, a commit has the author of .gitconfig; and git
 #   reads a setting of the installed file beside it (fcaddet with one setting added, as the file may hold none);
 # - lock-file: on the NixOS machine, ~/.config/nix/nix.conf holds one setting, the first line of the message of
@@ -35,6 +36,8 @@ for name in fcaddet f_caddet; do
     GC_HOME=$home g "$WORK" config --get core.hooksPath >"$WORK/hooks-path" || status=$?
     [ "$status" -le 1 ] || could_not_run "git config failed on the file of $name (status $status)"
     if [ "$status" -eq 0 ]; then issues+="; $name sets core.hooksPath"; fi
+    log=$(GC_HOME=$home g "$WORK" config --type=bool --get merge.log) || log="nothing"
+    if [ "$log" != true ]; then issues+="; $name sets merge.log to $log"; fi
   fi
 done
 if [ -z "$issues" ]; then ok files; else wrong files "${issues#; }"; fi
