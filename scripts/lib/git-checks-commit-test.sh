@@ -33,7 +33,8 @@ attempt() {
   EVENT=${STATE:-$EVENT}
   BEFORE=$(head_of "$1")
   g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?
-  sed -i "/^Not committing merge; use 'git commit' to complete the merge\.\$/d; /^You can amend the commit now, with\$/,\$ d" "$OUT" \
+  sed -i "/^Not committing merge; use 'git commit' to complete the merge\.\$/d; /^Could not apply [0-9a-f]*\.\.\. /d
+    /^You can amend the commit now, with\$/,\$ d" "$OUT" \
     || could_not_run "sed cannot change what git printed"
   after=$(head_of "$1")
   if [ "$BEFORE" != "$after" ]; then MOVED=yes; fi

@@ -1083,7 +1083,10 @@ else
   GC_HOME=$fails accepted "git commit, with --no-verify" "$repo" commit -q -m "docs: notes" --no-verify
   KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" GC_HOME=$fails cannot "git commit --amend" "$reason" "$repo" commit -q --amend -m "docs: some notes"
   GC_HOME=$fails accepted "git commit --amend, with --no-verify" "$repo" commit -q --amend -m "docs: some notes" --no-verify
-  GC_HOME=$fails cannot "git merge" "$reason" "$repo" merge -q --no-ff -m "docs: a merge" other
+  editor typed '1s/.*/docs: typed/'
+  # What is typed in the editor is not in the message that git keeps, as the text says: see the subject below.
+  GC_HOME=$fails cannot "git merge" "$reason" \
+    "$repo" -c core.editor="$EDITOR" merge -q --no-ff --edit -m "docs: a merge" other
   editor as-it-is ""
   GC_HOME=$fails accepted "git commit --no-verify, after git merge" "$repo" -c core.editor="$EDITOR" commit -q --no-verify
   if [ "$(g "$repo" log -1 --format='%s, %p' | wc -w)" != 5 ]; then bad "git commit --no-verify, after git merge: no merge with its message"; fi
@@ -1094,17 +1097,18 @@ else
   g "$repo" push -q origin main </dev/null >"$OUT" 2>&1 || status=$?
   if [ "$status" = 0 ]; then bad "the push lets the token through"; fi
   holds "the push" yes "Push refused: 1 possible secret."
-  # The option --continue, which takes none of git commit. For a content that differs from every side the files are looked at
-  # first, and for the one of a side of a merge only the message is.
-  editor typed '1s/.*/docs: typed/'
+  # The option --continue, which takes none of git commit, and git commit itself, with -a for what is not staged. For a
+  # content that differs from every side the files are looked at first, and for the one of a side of a merge only the
+  # message is.
   editor kept 's/nothing to mend//'
   MENDER=$EDITOR
   failing=$(GC_HOME=$fails g "$repo" config --get hook.dothome-secrets.command) || could_not_run "noReport has no hook"
   failing=${failing%% *}
-  for storage in files reftable; do
+  for way in files:continue reftable:continue files:typed; do
+    storage=${way%:*} way=${way#*:}
     for what in merge cherry-pick revert message; do
       GC_HOME=$works
-      repo=$(new_repo "go-on-$storage-$what" --ref-format="$storage")
+      repo=$(new_repo "go-on-$storage-$what-$way" --ref-format="$storage")
       for text in One Two Three; do
         put "$repo" notes.txt "$text."
         past "$repo" "docs: $text"
@@ -1116,10 +1120,22 @@ else
         revert) command=(revert --no-edit HEAD~1) ;;
       esac
       if g "$repo" "${command[@]}" </dev/null >"$WORK/stopped.log" 2>&1; then could_not_run "git ${command[0]} has no conflict"; fi
-      if [ "$what" = message ]; then put "$repo" notes.txt "Two."; else put "$repo" notes.txt "Both."; fi
+      if [ "$what" = message ]; then text="Two."; else text="Both."; fi
+      write "$repo" notes.txt "$text"
+      if [ "$way" = continue ]; then must "$repo" add notes.txt; fi
       GC_HOME=$fails
       git_command="git ${command[0]} --continue, $what, $storage"
-      if [ "$what" = message ]; then
+      if [ "$way" = typed ]; then
+        git_command="git commit -a, $what"
+        if [ "$what" = message ]; then
+          STATE=begun KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "$git_command" "$reason" \
+            "$repo" commit -q -a -m "docs: typed"
+          retried "$git_command" "$repo" "$repo" "docs: typed" -a
+        else
+          STATE=begun cannot "$git_command" "$reason" "$repo" commit -q -a -m "docs: typed"
+          accepted "with --no-verify, $git_command" "$repo" commit -q --no-verify -a -m "docs: typed"
+        fi
+      elif [ "$what" = message ]; then
         list=$(merged "$repo" main)
         STATE=begun KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "$git_command" "$reason" \
           "$repo" -c core.editor="$WORK/editor-typed" merge --continue
@@ -1130,6 +1146,7 @@ else
         cannot_said "$git_command, at commit-msg" "$reason"
         accepted "git commit --no-verify, after $git_command" "$repo" -c core.editor="$EDITOR" commit -q --no-verify
       fi
+      if [ "$(g "$repo" show HEAD:notes.txt)" != "$text" ]; then bad "$git_command: another content is committed"; fi
     done
   done
   # A new message in a rebase. Git itself says which commit it stopped at.
@@ -1152,6 +1169,26 @@ else
     if [ "$(g "$repo" branch --show-current)" != main ]; then bad "a reword: the rebase is not finished"; fi
     GC_HOME=$works
   done
+  # A new message for a merge: git has then made the merge, with the old one.
+  editor reword-merge 's/^merge -C/merge -c/'
+  repo=$(new_repo go-on-reword-merge)
+  put "$repo" notes.txt "One."
+  past "$repo" "docs: One"
+  must "$repo" switch -q -c other
+  put "$repo" other.txt "Two."
+  past "$repo" "docs: Two"
+  must "$repo" switch -q main
+  list=$(merged "$repo" other)
+  must "$repo" merge -q --no-verify --no-ff -m "docs: the merge" other
+  GC_HOME=$fails GC_ENV=(GIT_SEQUENCE_EDITOR="$EDITOR")
+  STATE=reword KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "a reword of a merge" "$reason" \
+    "$repo" -c core.editor="$WORK/editor-typed" rebase -q -i --rebase-merges HEAD~1
+  GC_ENV=()
+  retried "a reword of a merge" "$repo" "$repo" "docs: typed$NL$NL$list"
+  must "$repo" rebase --continue
+  if [ "$(g "$repo" log -1 --format='%s, %p' | wc -w)" != 4 ]; then bad "a reword of a merge: no merge with the new message"; fi
+  if [ "$(g "$repo" branch --show-current)" != main ]; then bad "a reword of a merge: the rebase is not finished"; fi
+  GC_HOME=$works
 fi
 finish
 
@@ -1294,11 +1331,15 @@ else
   repo=$(new_repo stopped)
   # 30 MB of text, which gitleaks reads for some seconds.
   { yes "An ordinary line of a long text, with nothing of interest in it." || true; } | head -c 30000000 | put "$repo" long.txt
-  for signal in TERM HUP INT reword begun; do
-    # The last two are TERM again, where the same command cannot be run again: see going_on.
-    EVENT=commit action=""
+  for signal in TERM HUP INT reword begun merge; do
+    # The last three are TERM again, at other events: see going_on.
+    EVENT=commit action="" arguments=(secrets)
     case $signal in
       reword) EVENT=reword action="rebase (reword)" ;;
+      merge)
+        EVENT=merge arguments=(secrets "$WORK/MERGE_MSG")
+        cp "$repo/long.txt" "$WORK/MERGE_MSG" || could_not_run "cannot write a long message"
+        ;;
       begun)
         EVENT=begun
         past "$repo"
@@ -1307,13 +1348,13 @@ else
         must "$repo" update-ref CHERRY_PICK_HEAD HEAD
         ;;
     esac
-    case $signal in reword | begun) signal=TERM ;; esac
+    case $signal in reword | begun | merge) signal=TERM ;; esac
     # A shell gives its background commands an INT that is ignored; env gives it back.
     env -i -C "$repo" --default-signal=INT HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" GIT_REFLOG_ACTION="$action" \
-      "$PROGRAM" secrets </dev/null >"$OUT" 2>&1 &
+      "$PROGRAM" "${arguments[@]}" </dev/null >"$OUT" 2>&1 &
     pid=$!
     for ((i = 0; i < 600; i++)); do
-      if [ "$(find "$WORK/hooks-tmp" -name long.txt -size +29000k | wc -l)" = 1 ]; then break; fi
+      if [ "$(find "$WORK/hooks-tmp" \( -name long.txt -o -name message \) -size +29000k | wc -l)" = 1 ]; then break; fi
       if ! kill -0 "$pid" 2>/dev/null; then break; fi
       sleep 0.02
     done

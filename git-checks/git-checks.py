@@ -121,7 +121,8 @@ def going_on(cause: str, can_commit: bool) -> str:
         case _:  # started by hand
             return "Nothing was checked."
     command, then = own_commit(message)
-    if command and cause == STOPPED:
+    # While a merge, a cherry-pick or a revert is being finished, the same command can be run again.
+    if command and then != YOURS and cause == STOPPED:
         cause = f"It was stopped from outside: to try again, run {command}{then}."
     text = f"Nothing was checked, so git refuses. {cause}"
     if not can_commit:
@@ -130,8 +131,10 @@ def going_on(cause: str, can_commit: bool) -> str:
         text += f" To commit now, run {command} --no-verify{then}: the push checks for secrets again."
     else:
         text += " To commit now, add --no-verify: the push checks for secrets again."
-    # git commit opens the message of a git merge by itself.
-    if message and not of_a_merge(message):
+    if message and of_a_merge(message):
+        # git commit opens it by itself.
+        text += f"\nGit kept the message{TYPED_AGAIN}."
+    elif message:
         try:
             _, cut = read_message(message)
             text += "\nGit kept the message. To use it, " + open_again("run", message, cut, "--no-verify ")
@@ -140,25 +143,33 @@ def going_on(cause: str, can_commit: bool) -> str:
     return text
 
 
+YOURS = ", with the options that you gave git commit, if any"
+
+
 @cache
 def own_commit(message: str | None) -> tuple[str, str]:
-    """The command that makes this commit, and what to do after it, where git itself started the commit and does not take
-    the options of git commit: for git merge, for the option --continue, and for a new message in git rebase. Empty where
-    the user typed git commit, but while a merge, a cherry-pick or a revert is being finished: there both commands do."""
-    # git rebase gives a hook no other sign of it.
-    if os.environ.get("GIT_REFLOG_ACTION", "").endswith("(reword)"):
+    """The command that makes this commit, and the words that go after it, where it may not be the git commit that the
+    user typed: for a new message in git rebase, for git merge, and while a merge, a cherry-pick or a revert is being
+    finished. There git gives no sign of whether the user typed git commit, whose options must stay, or the option
+    --continue, which takes none of them. Empty elsewhere."""
+    # git rebase gives a hook no other sign of it. The second is for the message of a merge, which is made by then.
+    if os.environ.get("GIT_REFLOG_ACTION", "").endswith(("(reword)", "(merge)")):
         return "git commit --amend", ", then git rebase --continue"
     if message and of_a_merge(message):
         return "git commit", ""
     for head in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
         if git_finds("rev-parse", "--verify", "--quiet", head):
-            return "git commit", ""
+            return "git commit", YOURS
     return "", ""
 
 
 def of_a_merge(message: str) -> bool:
     """Whether this file of commit-msg comes from git merge, and not from git commit."""
     return os.path.basename(message) == "MERGE_MSG"
+
+
+# git merge keeps the message that it had before it opened the editor.
+TYPED_AGAIN = ", but a message typed in the editor must be typed again"
 
 
 # --- Names. A path is the bytes that git has for it, as a str: a byte that is not UTF-8 is kept in it as a surrogate.
@@ -239,7 +250,7 @@ def git_finds(*arguments: str) -> bool:
             stderr=subprocess.DEVNULL,
             timeout=2,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, MemoryError, subprocess.TimeoutExpired):
         return False
     return run.returncode == 0
 
@@ -593,8 +604,7 @@ def read_message(file: str) -> tuple[bytes, bool]:
 
 def reword(file: str, cut: bool) -> str:
     """What to do with a message that is refused."""
-    typed = ", but a message typed in the editor must be typed again" if of_a_merge(file) else ""
-    return f"Reword the message. Git kept it{typed}. {open_again('Run', file, cut)}"
+    return f"Reword the message. Git kept it{TYPED_AGAIN if of_a_merge(file) else ''}. {open_again('Run', file, cut)}"
 
 
 def open_again(run: str, file: str, cut: bool, options: str = "") -> str:
@@ -604,7 +614,9 @@ def open_again(run: str, file: str, cut: bool, options: str = "") -> str:
     options += f"-e -F {for_the_shell(decoded(os.fsencode(os.path.abspath(file))))}"
     command, then = own_commit(file)
     if command:
-        return f"{run} this command{then}:\n{command} {options}"
+        # Two messages would stop git commit.
+        but = ", but not its message" if then == YOURS else ""
+        return f"{run} this command{then}{but}:\n{command} {options}"
     return f"{run} the same git commit again, with its own options, and with this in place of the message:\n{options}"
 
 

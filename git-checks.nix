@@ -50,8 +50,8 @@
 #   push looks for secrets in them. Nothing looks at their formatting or at the form of their messages.
 # - A merge brings in a Nix file that is not formatted, also after a conflict, when it takes the file as it is from one
 #   side.
-# - The form of a message is not checked when a cherry-pick, a revert or a rebase is finished after a conflict, nor
-#   after git revert -n.
+# - The form of a message is not checked while a cherry-pick, a revert or a rebase is under way, nor after
+#   git revert -n.
 # - The push does not read again what a branch known from a remote has, such as a commit that went through once with
 #   --no-verify.
 # - In a message, a line that starts with # does not count for the form, even where git keeps it, as it does with the

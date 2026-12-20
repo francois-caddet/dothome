@@ -316,7 +316,8 @@ holds() {
 # EVENT:
 # - commit: git commit;
 # - merge: git merge;
-# - begun: what finishes a merge, a cherry-pick or a revert, git commit or the option --continue;
+# - begun: what finishes a merge, a cherry-pick or a revert. Git gives no sign of whether it is git commit, perhaps with
+#   options, or the option --continue, which takes none: the text is for both;
 # - reword: a commit that git rebase makes for a new message;
 # - push;
 # - none: git did not start the program.
@@ -326,7 +327,7 @@ NO_ROOM="The computer may have no room or no memory left."
 NOT_FETCHED="This is a partial clone, so git may need the remote: try again when the remote answers."
 going_on() {
   local fault="The fault is in dothome's checks." pushed=" They must be repaired before the push." next again=""
-  local kept="${NL}Git kept the message. To use it, run"
+  local kept="${NL}Git kept the message. To use it, run" yours="with the options that you gave git commit, if any"
   case ${FAULT:-$1} in
     "$NO_ROOM" | "$NOT_FETCHED") fault=$FAULT pushed="" ;;
     *"gitleaks does not read it whole")
@@ -349,7 +350,7 @@ going_on() {
     "the check was stopped by "*)
       fault="It was stopped from outside: run the same command again." pushed=""
       case $EVENT in
-        merge | begun) fault="It was stopped from outside: to try again, run git commit." ;;
+        merge) fault="It was stopped from outside: to try again, run git commit." ;;
         reword) fault="It was stopped from outside: to try again, run git commit --amend, then git rebase --continue." ;;
       esac
       ;;
@@ -359,9 +360,14 @@ going_on() {
       next=" To commit now, add --no-verify: the push checks for secrets again."
       again="$kept the same git commit again, with its own options, and with this in place of the message:$NL$AGAIN"
       ;;
-    merge | begun)
+    merge)
+      # git commit opens its message by itself.
       next=" To commit now, run git commit --no-verify: the push checks for secrets again."
-      again="$kept this command:${NL}git commit $AGAIN"
+      next+="${NL}Git kept the message, but a message typed in the editor must be typed again."
+      ;;
+    begun)
+      next=" To commit now, run git commit --no-verify, $yours: the push checks for secrets again."
+      again="$kept this command, $yours, but not its message:${NL}git commit $AGAIN"
       ;;
     reword)
       next=" To commit now, run git commit --amend --no-verify, then git rebase --continue: the push checks for secrets again."

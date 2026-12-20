@@ -51,7 +51,7 @@ form_at() {
 }
 form_of_begun() {
   faults "${@:2}"
-  echo "Reword the message. Git kept it. Run this command:"
+  echo "Reword the message. Git kept it. Run this command, with the options that you gave git commit, if any, but not its message:"
   echo "git commit -e -F $1"
 }
 form_of_merge() {
@@ -653,6 +653,22 @@ editor typed '1s/.*/feat:typed/'
 refused "at git merge --continue" "$(form_of_begun "'$repo/.git/COMMIT_EDITMSG'" first)" "$repo" -c core.editor="$EDITOR" merge --continue
 retried "at git merge --continue" "$repo" "$repo" "feat: typed$NL$NL$list"
 if [ "$(g "$repo" rev-list --no-walk --parents HEAD | wc -w)" != 3 ]; then bad "at git merge --continue: the commit is no merge"; fi
+# The same words, where git commit was typed: its options have a say in what is committed.
+for way in unstaged later author; do
+  conflict "advice-$way" commits
+  if g "$repo" merge other </dev/null >"$WORK/stopped.log" 2>&1; then could_not_run "git merge has no conflict"; fi
+  options=(-a) author=$GC_NAME
+  write "$repo" notes.txt "The text of both."
+  if [ "$way" != unstaged ]; then must "$repo" add notes.txt; fi
+  if [ "$way" = later ]; then write "$repo" notes.txt "A later text of both."; fi
+  if [ "$way" = author ]; then options=(--author="Someone Else <else@example.org>") author="Someone Else"; fi
+  refused "git commit in a merge, $way" "$(form_of_begun "$repo/.git/COMMIT_EDITMSG" first)" \
+    "$repo" commit -q "${options[@]}" -m "feat:a merge"
+  retried "git commit in a merge, $way" "$repo" "$repo" "feat: a merge" "${options[@]}"
+  if [ "$(g "$repo" show HEAD:notes.txt)" != "$(<"$repo/notes.txt")" ]; then bad "git commit in a merge, $way: another content"; fi
+  if [ "$(g "$repo" log -1 --format=%an)" != "$author" ]; then bad "git commit in a merge, $way: another author"; fi
+  if [ "$(g "$repo" rev-list --no-walk --parents HEAD | wc -w)" != 3 ]; then bad "git commit in a merge, $way: no merge"; fi
+done
 finish
 
 # The repository cannot change what is asked, nor can a variable or a setting of git.
@@ -868,14 +884,14 @@ gate=$(g "$repo" config --get hook.dothome-formatting.command) || [ $? = 1 ] || 
 if [ -z "$gate" ]; then
   bad "fcaddet declares no hook for the formatting"
 else
-  # limited LIMIT PROGRAM: sets STATUS and OUT.
+  # limited OPTION LIMIT PROGRAM: runs it with this option of ulimit. Sets STATUS and OUT.
   limited() {
     CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes EVENT=commit AGAIN=""
-    (ulimit -n "$1" && exec env -i -C "$repo" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "$2" formatting) >"$OUT" 2>&1 || STATUS=$?
+    (ulimit "$1" "$2" && exec env -i -C "$repo" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "$3" formatting) >"$OUT" 2>&1 || STATUS=$?
   }
   counted=0
   for limit in {3..16}; do
-    limited "$limit" "${gate%% *}"
+    limited -n "$limit" "${gate%% *}"
     if [ "$STATUS" = 0 ]; then bad "git-checks-if-asked, with $limit open files: it is accepted"; fi
     if [ "$STATUS" = 1 ] && [ "$(<"$OUT")" = "$(unformatted a.nix)" ]; then counted=$((counted + 1)); fi
   done
@@ -884,7 +900,7 @@ else
   # The program says where the fault is, once it can start and cannot start git.
   said=no
   for limit in {3..16}; do
-    limited "$limit" "$PROGRAM"
+    limited -n "$limit" "$PROGRAM"
     if [ "$STATUS" = 0 ]; then bad "the program, with $limit open files: it is accepted"; fi
     if gc_grep -F "COULD NOT RUN: git cannot be started." "$OUT"; then
       said=yes
@@ -892,6 +908,9 @@ else
     fi
   done
   if [ "$said" = no ]; then bad "with no limit does the program say that git cannot be started"; fi
+  # Where no process can be started, the questions to git for the text cannot either.
+  limited -u 1 "$PROGRAM"
+  FAULT=$NO_ROOM cannot_said "the program, with one process" "git cannot be started"
 fi
 finish
 
