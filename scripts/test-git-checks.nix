@@ -42,6 +42,12 @@
 #                                        there is no such tool
 #                         nixfmtStatus, committedStatus, convcoStatus
 #                                        the tool ends with status 3 after its work
+#                         nixfmtKilled, convcoKilled, gitleaksKilled
+#                                        the tool is killed, as when no memory is left
+#                         gitKilled      git is killed at git diff-index and git rev-list
+#                         gitStuck       git hash-object ends with status 128, and what COULD NOT RUN then asks of git
+#                                        takes 20 seconds
+#                         gitUsage       git diff-index and git rev-list do not know an option, as after an update
 #                         nixfmtText     nixfmt prints one line more, for a file that is not formatted too
 #                         committedRefuses, convcoRefuses
 #                                        the tool ends with status 1, whatever the message
@@ -50,6 +56,9 @@
 #   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
 #                       one of ours; missesToken, where the rule for the token the build plants skips two of its files
+#   badPackage.CASE     the package of the hooks, with a part that its build must refuse. A configuration with one key under
+#                       another name: committedKey and convcoKey; without one of the types: committedType and
+#                       convcoType; or that is no configuration: committedText and convcoText. A tool that says a fault in other words: nixfmtWords, committedWords and convcoWords
 #   plants.PLANT        the activation package of fcaddet with a git the module must refuse: oldGit and noGit
 #   all                 what the tests build before they start, beside what must not build
 #   index               what the tests read: the paths of the above, and the files each configuration declares in HOME
@@ -85,7 +94,8 @@ let
               _:
               {
                 inherit rules;
-                inherit (checks) convcoRules;
+                inherit (checks) convcoRules committedRules;
+                probes = false;
               }
               // args
             )
@@ -150,6 +160,8 @@ let
       nixfmtText.nixfmt = toolThat "nixfmt" ''text="staged.nix: not formatted"$'\n'"planted"; status=1'';
       committedStatus.committed = toolThat "committed" "status=3";
       convcoStatus.convco = toolThat "convco" "status=3";
+      nixfmtKilled.nixfmt = toolThat "nixfmt" "kill -9 $$";
+      convcoKilled.convco = toolThat "convco" "kill -9 $$";
       committedRefuses.committed = toolThat "committed" "status=1";
       convcoRefuses.convco = toolThat "convco" "status=1";
       committedReason.committed = toolThat "committed" ''if [ "$status" = 1 ]; then text="{}"; fi'';
@@ -174,6 +186,14 @@ let
           exit 0
         fi
       '';
+      gitKilled = ''if [ "$1" = diff-index ] || [ "$1" = rev-list ]; then kill -9 $$; fi'';
+      gitUsage = ''if [ "$1" = diff-index ] || [ "$1" = rev-list ]; then exit 129; fi'';
+      gitStuck = ''
+        case "$*" in
+          hash-object*) exit 128 ;;
+          config* | *MERGE_HEAD | *CHERRY_PICK_HEAD | *REVERT_HEAD) exec sleep 20 ;;
+        esac
+      '';
       oddMode = ''if [ "$1" = diff-index ]; then "$real" "$@" | sed -z 's/ 100644 / 100600 /'; exit 0; fi'';
       # gitleaks calls git -C.
       hiddenLines = ''
@@ -194,6 +214,7 @@ let
     // lib.mapAttrs gitleaksThat {
       errorStatus = ''echo "8:00PM ERR planted" >>"$folder/log"; status=1'';
       otherStatus = "status=3";
+      gitleaksKilled = "rm -r $folder; kill -9 $$";
       errorLine = ''echo "8:00PM ERR planted" >>"$folder/log"'';
       fatalLine = ''echo "8:00PM FTL planted" >>"$folder/log"'';
       noReport = ''echo -n >"$folder/report"; status=42'';
@@ -250,6 +271,38 @@ let
     };
   };
 
+  badPackage =
+    let
+      changed =
+        file: sed:
+        pkgs.runCommand (baseNameOf file) { } ''
+          sed ${lib.escapeShellArg sed} ${file} >$out
+          if cmp -s ${file} $out; then echo "the plant changes nothing" >&2; exit 1; fi
+        '';
+      committedToml = /. + "${repo}/git-checks/committed.toml";
+      convcoYaml = /. + "${repo}/git-checks/convco.yaml";
+      # This tool, with the first of these words in place of the second in all that it prints.
+      saying =
+        name: new: old:
+        pkgs.writeShellScriptBin name ''
+          status=0
+          text=$(${lib.getExe pkgs.${name}} "$@" 2>&1) || status=$?
+          if [ -n "$text" ]; then printf '%s\n' "''${text//${old}/${new}}"; fi
+          exit "$status"
+        '';
+    in
+    lib.mapAttrs (_: checks.override or (_: null)) {
+      committedKey.committedConfig = changed committedToml "s/^subject_length/subject_size/";
+      committedType.committedConfig = changed committedToml "/\"perf\"/d";
+      committedText.committedConfig = changed committedToml "1s/^/{/";
+      convcoKey.convcoConfig = changed convcoYaml "s/^types:/kinds:/";
+      convcoType.convcoConfig = changed convcoYaml "/type: perf,/d";
+      convcoText.convcoConfig = changed convcoYaml "1s/^/{/";
+      nixfmtWords.nixfmt = saying "nixfmt" "unformatted" "not formatted";
+      committedWords.committed = saying "committed" "type_not_allowed" "disallowed_commit_type";
+      convcoWords.convco = saying "convco" "type that is wrong" "wrong type";
+    };
+
   plants = {
     # Only the version is changed, so that nothing is compiled when the module fails to refuse it.
     oldGit =
@@ -270,6 +323,7 @@ in
     gitleaks
     rules
     badDefaults
+    badPackage
     broken
     plants
     ;

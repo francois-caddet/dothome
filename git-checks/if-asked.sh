@@ -6,7 +6,8 @@
 # These variables come from options such as `git --literal-pathspecs`, and change what a path means. -p: no file that
 # the user's BASH_ENV names is read.
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
-if listed=$(@git@ ls-files -- ':(top).git-checks' 2>/dev/null) && [ -z "$listed" ]; then
+# Only a git that has worked adds the point: where bash cannot start it, $() gives an empty text and no error.
+if listed=$(@git@ ls-files -- ':(top).git-checks' 2>/dev/null && echo .) && [ "$listed" = . ]; then
   exit 0
 fi
 exec @program@ "$@"

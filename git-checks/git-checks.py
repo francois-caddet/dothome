@@ -82,34 +82,78 @@ OURS = "The fault is in dothome's checks."
 NOT_READ = "This can happen with a text that has no fault."
 NOT_UTF_8 = "Save the file in UTF-8, then stage it again."
 STOPPED = "It was stopped from outside: run the same command again."
-REPOSITORY = "The repository may be damaged, which git fsck shows, or git could not fetch it."
+DAMAGED = "The repository may be damaged, which git fsck shows."
+NOT_FETCHED = "This is a partial clone, so git may need the remote: try again when the remote answers."
+NO_ROOM = "The computer may have no room or no memory left."
 
 
-def could_not_run(reason: str, cause: str = OURS):
-    print(f"COULD NOT RUN: {reason}.\n{going_on(cause)}", file=sys.stderr)
+def could_not_run(reason: str, cause: str = OURS, can_commit: bool = True):
+    """can_commit: whether git can make the commit without the checks."""
+    print(f"COULD NOT RUN: {reason}.\n{going_on(cause, can_commit)}", file=sys.stderr)
     sys.exit(2)
 
 
-def going_on(cause: str) -> str:
-    """Where the fault is, and what to do next, which depends on the event."""
+def not_started(tool: str, error: OSError):
+    could_not_run(f"{tool} cannot be started", OURS if isinstance(error, FileNotFoundError) else NO_ROOM)
+
+
+def failed(tool: str, status: int, at: str = "", cause: str = OURS):
+    """A tool ended with a status that is none of its answers. at: what it was given."""
+    if status < 0:
+        could_not_run(f"{tool} was killed{at}", NO_ROOM)
+    could_not_run(f"{tool} failed{at}, with status {status}", cause)
+
+
+def going_on(cause: str, can_commit: bool) -> str:
+    """Where the fault is, and what to do next, which depends on the event. It never fails, whatever made the check fail."""
     match sys.argv[1:]:
-        case ["secrets" | "commits", message] if of_a_merge(message):
-            # git merge has begun the merge, and does not begin it again.
-            step = "To commit now, run git commit --no-verify: the push checks for secrets again."
-        case ["secrets"] | ["formatting"] | ["secrets" | "commits", _]:
-            step = "To commit now, add --no-verify: the push checks for secrets again."
+        case ["secrets"] | ["formatting"]:
+            message = None
+        case ["secrets" | "commits", file]:
+            message = file
         case ["secrets", _, _]:
             # Nothing looks for secrets after the push: --no-verify is not named.
             step = {
-                OURS: "They must be repaired before the push.",
-                NOT_READ: "The top of git-checks.nix, in dothome, says what to do.",
+                OURS: " They must be repaired before the push.",
+                NOT_READ: " The top of git-checks.nix, in dothome, says what to do.",
             }.get(cause, "")
+            return f"Nothing was checked, so git refuses. {cause}{step}"
         case _:  # started by hand
             return "Nothing was checked."
-    if cause == REPOSITORY:
-        # git itself cannot commit such a content.
-        step = ""
-    return f"Nothing was checked, so git refuses. {cause} {step}".rstrip()
+    command, then = own_commit(message)
+    if command and cause == STOPPED:
+        cause = f"It was stopped from outside: to try again, run {command}{then}."
+    text = f"Nothing was checked, so git refuses. {cause}"
+    if not can_commit:
+        return text
+    if command:
+        text += f" To commit now, run {command} --no-verify{then}: the push checks for secrets again."
+    else:
+        text += " To commit now, add --no-verify: the push checks for secrets again."
+    # git commit opens the message of a git merge by itself.
+    if message and not of_a_merge(message):
+        try:
+            _, cut = read_message(message)
+            text += "\nGit kept the message. To use it, " + open_again("run", message, cut, "--no-verify ")
+        except (OSError, MemoryError):
+            pass  # what cannot be read cannot be used again either
+    return text
+
+
+@cache
+def own_commit(message: str | None) -> tuple[str, str]:
+    """The command that makes this commit, and what to do after it, where git itself started the commit and does not take
+    the options of git commit: for git merge, for the option --continue, and for a new message in git rebase. Empty where
+    the user typed git commit, but while a merge, a cherry-pick or a revert is being finished: there both commands do."""
+    # git rebase gives a hook no other sign of it.
+    if os.environ.get("GIT_REFLOG_ACTION", "").endswith("(reword)"):
+        return "git commit --amend", ", then git rebase --continue"
+    if message and of_a_merge(message):
+        return "git commit", ""
+    for head in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        if git_finds("rev-parse", "--verify", "--quiet", head):
+            return "git commit", ""
+    return "", ""
 
 
 def of_a_merge(message: str) -> bool:
@@ -167,18 +211,42 @@ def started_git(
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
-    except OSError:
-        could_not_run("git cannot be started")
+    except OSError as error:
+        not_started("git", error)
     with process:
         yield process
     if process.returncode not in accepted:
-        could_not_run(f"git {arguments[0]} failed, with status {process.returncode}")
+        # 128: git gave up. All its commands here read the repository, but for these two.
+        reads = process.returncode == 128 and arguments[0] not in ("init", "stripspace")
+        failed(f"git {arguments[0]}", process.returncode, cause=unread() if reads else OURS)
 
 
 def git(*arguments: str, **options) -> bytes:
     """All that a git command prints. The options are those of started_git."""
     with started_git(*arguments, **options) as process:
         return process.stdout.read()
+
+
+def git_finds(*arguments: str) -> bool:
+    """Whether this git command ends with status 0. For the words of COULD NOT RUN, when git itself may be what fails: it
+    never ends the program, nor takes long, and no may also mean that git cannot say."""
+    try:
+        run = subprocess.run(
+            [GIT, *arguments],
+            env=GIT_ENVIRONMENT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return run.returncode == 0
+
+
+def unread() -> str:
+    """Where the fault is when git does not give what the repository should have."""
+    return NOT_FETCHED if git_finds("config", "--get-regexp", r"^remote\..*\.promisor$") else DAMAGED
 
 
 def git_path(name: str) -> bytes:
@@ -246,10 +314,16 @@ def contents(kind: str, what: str, names: list[str]) -> Iterator[bytes | None]:
     """The content of each of these objects of git, blobs or commits, or None for a blob that is binary: one with a NUL
     byte in its first 8,000, whatever an attribute says. A name may be COMMIT:PATH. what: the words for one of them."""
 
+    def stop(reason: str):
+        # git itself commits no content that is gone. In a partial clone it does, for a file that it leaves out of the
+        # working folder.
+        cause = unread()
+        could_not_run(f"{reason} {what}", cause, can_commit=cause == NOT_FETCHED)
+
     def read(size: int) -> bytes:
         data = process.stdout.read(size)
         if len(data) != size:
-            could_not_run(f"git stopped in the middle of {what}", REPOSITORY)
+            stop("git stopped in the middle of")
         return data
 
     with started_git("cat-file", "--batch", "-z", stdin=subprocess.PIPE) as process:
@@ -259,7 +333,7 @@ def contents(kind: str, what: str, names: list[str]) -> Iterator[bytes | None]:
             # The answer is "NAME KIND SIZE", the content and a line break; or "NAME missing".
             answer = process.stdout.readline().split()
             if len(answer) != 3 or answer[1] != kind.encode("ascii"):
-                could_not_run(f"git cannot read the content of {what}", REPOSITORY)
+                stop("git cannot read the content of")
             size = int(answer[2])
             content = read(min(size, 8000))
             if kind == "blob" and b"\0" in content:
@@ -364,10 +438,10 @@ def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> t
         run = subprocess.run(
             command, cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True
         )
-    except OSError:
-        could_not_run("gitleaks cannot be started")
+    except OSError as error:
+        not_started("gitleaks", error)
     if run.returncode not in (0, FOUND):
-        could_not_run(f"gitleaks failed, with status {run.returncode}")
+        failed("gitleaks", run.returncode)
     if re.search(rb" (?:ERR|FTL) ", run.stderr):
         could_not_run("gitleaks reports an error")
     try:
@@ -467,7 +541,7 @@ def staged_key_containers() -> list[Finding]:
     ]
 
 
-def check_files():
+def secrets_in_files():
     files = {file.path: file for file in staged_files() if file.content is not None}
     found = scan_folder({("", path): file.content for path, file in files.items()}, allow_comment=True)
     touched = {
@@ -495,11 +569,11 @@ def check_files():
     refuse(text)
 
 
-def check_message(file: str):
+def secrets_in_message(file: str):
     text, cut = read_message(file)
     findings = scan_folder({("", ""): text}, allow_comment=False)
     if findings:
-        refuse(f"{refused('Commit', findings)}\n{places(findings)}\n{open_again(file, cut)}")
+        refuse(f"{refused('Commit', findings)}\n{places(findings)}\n{reword(file, cut)}")
 
 
 # --- The message of a commit, in the file that git gives to commit-msg.
@@ -517,20 +591,21 @@ def read_message(file: str) -> tuple[bytes, bool]:
     return b"\n".join(lines[:cut]), cut is not None
 
 
-def open_again(file: str, cut: bool) -> str:
+def reword(file: str, cut: bool) -> str:
     """What to do with a message that is refused."""
-    command = f"-e -F {for_the_shell(decoded(os.fsencode(os.path.abspath(file))))}"
-    if of_a_merge(file):
-        return (
-            "Reword the message. Git kept it, but a message typed in the editor must be typed again. Run this command:\n"
-            f"git commit {command}"
-        )
-    if cut:
-        command = f"-v {command}"
-    return (
-        "Reword the message. Git kept it. Run the same git commit again, with its own options, and with this in "
-        f"place of the message:\n{command}"
-    )
+    typed = ", but a message typed in the editor must be typed again" if of_a_merge(file) else ""
+    return f"Reword the message. Git kept it{typed}. {open_again('Run', file, cut)}"
+
+
+def open_again(run: str, file: str, cut: bool, options: str = "") -> str:
+    """How to open the message in this file again, with these options of git commit. run: that word, with a capital at the
+    start of a sentence. cut: see read_message."""
+    options += "-v " if cut else ""
+    options += f"-e -F {for_the_shell(decoded(os.fsencode(os.path.abspath(file))))}"
+    command, then = own_commit(file)
+    if command:
+        return f"{run} this command{then}:\n{command} {options}"
+    return f"{run} the same git commit again, with its own options, and with this in place of the message:\n{options}"
 
 
 # --- The checks that a repository asks for.
@@ -583,8 +658,8 @@ def run_tool(tool: str, *arguments: str, text: bytes, folder: str | None = None)
         run = subprocess.run(
             [tool, *arguments], cwd=folder, env={}, input=text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
-    except OSError:
-        could_not_run(f"{os.path.basename(tool)} cannot be started")
+    except OSError as error:
+        not_started(os.path.basename(tool), error)
     return run.returncode, run.stdout
 
 
@@ -618,7 +693,7 @@ def check_formatting():
             invalid = True
             faults.append(f"File {path} is not valid Nix, line {int(error[1])}.")
         else:
-            could_not_run(f"nixfmt failed on the file {path}, with status {status}")
+            failed("nixfmt", status, at=f" on the file {path}")
     if invalid:
         faults.append("Correct what is not valid, then stage the file again.")
     if unformatted:
@@ -667,7 +742,7 @@ def faults_seen_by(tool: str, *arguments: str, says: dict[bytes, str], text: str
     if status == 0:
         return set()
     if status != 1:
-        could_not_run(f"{os.path.basename(tool)} failed, with status {status}")
+        failed(os.path.basename(tool), status)
     # convco ends with 1 when it fails, too.
     if run("chore: x")[0] != 0:
         could_not_run(f"{os.path.basename(tool)} refuses a message that is right")
@@ -683,7 +758,7 @@ def making_again() -> bool:
     )
 
 
-def check_form(file: str):
+def check_message_form(file: str):
     if "commits" not in asked_checks() or making_again():
         return
     message, cut = read_message(file)
@@ -724,7 +799,7 @@ def check_form(file: str):
         )
     if seen:
         sentences = "\n".join(sentence for sentence in FAULTS if sentence in seen)
-        refuse(f"Commit refused: {sentences}\n{open_again(file, cut)}")
+        refuse(f"Commit refused: {sentences}\n{reword(file, cut)}")
 
 
 # --- The check of commits that exist.
@@ -1103,9 +1178,9 @@ def places(findings: list[Finding]) -> str:
 def main(arguments: list[str]):
     match arguments:
         case ["secrets"]:
-            check_files()
+            secrets_in_files()
         case ["secrets", message]:
-            check_message(message)
+            secrets_in_message(message)
         case ["secrets", _, _]:  # the name of the remote and its address
             check_push()
         case ["secrets", *others]:
@@ -1113,7 +1188,7 @@ def main(arguments: list[str]):
         case ["formatting"]:
             check_formatting()
         case ["commits", message]:
-            check_form(message)
+            check_message_form(message)
         case ["history", *revisions]:
             print_history(revisions)
         case _:
@@ -1140,4 +1215,7 @@ if __name__ == "__main__":
     except Exception as error:
         # Its text may hold a name or a content: only its kind is printed, and the last line of this file it went through.
         lines = [line for frame, line in traceback.walk_tb(error.__traceback__) if frame.f_code.co_filename == __file__]
-        could_not_run(f"an unexpected {type(error).__name__}, at line {lines[-1]} of git-checks")
+        could_not_run(
+            f"an unexpected {type(error).__name__}, at line {lines[-1]} of git-checks",
+            NO_ROOM if isinstance(error, (OSError, MemoryError)) else OURS,
+        )

@@ -76,7 +76,7 @@ done
 
 # In two, every object is gone, and in three one content. four and five are bare: of what git looks for, one has nothing but
 # HEAD left, and the other all but HEAD, so git itself sees no repository there. six.git is what is left of a submodule of
-# one that was taken out, and has nothing but HEAD either.
+# one that was taken out, and has nothing but HEAD either. So has seven.git, of a linked worktree that is gone.
 for root in damaged damaged-and-token; do
   for name in one two three; do repository "$root/$name"; done
   content=$(g "$repo" rev-parse HEAD:first.txt)
@@ -86,8 +86,12 @@ for root in damaged damaged-and-token; do
   six=$WORK/repos/$root/one/.git/modules/six.git
   mkdir -p "${six%/*}" || could_not_run "cannot make the folder of the submodules"
   must "$repo" clone -q --bare "$WORK/repos/$root/one" "$six"
+  seven=$WORK/repos/$root/one/.git/worktrees/linked/modules/seven.git
+  must "$WORK/repos/$root/one" worktree add -q "$WORK/repos/$root/linked" -b linked
+  mkdir "${seven%/*}" || could_not_run "cannot make the folder of the submodules"
+  must "$repo" clone -q --bare "$WORK/repos/$root/one" "$seven"
   rm -r "$WORK/repos/$root/four.git/"{refs,objects} "$WORK/repos/$root/five.git/HEAD" "$six/"{refs,objects} \
-    || could_not_run "cannot damage a repository"
+    "$seven/"{refs,objects} "$WORK/repos/$root/linked" || could_not_run "cannot damage a repository"
 done
 repo=$WORK/repos/damaged-and-token/one
 token
@@ -149,10 +153,10 @@ finish
 
 start damaged
 lines=("Not read: three, 1 commits: gitleaks reports an error.")
-for name in two four.git five.git one/.git/modules/six.git; do lines+=("Not read: $name: git cannot list its commits"); done
-says damaged 2 "$(read_line damaged 1 1 6)" "$(others 0)" "${lines[@]}" \
-  "COULD NOT RUN: repositories that could not be read, named above: 5"
-says damaged-and-token 1 "$(read_line damaged-and-token 2 1 6)" "$(others 0)" "${lines[@]}" \
+for name in two four.git five.git one/.git/modules/six.git one/.git/worktrees/linked/modules/seven.git; do lines+=("Not read: $name: git cannot list its commits"); done
+says damaged 2 "$(read_line damaged 1 1 7)" "$(others 0)" "${lines[@]}" \
+  "COULD NOT RUN: repositories that could not be read, named above: 6"
+says damaged-and-token 1 "$(read_line damaged-and-token 2 1 7)" "$(others 0)" "${lines[@]}" \
   "New: one, $IN_DAMAGED:notes.txt:github-pat:3" "FAIL: possible secrets beyond the false alarms known, named above: 1"
 finish
 

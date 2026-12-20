@@ -98,7 +98,7 @@ find_repositories() {
 name_in_git() {
   local above=${1%/*}
   while [ -n "$above" ]; do
-    if [ -e "$above/HEAD" ] && [ -e "$above/objects" ] && [ -e "$above/refs" ]; then
+    if [ -e "$above/HEAD" ]; then
       case ${1#"$above"} in /modules/*) return 1 ;; *) return 0 ;; esac
     fi
     above=${above%/*}

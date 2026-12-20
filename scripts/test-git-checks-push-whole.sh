@@ -319,6 +319,55 @@ cannot "one in the middle" "$(unread "$DROPPED" 'end\\')" "$repo" "${PUSH[@]}"
 put "$repo" 'last\' "The last one."
 record
 cannot "a newer one beside it, which comes first" "$(unread "$COMMIT" 'last\\')" "$repo" "${PUSH[@]}"
+# What the top of git-checks.nix says to do then, with its own commands: it publishes nothing that no check has read.
+pair unread-advice
+start_with
+token
+notes "$TOKEN" | put "$repo" older.txt
+record
+OLDER=$COMMIT
+put "$repo" 'end\' "The end."
+record
+cannot "a token in an older commit" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
+# advised_push NUMBER: sets ADVISED to the arguments of that command of the comment, whose lines are joined.
+advised_push() {
+  local line
+  line=$(sed -n 's/^# *//p' "$REPO_ROOT/git-checks.nix" | tr '\n' ' ' | grep -oE 'git push( --no-verify)? REMOTE COMMIT[^ ,.]*' \
+    | sed -n "$1p") || line=""
+  if [ -z "$line" ]; then bad "the top of git-checks.nix has no command $1"; ADVISED=(push -q origin); return; fi
+  line=${line#git } line=${line//REMOTE/origin} line=${line//COMMIT/$COMMIT} line=${line//BRANCH/main}
+  read -ra ADVISED <<<"$line"
+}
+advised_push 1
+refused "the commits before it, which have the token" "$(in_file "$OLDER" older.txt 3)" "$repo" "${ADVISED[@]}" -q
+pair unread-advice-clean
+start_with
+for text in Two Three; do put "$repo" older.txt "$text."; record; done
+put "$repo" 'end\' "The end."
+record
+put "$repo" newer.txt "Newer."
+past "$repo"
+cannot "a clean one, in the middle" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
+advised_push 1
+accepted "the commits before it" "$repo" "${ADVISED[@]}" -q
+advised_push 2
+accepted "that commit alone" "$repo" "${ADVISED[@]}" -q
+if [ "$(g "$remote" rev-parse main)" != "$COMMIT" ]; then bad "that commit alone: the remote does not end with it"; fi
+accepted "the commits after it" "$repo" "${PUSH[@]}"
+# When it is a merge, the first step does not read what was merged.
+pair unread-advice-merge
+start_with
+must "$repo" switch -q -c side
+with_token side.txt
+OLDER=$COMMIT
+must "$repo" switch -q main
+must "$repo" merge -q --no-ff --no-commit side
+put "$repo" 'end\' "The end."
+record "Merge side"
+cannot "a merge" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
+advised_push 1
+for ((i = 0; i < ${#ADVISED[@]}; i++)); do ADVISED[i]=${ADVISED[i]/^:*/^2:refs/heads/side}; done
+refused "what was merged, which has the token" "$(in_file "$OLDER" side.txt 3)" "$repo" "${ADVISED[@]}" -q
 pair unread-two
 start_with
 for name in 'one\' 'two\'; do notes nothing | put "$repo" "$name"; done
@@ -471,6 +520,9 @@ declare -A REASONS=(
   [otherFiles]="git lists the files of the commits in a form that the check does not know"
   [cutContent]="git stopped in the middle of a commit"
   [cutLog]="COMMIT, gitleaks does not read all that it adds"
+  [gitleaksKilled]="gitleaks was killed"
+  [gitKilled]="git rev-list was killed"
+  [gitUsage]="git rev-list failed, with status 129"
 )
 declare -A ELSEWHERE=(
   [git]="the case git-fails"
@@ -480,9 +532,10 @@ declare -A ELSEWHERE=(
   [emptyPatch]="spoils git diff, which a push does not use"
   [doublePatch]="spoils git diff, which a push does not use"
   [oddMode]="spoils git diff-index, which a push does not use"
+  [gitStuck]="for the words of COULD NOT RUN at commit, in scripts/test-git-checks-commit.sh"
 )
-for variant in noPython noNixfmt noCommitted noConvco nixfmtStatus nixfmtText committedStatus committedRefuses committedReason \
-  convcoStatus convcoRefuses convcoReason; do
+for variant in noPython noNixfmt noCommitted noConvco nixfmtStatus nixfmtText nixfmtKilled committedStatus committedRefuses \
+  committedReason convcoStatus convcoKilled convcoRefuses convcoReason; do
   ELSEWHERE[$variant]="for the checks that a repository asks for, in scripts/test-git-checks-asked.sh"
 done
 start broken

@@ -15,8 +15,8 @@ source "$(dirname "$0")/lib/git-checks-commit-test.sh" || could_not_run "cannot 
 CASES=(
   not-asked first-commit words harmless not-a-text index pathspecs
   formatting names moved unreadable dothome
-  faults good git-writes empty comments encodings under-way advice own-config reftable
-  forms merges together quiet off broken git-fails arguments nothing-left
+  faults good git-writes empty comments encodings under-way under-way-too advice own-config reftable
+  forms merges together quiet off broken few-files git-fails not-fetched arguments nothing-left
 )
 gc_setup
 hook_setup
@@ -48,6 +48,11 @@ form_at() {
   faults "${@:2}"
   echo "Reword the message. Git kept it. Run the same git commit again, with its own options, and with this in place of the message:"
   echo "$1"
+}
+form_of_begun() {
+  faults "${@:2}"
+  echo "Reword the message. Git kept it. Run this command:"
+  echo "git commit -e -F $1"
 }
 form_of_merge() {
   faults "${@:2}"
@@ -139,6 +144,13 @@ stopped() {
 start not-asked
 repo=$(new_repo not-asked)
 put "$repo" flake.nix "$BAD_NIX"
+# The program finds by itself that nothing is asked, as git-checks-if-asked does for it in a commit.
+echo whatever >"$WORK/message"
+for hook in formatting "commits $WORK/message"; do
+  # shellcheck disable=SC2086 # one or two arguments
+  direct "$repo" $hook
+  if [ "$STATUS" != 0 ] || [ -s "$OUT" ]; then said; bad "the program, for ${hook%% *}: it is not accepted in silence"; fi
+done
 accepted "without .git-checks" "$repo" commit -q -m whatever
 # Only the one at the top of the repository counts.
 put "$repo" sub/.git-checks "formatting${NL}commits"
@@ -198,6 +210,8 @@ put "$repo" a.nix "$BAD_NIX"
 refused "Windows line ends, the first word" "$(unformatted a.nix)" "$repo" commit -q -m "feat: a file"
 must "$repo" reset -q --hard
 refused "Windows line ends, the last word" "$(form first)" "$repo" commit -q --allow-empty -m whatever
+must "$repo" update-index --chmod=+x .git-checks
+refused "an executable file" "$(form first)" "$repo" commit -q -m whatever
 # One word asks for one check.
 put "$repo" .git-checks formatting
 put "$repo" a.nix "$GOOD_NIX"
@@ -588,6 +602,28 @@ for backend in merge apply; do
 done
 finish
 
+# The same in a linked worktree, whose git folder is not .git. What is checked all the same: the files, and the words of
+# .git-checks.
+start under-way-too
+conflict under-way-too formatting commits
+stopped "cherry-pick" "$repo" cherry-pick other
+put "$repo" a.nix "$BAD_NIX"
+refused "an unformatted file in a cherry-pick" "$(unformatted a.nix)" "$repo" commit -q -m whatever
+must "$repo" rm -q -f a.nix
+put "$repo" .git-checks formating
+echo whatever >"$WORK/message"
+direct "$repo" commits "$WORK/message"
+refusal "an unknown word in a cherry-pick" "$(unknown 1 formating)"
+must "$repo" reset -q --hard
+linked=$WORK/repos/under-way-linked
+must "$repo" worktree add -q "$linked" other
+stopped "rebase in a linked worktree" "$linked" rebase main
+accepted "a rebase in a linked worktree" "$linked" commit -q -m whatever
+must "$linked" rebase --skip
+refused "after the rebase in a linked worktree" "$(form_at "-e -F $repo/.git/worktrees/under-way-linked/COMMIT_EDITMSG" first)" \
+  "$linked" commit -q --allow-empty -m whatever
+finish
+
 # The refusal tells how to open the message again, and this works as it is said.
 start advice
 asks advice commits
@@ -608,6 +644,13 @@ past "$repo"
 refused "at git merge" "$(form_of_merge "'$repo/.git/MERGE_MSG'" first)" "$repo" merge -q --no-ff -m "feat:a merge" other
 retried "at git merge" "$repo" "$repo" "feat: a merge"
 if [ "$(g "$repo" rev-list --no-walk --parents HEAD | wc -w)" != 3 ]; then bad "at git merge: the commit is no merge"; fi
+# With --continue, git merge starts git commit, and takes none of its options.
+conflict 'advice of --continue' commits
+stopped "merge" "$repo" merge other
+editor typed '1s/.*/feat:typed/'
+refused "at git merge --continue" "$(form_of_begun "'$repo/.git/COMMIT_EDITMSG'" first)" "$repo" -c core.editor="$EDITOR" merge --continue
+retried "at git merge --continue" "$repo" "$repo" "feat: typed"
+if [ "$(g "$repo" rev-list --no-walk --parents HEAD | wc -w)" != 3 ]; then bad "at git merge --continue: the commit is no merge"; fi
 finish
 
 # The repository cannot change what is asked, nor can a variable or a setting of git.
@@ -693,6 +736,11 @@ must "$repo" reset -q --hard HEAD~1
 must "$repo" merge -q --squash main
 editor same '1s/^/&/'
 refused "the text of merge --squash" "$(form first)" "$repo" -c core.editor="$EDITOR" commit -q
+must "$repo" reset -q --hard
+linked=$WORK/repos/merges-linked
+must "$repo" worktree add -q -b linked "$linked" HEAD~1
+refused "a faulty message, in a linked worktree" "$(form_of_merge "$repo/.git/worktrees/merges-linked/MERGE_MSG" first)" \
+  "$linked" merge -q --no-ff -m whatever main
 finish
 
 # Two hooks that refuse the same commit: each says its own, one after the other.
@@ -768,6 +816,8 @@ tool nixfmtText formatting "nixfmt failed on the file a.nix, with status 1"
 put "$repo" a.nix "$BAD_NIX"
 tool nixfmtStatus formatting "nixfmt failed on the file a.nix, with status 3"
 put "$repo" a.nix "$GOOD_NIX"
+tool nixfmtKilled formatting "nixfmt was killed on the file a.nix"
+tool convcoKilled commits "convco was killed"
 tool committedStatus commits "committed failed, with status 3"
 tool convcoStatus commits "convco failed, with status 3"
 tool committedRefuses commits "committed refuses a message that is right"
@@ -775,14 +825,27 @@ tool convcoRefuses commits "convco refuses a message that is right"
 # In commits, where the message goes by git-checks-if-asked: refused, and made with what the text says.
 echo "just words" >"$WORK/words"
 if with_broken noConvco; then
-  GC_HOME=$WORK/homes/broken-noConvco cannot "a commit" "convco cannot be started" "$repo" commit -q -F "$WORK/words"
-  GC_HOME=$WORK/homes/broken-noConvco accepted "a commit, with --no-verify" "$repo" commit -q -F "$WORK/words" --no-verify
+  works=$GC_HOME
+  GC_HOME=$WORK/homes/broken-noConvco
+  KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "a commit" "convco cannot be started" "$repo" commit -q -F "$WORK/words"
+  accepted "a commit, with --no-verify" "$repo" commit -q -F "$WORK/words" --no-verify
+  # A message that was typed, which no other file has.
+  editor typed '1s/^/docs: typed\n\nA long message./'
+  editor kept 's/nothing to mend//'
+  MENDER=$EDITOR
+  for option in "" "-v "; do
+    put "$repo" typed.txt "A text.$option"
+    KEPT="--no-verify $option-e -F $repo/.git/COMMIT_EDITMSG" cannot "a typed message" "convco cannot be started" \
+      "$repo" -c core.editor="$WORK/editor-typed" commit -q ${option:+-v}
+    retried "a typed message" "$repo" "$repo" "docs: typed$NL${NL}A long message."
+  done
   must "$repo" switch -q -c other
   put "$repo" other.txt "A text."
   past "$repo"
   must "$repo" switch -q main
-  GC_HOME=$WORK/homes/broken-noConvco cannot "a merge" "convco cannot be started" "$repo" merge -q --no-ff -F "$WORK/words" other
-  GC_HOME=$WORK/homes/broken-noConvco accepted "git commit --no-verify, after it" "$repo" commit -q --no-edit --no-verify
+  cannot "a merge" "convco cannot be started" "$repo" merge -q --no-ff -F "$WORK/words" other
+  accepted "git commit --no-verify, after it" "$repo" commit -q --no-edit --no-verify
+  GC_HOME=$works
 fi
 # A reason that the program does not know gives every sentence.
 for variant in committedReason convcoReason; do
@@ -791,6 +854,41 @@ for variant in committedReason convcoReason; do
     refusal "$variant" "$(form_at "-e -F $WORK/faulty" first type body footer)"
   fi
 done
+finish
+
+# With too few open files for a pipe, neither git-checks-if-asked nor the program may end as if nothing was found.
+start few-files
+asks few-files formatting commits
+put "$repo" a.nix "$BAD_NIX"
+gate=$(g "$repo" config --get hook.dothome-formatting.command) || [ $? = 1 ] || could_not_run "git cannot read its settings"
+if [ -z "$gate" ]; then
+  bad "fcaddet declares no hook for the formatting"
+else
+  # limited LIMIT PROGRAM: sets STATUS and OUT.
+  limited() {
+    CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes EVENT=commit AGAIN=""
+    (ulimit -n "$1" && exec env -i -C "$repo" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "$2" formatting) >"$OUT" 2>&1 || STATUS=$?
+  }
+  counted=0
+  for limit in {3..16}; do
+    limited "$limit" "${gate%% *}"
+    if [ "$STATUS" = 0 ]; then bad "git-checks-if-asked, with $limit open files: it is accepted"; fi
+    if [ "$STATUS" = 1 ] && [ "$(<"$OUT")" = "$(unformatted a.nix)" ]; then counted=$((counted + 1)); fi
+  done
+  # Enough of them in the end, so that the others were too few.
+  if [ "$counted" = 0 ] || [ "$counted" = 14 ]; then bad "git-checks-if-asked works with $counted of the 14 limits"; fi
+  # The program says where the fault is, once it can start and cannot start git.
+  said=no
+  for limit in {3..16}; do
+    limited "$limit" "$PROGRAM"
+    if [ "$STATUS" = 0 ]; then bad "the program, with $limit open files: it is accepted"; fi
+    if gc_grep -F "COULD NOT RUN: git cannot be started." "$OUT"; then
+      said=yes
+      FAULT=$NO_ROOM cannot_said "the program, with $limit open files" "git cannot be started"
+    fi
+  done
+  if [ "$said" = no ]; then bad "with no limit does the program say that git cannot be started"; fi
+fi
 finish
 
 # Each call of git that the two hooks make, one after the other, ends with a status that says so.
@@ -807,13 +905,29 @@ if with_broken git; then
       PROGRAM=$VARIANT_PROGRAM direct "$repo" "${words[@]}"
       GC_ENV=()
       if [ "$(wc -l <"$WORK/calls")" -lt "$call" ]; then break; fi
-      cannot_said "$hook, call $call of git" "git $(tail -n 1 "$WORK/calls") failed, with status 128"
+      cannot_said "$hook, call $call of git" "git $(sed -n "${call}p" "$WORK/calls") failed, with status 128"
     done
     echo "    $hook made $((call - 1)) calls of git"
     if [ "$call" -lt 4 ] || [ "$call" -gt 30 ]; then bad "$hook made $((call - 1)) calls of git, which is not believable"; fi
     if [ "$STATUS" != 0 ] || [ -s "$OUT" ]; then said; bad "$hook: with no failed call, it is not accepted in silence"; fi
   done
 fi
+finish
+
+# In a partial clone whose remote does not answer, and whose working folder leaves .git-checks out, its content is not
+# there. Git commits without it.
+start not-fetched
+asks not-fetched formatting commits
+must "$repo" config uploadpack.allowFilter true
+source=$repo repo=$WORK/repos/not-fetched-partial
+must "$WORK" clone -q --no-checkout --filter=blob:none "file://$source" "$repo"
+must "$repo" sparse-checkout set --no-cone '/*' '!/.git-checks'
+must "$repo" checkout -q main
+mv "$source" "$source-away" || could_not_run "cannot move a repository"
+put "$repo" a.txt "A text."
+direct "$repo" formatting
+FAULT=$NOT_FETCHED cannot_said "at pre-commit" "git cannot read the content of the file .git-checks"
+accepted "git commit --no-verify" "$repo" commit -q --no-verify -m "docs: a text"
 finish
 
 start arguments
@@ -830,7 +944,9 @@ else
   runs "formatting, with an argument" "git-checks was not told what to check" "$repo" formatting a
   runs "commits, without a message" "git-checks was not told what to check" "$repo" commits
   runs "commits, with two" "git-checks was not told what to check" "$repo" commits a b
-  runs "a message that is not there" "an unexpected FileNotFoundError, at line +([0-9]) of git-checks" "$repo" commits nothing
+  # A message that cannot be read cannot be opened again either.
+  direct "$repo" commits nothing
+  AGAIN="" cannot_said "a message that is not there" "an unexpected FileNotFoundError, at line +([0-9]) of git-checks"
   runs "outside a repository" "git ls-files failed, with status 128" "$WORK" formatting
 fi
 finish

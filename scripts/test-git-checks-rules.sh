@@ -5,6 +5,8 @@
 # - The cases none-... hold none: no rule may find anything, in a file that gitleaks has read whole. Only go.sum is not
 #   read: its text under another name must then give a finding, so that nothing but its name explains the silence.
 # - The cases build-... give the build defaults it must refuse, each with its own message.
+# - The cases package-... are for the program's own package (git-checks/package.nix), which must refuse a configuration that
+#   committed or convco does not read as it is written, and a tool that says a fault in other words than it looks for.
 # Usage: test-git-checks-rules.sh (no argument).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
@@ -22,6 +24,9 @@ CASES=(
   github-token github-token-in-lock github-token-beside-go-sum
   allow-above
   build-no-list build-empty-list build-same-name build-misses-token
+  package-committed-key package-committed-type package-committed-text
+  package-convco-key package-convco-type package-convco-text
+  package-nixfmt-words package-committed-words package-convco-words
   none-15-numbers none-15-dashes none-go-sum none-package-lock none-pins none-key-beside-list none-key-in-code
   none-larger-numbers none-allow-line none-allow-nix none-allow-yaml none-url-variable none-url-token none-url-placeholder
   none-url-interpolated none-url-postgres none-url-password none-url-oauth-basic none-url-ssh none-url-port
@@ -440,10 +445,10 @@ found allow-above key-as-number-list 3 radio.nix <<END
 }
 END
 
-# not_built CASE ATTRIBUTE TEXT: the build from those defaults fails, and TEXT is in its log.
+# not_built CASE ATTRIBUTE TEXT: the build of that part of the test set fails, and TEXT is in its log.
 not_built() {
-  if gc_nix build --no-link --print-build-logs "badDefaults.$2"; then
-    wrong "$1" "the configuration builds"
+  if gc_nix build --no-link --print-build-logs "$2"; then
+    wrong "$1" "it builds"
   elif gc_grep -F -e "$3" "$WORK/nix.log"; then
     ok "$1"
   else
@@ -452,10 +457,19 @@ not_built() {
     wrong "$1" "the build fails without its own message"
   fi
 }
-not_built build-no-list noList "no list of the file names never read"
-not_built build-empty-list emptyList "no list of the file names never read"
-not_built build-misses-token missesToken "misses a token in 2 of 3 files"
-not_built build-same-name sameName "two rules have the same name"
+not_built build-no-list badDefaults.noList "no list of the file names never read"
+not_built build-empty-list badDefaults.emptyList "no list of the file names never read"
+not_built build-misses-token badDefaults.missesToken "misses a token in 2 of 3 files"
+not_built build-same-name badDefaults.sameName "two rules have the same name"
+for tool in committed convco; do
+  for fault in key type text; do
+    not_built "package-$tool-$fault" "badPackage.$tool${fault^}" "git-checks: $tool does not read"
+  done
+done
+not_built package-nixfmt-words badPackage.nixfmtWords "git-checks: not refused as it must be: an unformatted file"
+for tool in committed convco; do
+  not_built "package-$tool-words" "badPackage.${tool}Words" "git-checks: not refused as it must be: an unknown type"
+done
 
 # No secret from here on.
 sixteen=$N

@@ -66,7 +66,7 @@ refs() { plain "$1" for-each-ref --format='%(refname) %(objectname)' "$2"; }
 # remote changed), and the file OUT to all that it prints, without git's own last line on a refused push.
 attempt() {
   local after
-  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no EVENT=push RECEIVED=no
+  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no EVENT=push AGAIN="" RECEIVED=no
   BEFORE=$(refs "$remote" refs)
   TRACKED=$(refs "$repo" refs/remotes)
   g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?

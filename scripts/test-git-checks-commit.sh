@@ -404,8 +404,8 @@ notes nothing | put "$repo" other.txt
 cannot "a folder named go.sum" "$(unread go.sum/notes.txt)" "$repo" commit -q -m "docs: not read"
 must "$repo" rm -q -r --cached go.sum
 { tar_mark; echo "At $TOKEN."; } >"$WORK/message"
-cannot "a message with the mark of a tar archive" "The message, gitleaks does not read it whole" \
-  "$repo" commit -q --cleanup=verbatim -F "$WORK/message"
+KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "a message with the mark of a tar archive" \
+  "The message, gitleaks does not read it whole" "$repo" commit -q --cleanup=verbatim -F "$WORK/message"
 finish
 
 start p12
@@ -690,7 +690,7 @@ status=0
 g "$repo" merge other >"$WORK/merge.log" 2>&1 || status=$?
 [ "$status" = 1 ] || could_not_run "the merge has no conflict (status $status)"
 if [ -n "$PROGRAM" ]; then
-  direct "$repo" secrets
+  STATE=begun direct "$repo" secrets
   cannot_said "a file whose conflict is not resolved" \
     "git lists a staged file with the mode 000000, which the check does not know"
 fi
@@ -1018,10 +1018,14 @@ declare -A REASONS=(
   [doublePatch]="git does not show the lines that a staged file changes"
   [cutContent]="git stopped in the middle of a staged file"
   [oddMode]="git lists a staged file with the mode 100600, which the check does not know"
+  [gitleaksKilled]="gitleaks was killed"
+  [gitKilled]="git diff-index was killed"
+  [gitUsage]="git diff-index failed, with status 129"
 )
 start broken
 echo "docs: clean" >"$WORK/message"
-for variant in missing errorStatus otherStatus errorLine fatalLine noReport emptyReport cutReport silentFinding noCount; do
+for variant in missing errorStatus otherStatus errorLine fatalLine noReport emptyReport cutReport silentFinding noCount \
+  gitleaksKilled; do
   configuration=$(gc_index ".broken.$variant")
   if [ -z "$configuration" ]; then bad "$variant: fcaddet has no git-checks to break"; CHECKS=1; continue; fi
   variant_home=$(new_home "broken-$variant" "$configuration")
@@ -1043,8 +1047,8 @@ for variant in skippedFile skippedTogether; do
   if [ "$variant" = skippedFile ]; then
     GC_HOME=$variant_home cannot "$variant, at pre-commit" "$(unread notes.txt)" "$repo" commit -q -m "docs: clean"
     must "$repo" reset -q --hard
-    GC_HOME=$variant_home cannot "$variant, at commit-msg" "The message, gitleaks does not read it whole" \
-      "$repo" commit -q --allow-empty -m "docs: clean"
+    KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" GC_HOME=$variant_home cannot "$variant, at commit-msg" \
+      "The message, gitleaks does not read it whole" "$repo" commit -q --allow-empty -m "docs: clean"
   else
     put "$repo" other.txt "Other."
     GC_HOME=$variant_home cannot "$variant" "gitleaks read 1 bytes of the +([0-9]) it was given" \
@@ -1053,8 +1057,9 @@ for variant in skippedFile skippedTogether; do
 done
 finish
 
-# What to do then, as the text of COULD NOT RUN says it: the same git command with --no-verify, and git commit --no-verify
-# after git merge. The push reads what nothing has read, once the tool works again.
+# What to do then, as the text of COULD NOT RUN says it: the same git command with --no-verify, git commit --no-verify where
+# git itself starts the commit, and what opens a typed message again. The push reads what nothing has read, once the tool
+# works again.
 start go-on
 configuration=$(gc_index .broken.noReport)
 if [ -z "$configuration" ]; then
@@ -1075,7 +1080,7 @@ else
   notes "$TOKEN" | put "$repo" notes.txt
   GC_HOME=$fails cannot "git commit" "$reason" "$repo" commit -q -m "docs: notes"
   GC_HOME=$fails accepted "git commit, with --no-verify" "$repo" commit -q -m "docs: notes" --no-verify
-  GC_HOME=$fails cannot "git commit --amend" "$reason" "$repo" commit -q --amend -m "docs: some notes"
+  KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" GC_HOME=$fails cannot "git commit --amend" "$reason" "$repo" commit -q --amend -m "docs: some notes"
   GC_HOME=$fails accepted "git commit --amend, with --no-verify" "$repo" commit -q --amend -m "docs: some notes" --no-verify
   GC_HOME=$fails cannot "git merge" "$reason" "$repo" merge -q --no-ff -m "docs: a merge" other
   editor as-it-is ""
@@ -1088,7 +1093,61 @@ else
   g "$repo" push -q origin main </dev/null >"$OUT" 2>&1 || status=$?
   if [ "$status" = 0 ]; then bad "the push lets the token through"; fi
   holds "the push" yes "Push refused: 1 possible secret."
+  # The option --continue, which takes none of git commit. For a content that differs from every side the files are looked at
+  # first, and for the one of a side of a merge only the message is.
+  editor typed '1s/.*/docs: typed/'
+  editor kept 's/nothing to mend//'
+  MENDER=$EDITOR
+  failing=$(GC_HOME=$fails g "$repo" config --get hook.dothome-secrets.command) || could_not_run "noReport has no hook"
+  failing=${failing%% *}
+  for storage in files reftable; do
+    for what in merge cherry-pick revert message; do
+      GC_HOME=$works
+      repo=$(new_repo "go-on-$storage-$what" --ref-format="$storage")
+      for text in One Two Three; do
+        put "$repo" notes.txt "$text."
+        past "$repo" "docs: $text"
+        if [ "$text" = Two ]; then must "$repo" switch -q -c other HEAD~1; fi
+      done
+      case $what in
+        merge | message) command=(merge main) ;;
+        cherry-pick) command=(cherry-pick main) ;;
+        revert) command=(revert --no-edit HEAD~1) ;;
+      esac
+      if g "$repo" "${command[@]}" </dev/null >"$WORK/stopped.log" 2>&1; then could_not_run "git ${command[0]} has no conflict"; fi
+      if [ "$what" = message ]; then put "$repo" notes.txt "Two."; else put "$repo" notes.txt "Both."; fi
+      GC_HOME=$fails
+      git_command="git ${command[0]} --continue, $what, $storage"
+      if [ "$what" = message ]; then
+        STATE=begun KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "$git_command" "$reason"           "$repo" -c core.editor="$WORK/editor-typed" merge --continue
+        retried "$git_command" "$repo" "$repo" "docs: typed"
+      else
+        STATE=begun cannot "$git_command" "$reason" "$repo" "${command[0]}" --continue
+        STATE=begun PROGRAM=$failing direct "$repo" secrets "$WORK/message"
+        cannot_said "$git_command, at commit-msg" "$reason"
+        accepted "git commit --no-verify, after $git_command" "$repo" -c core.editor="$EDITOR" commit -q --no-verify
+      fi
+    done
+  done
+  # A new message in a rebase. Git itself says which commit it stopped at.
   GC_HOME=$works
+  editor reword 's/^pick/reword/'
+  for way in plain kept; do
+    repo=$(new_repo "go-on-reword-$way")
+    for text in One Two Three; do put "$repo" notes.txt "$text."; past "$repo" "docs: $text"; done
+    GC_HOME=$fails GC_ENV=(GIT_SEQUENCE_EDITOR="$WORK/editor-reword")
+    STATE=reword KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "a reword" "$reason"       "$repo" -c core.editor="$WORK/editor-typed" rebase -q -i HEAD~1
+    GC_ENV=()
+    if [ "$way" = plain ]; then
+      attempt "$repo" -c core.editor="$WORK/editor-typed" commit -q --amend --no-verify
+    else
+      retried "a reword" "$repo" "$repo" "docs: typed"
+    fi
+    must "$repo" rebase --continue
+    if [ "$(g "$repo" log --format=%s | paste -sd ,)" != "docs: typed,docs: Two,docs: One" ]; then bad "a reword: it is not made"; fi
+    if [ "$(g "$repo" branch --show-current)" != main ]; then bad "a reword: the rebase is not finished"; fi
+    GC_HOME=$works
+  done
 fi
 finish
 
@@ -1122,7 +1181,7 @@ else
   echo "    the hooks made $((call - 1)) calls of git"
   if [ "$call" -lt 5 ] || [ "$call" -gt 30 ]; then bad "the hooks made $((call - 1)) calls of git, which is not believable"; fi
   if [ "$STATUS" != 0 ] || [ "$MOVED" = no ]; then said; bad "with no failed call, the commit is not made"; fi
-  for variant in emptyPatch doublePatch cutContent oddMode; do
+  for variant in emptyPatch doublePatch cutContent oddMode gitKilled gitUsage; do
     git_home=$(new_home "broken-$variant" "$(gc_index ".broken.$variant")")
     with_old_token "git-fails-$variant"
     GC_HOME=$git_home cannot "$variant" "${REASONS[$variant]}" "$repo" commit -q -m "docs: clean"
@@ -1148,6 +1207,41 @@ else
     direct "$repo" secrets
     cannot_said "a staged content that is $damage" "$reason"
   done
+  # What the commit changes: git commits without reading it. The same content in the second parent of a merge is the one of
+  # that parent's folder.
+  for damage in content folder; do
+    with_old_token "git-fails-old-$damage"
+    must "$repo" switch -q -c other
+    put "$repo" other.txt "Other."
+    past "$repo"
+    must "$repo" switch -q main
+    notes "$TOKEN" | sed 's/^The end.$/The real end./' | put "$repo" notes.txt
+    if [ "$damage" = content ]; then
+      name=$(g "$repo" rev-parse HEAD:notes.txt)
+      reason="git diff failed, with status 128"
+    else
+      past "$repo"
+      must "$repo" merge -q --no-commit other
+      name=$(g "$repo" rev-parse "other^{tree}")
+      reason="git diff-index failed, with status 128"
+    fi
+    object=$repo/.git/objects/${name:0:2}/${name:2}
+    rm -f "$object"
+    direct "$repo" secrets
+    if [ "$damage" = folder ]; then EVENT=begun; fi
+    cannot_said "an old $damage that is gone" "$reason"
+    # Git complains once the commit is made.
+    attempt "$repo" commit -q --no-verify -m "docs: notes"
+    if [ "$MOVED" = no ]; then said; bad "an old $damage that is gone: git commit --no-verify does not commit"; fi
+  done
+  # What COULD NOT RUN says must not hang, nor fail, with a git that does.
+  git_home=$(new_home broken-gitStuck "$(gc_index .broken.gitStuck)")
+  repo=$(new_repo git-fails-stuck)
+  put "$repo" notes.txt "Notes."
+  begun=$(now)
+  GC_HOME=$git_home cannot "a git that hangs" "git hash-object failed, with status 128" "$repo" commit -q -m "docs: clean"
+  took=$(($(now) - begun))
+  if [ "$took" -gt 15000 ]; then bad "a git that hangs: it took $took milliseconds"; fi
 fi
 finish
 
@@ -1171,10 +1265,17 @@ else
     "$repo" secrets a b c
   runs "outside a repository" "git rev-parse failed, with status 128" \
     "$WORK" secrets
-  runs "a message that is not there" "an unexpected FileNotFoundError, at line +([0-9]) of git-checks" \
-    "$repo" secrets .git/COMMIT_EDITMSG
-  runs "a folder as the message" "an unexpected IsADirectoryError, at line +([0-9]) of git-checks" \
-    "$repo" secrets .git
+  # A message that cannot be read cannot be opened again either.
+  direct "$repo" secrets .git/COMMIT_EDITMSG
+  AGAIN="" cannot_said "a message that is not there" "an unexpected FileNotFoundError, at line +([0-9]) of git-checks"
+  direct "$repo" secrets .git
+  AGAIN="" cannot_said "a folder as the message" "an unexpected IsADirectoryError, at line +([0-9]) of git-checks"
+  # It takes the memory for all of a file at once: far more than there is, and than it may have.
+  truncate -s 1T "$WORK/endless" || could_not_run "cannot make an endless message"
+  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes EVENT=commit
+  (ulimit -v 4000000 && exec env -i -C "$repo" HOME="$GC_HOME" "$PROGRAM" secrets "$WORK/endless") >"$OUT" 2>&1 || STATUS=$?
+  AGAIN="" cannot_said "a message larger than the memory" "an unexpected MemoryError, at line +([0-9]) of git-checks"
+  rm "$WORK/endless"
 fi
 finish
 
@@ -1189,9 +1290,23 @@ else
   repo=$(new_repo stopped)
   # 30 MB of text, which gitleaks reads for some seconds.
   { yes "An ordinary line of a long text, with nothing of interest in it." || true; } | head -c 30000000 | put "$repo" long.txt
-  for signal in TERM HUP INT; do
+  for signal in TERM HUP INT reword begun; do
+    # The last two are TERM again, where the same command cannot be run again: see going_on.
+    EVENT=commit action=""
+    case $signal in
+      reword) EVENT=reword action="rebase (reword)" ;;
+      begun)
+        EVENT=begun
+        past "$repo"
+        sed 's/ordinary/ORDINARY/' "$repo/long.txt" >"$WORK/long.txt" || could_not_run "sed cannot change the long text"
+        put "$repo" long.txt <"$WORK/long.txt"
+        must "$repo" update-ref CHERRY_PICK_HEAD HEAD
+        ;;
+    esac
+    case $signal in reword | begun) signal=TERM ;; esac
     # A shell gives its background commands an INT that is ignored; env gives it back.
-    env -i -C "$repo" --default-signal=INT HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "$PROGRAM" secrets </dev/null >"$OUT" 2>&1 &
+    env -i -C "$repo" --default-signal=INT HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" GIT_REFLOG_ACTION="$action" \
+      "$PROGRAM" secrets </dev/null >"$OUT" 2>&1 &
     pid=$!
     for ((i = 0; i < 600; i++)); do
       if [ "$(find "$WORK/hooks-tmp" -name long.txt -size +29000k | wc -l)" = 1 ]; then break; fi
@@ -1201,7 +1316,7 @@ else
     # The folder holds what is staged: nobody else may read it.
     mode=$(find "$WORK/hooks-tmp" -mindepth 1 -maxdepth 1 -printf '%m\n')
     if [ -n "$mode" ] && [ "$mode" != 700 ]; then bad "the temporary folder has the mode $mode, not 700"; fi
-    STATUS=0 DIRECT=yes EVENT=commit
+    STATUS=0 DIRECT=yes
     if ! kill -s "$signal" "$pid" 2>/dev/null; then
       wait "$pid" || STATUS=$?
       said
@@ -1209,7 +1324,7 @@ else
       break
     fi
     wait "$pid" || STATUS=$?
-    cannot_said "stopped by $signal" "the check was stopped by SIG$signal"
+    cannot_said "stopped by $signal, $EVENT" "the check was stopped by SIG$signal"
     left=$(find "$WORK/hooks-tmp" -mindepth 1 | wc -l)
     if [ "$left" -gt 0 ]; then bad "stopped by $signal, the check left $left files"; rm -rf "${WORK:?}/hooks-tmp/"*; fi
   done

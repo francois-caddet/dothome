@@ -269,7 +269,7 @@ hook_setup() {
   PROGRAM=${PROGRAM%% *}
   [ -z "$PROGRAM" ] || [ -x "$PROGRAM" ] || could_not_run "the program of the hook is not there: $PROGRAM"
 }
-start() { CASE=$1 CHECKS=0 BAD=no DIRECT=no EVENT="" VALUES=(); }
+start() { CASE=$1 CHECKS=0 BAD=no DIRECT=no EVENT="" AGAIN="" FAULT="" VALUES=(); }
 bad() { BAD=yes; wrong "$CASE" "$1"; }
 finish() {
   [ "$CHECKS" -gt 0 ] || could_not_run "the case $CASE checks nothing"
@@ -313,24 +313,60 @@ holds() {
   if [ -z "$2" ] && gc_grep -F -e "$3" "$OUT"; then bad "$1: it says, out of place: $3"; fi
 }
 # going_on REASON: what follows COULD NOT RUN and that REASON: where the fault is, and what to do next. That depends on
-# EVENT: commit, merge, push, or none when git did not start the program.
+# EVENT:
+# - commit: git commit;
+# - merge: git merge;
+# - begun: what finishes a merge, a cherry-pick or a revert, git commit or the option --continue;
+# - reword: a commit that git rebase makes for a new message;
+# - push;
+# - none: git did not start the program.
+# AGAIN is empty, or the options that open the message again, when it is the one of commit-msg: then the text says so.
+# FAULT is empty, or where the fault is, for a REASON that does not tell: NO_ROOM or NOT_FETCHED.
+NO_ROOM="The computer may have no room or no memory left."
+NOT_FETCHED="This is a partial clone, so git may need the remote: try again when the remote answers."
 going_on() {
-  local fault="The fault is in dothome's checks." pushed=" They must be repaired before the push." next
-  case $1 in
+  local fault="The fault is in dothome's checks." pushed=" They must be repaired before the push." next again=""
+  local kept="${NL}Git kept the message. To use it, run"
+  case ${FAULT:-$1} in
+    "$NO_ROOM" | "$NOT_FETCHED") fault=$FAULT pushed="" ;;
     *"gitleaks does not read it whole")
       fault="This can happen with a text that has no fault."
       pushed=" The top of git-checks.nix, in dothome, says what to do."
       ;;
     *"is not in UTF-8, so nixfmt cannot read it") fault="Save the file in UTF-8, then stage it again." ;;
     "git cannot read the content of "* | "git stopped in the middle of "*)
-      echo "Nothing was checked, so git refuses. The repository may be damaged, which git fsck shows, or git could not fetch it."
+      # Git itself cannot commit a content that is gone.
+      echo "Nothing was checked, so git refuses. The repository may be damaged, which git fsck shows."
       return
       ;;
-    "the check was stopped by "*) fault="It was stopped from outside: run the same command again." pushed="" ;;
+    # These two do not read the repository.
+    "git init failed, "* | "git stripspace failed, "*) ;;
+    "git "*" failed, with status 128") fault="The repository may be damaged, which git fsck shows." pushed="" ;;
+    *" was killed" | *" was killed on the file "* | "an unexpected FileNotFoundError, "* | "an unexpected IsADirectoryError, "* \
+      | "an unexpected MemoryError, "*)
+      fault=$NO_ROOM pushed=""
+      ;;
+    "the check was stopped by "*)
+      fault="It was stopped from outside: run the same command again." pushed=""
+      case $EVENT in
+        merge | begun) fault="It was stopped from outside: to try again, run git commit." ;;
+        reword) fault="It was stopped from outside: to try again, run git commit --amend, then git rebase --continue." ;;
+      esac
+      ;;
   esac
   case $EVENT in
-    commit) next=" To commit now, add --no-verify: the push checks for secrets again." ;;
-    merge) next=" To commit now, run git commit --no-verify: the push checks for secrets again." ;;
+    commit)
+      next=" To commit now, add --no-verify: the push checks for secrets again."
+      again="$kept the same git commit again, with its own options, and with this in place of the message:$NL$AGAIN"
+      ;;
+    merge | begun)
+      next=" To commit now, run git commit --no-verify: the push checks for secrets again."
+      again="$kept this command:${NL}git commit $AGAIN"
+      ;;
+    reword)
+      next=" To commit now, run git commit --amend --no-verify, then git rebase --continue: the push checks for secrets again."
+      again="$kept this command, then git rebase --continue:${NL}git commit --amend $AGAIN"
+      ;;
     push) next=$pushed ;;
     none)
       echo "Nothing was checked."
@@ -338,7 +374,7 @@ going_on() {
       ;;
     *) could_not_run "the case $CASE does not say at which event a check could not run" ;;
   esac
-  echo "Nothing was checked, so git refuses. $fault$next"
+  echo "Nothing was checked, so git refuses. $fault$next${AGAIN:+$again}"
 }
 # cannot_said WHAT REASON: what is printed is COULD NOT RUN with that REASON, and how to go on, and nothing else. REASON is
 # a pattern of bash, for the numbers that a case cannot know.
@@ -363,10 +399,13 @@ cannot_said() {
 }
 # direct FOLDER ARGUMENT...: the program of the hook, started in that folder with the standard input of direct and
 # GC_ENV. Sets STATUS and OUT, and DIRECT, as STATUS is then the program's own and not that of git: 1 when it refuses, 2
-# when it could not run. EVENT is the one at which git starts it with these arguments.
+# when it could not run. EVENT is the one at which git starts it with these arguments, and AGAIN is for the message that
+# they name.
 direct() {
+  AGAIN=""
   case $#:${2:-} in
-    2:secrets | 3:secrets | 2:formatting | 3:commits) EVENT=commit ;;
+    2:secrets | 2:formatting) EVENT=${STATE:-commit} ;;
+    3:secrets | 3:commits) EVENT=${STATE:-commit} AGAIN="--no-verify -e -F $3" ;;
     4:secrets) EVENT=push ;;
     *) EVENT=none ;;
   esac

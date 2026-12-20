@@ -21,16 +21,20 @@ head_of() {
   [ "$status" -le 1 ] || could_not_run "git cannot read HEAD"
 }
 # attempt REPO ARGUMENT...: that git command, a commit or a merge. Sets STATUS, MOVED (whether HEAD changed), and the file
-# OUT to all that it prints, without git's own line on a merge that a hook refuses.
+# OUT to all that it prints, without what git itself says when a hook refuses a merge or a reword. For a check that cannot
+# run, STATE is begun or reword, see going_on, where the command is not git commit or git merge by itself; and KEPT is what
+# opens the message again, at commit-msg.
 attempt() {
   local after argument
-  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no EVENT=commit MOVED=no
+  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no EVENT=commit AGAIN=${KEPT:-} MOVED=no
   for argument in "${@:2}"; do
     if [ "$argument" = merge ]; then EVENT=merge; fi
   done
+  EVENT=${STATE:-$EVENT}
   BEFORE=$(head_of "$1")
   g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?
-  sed -i "/^Not committing merge; use 'git commit' to complete the merge\.\$/d" "$OUT" || could_not_run "sed cannot change what git printed"
+  sed -i "/^Not committing merge; use 'git commit' to complete the merge\.\$/d; /^You can amend the commit now, with\$/,\$ d" "$OUT" \
+    || could_not_run "sed cannot change what git printed"
   after=$(head_of "$1")
   if [ "$BEFORE" != "$after" ]; then MOVED=yes; fi
 }
@@ -67,12 +71,12 @@ cannot() {
   if [ "$MOVED" = yes ]; then bad "$what: the commit was made"; fi
   undo "$1"
 }
-# retried WHAT REPO PLACE EXPECTED [OPTION...]: the text after "git commit" in OUT, run in PLACE with these options of git
-# commit, commits the message EXPECTED. MENDER is the editor, which must mend the message.
+# retried WHAT REPO PLACE EXPECTED [OPTION...]: what OUT gives to open the message again, run in PLACE as git commit with
+# these options, commits the message EXPECTED. MENDER is the editor, which must mend the message.
 retried() {
   local what=$1 repo=$2 place=$3 expected=$4 line words=() kept
   shift 4
-  line=$(awk '/^(git commit |-v )?-e -F /' "$OUT") || could_not_run "awk cannot read what git printed"
+  line=$(awk '/^(git commit )?(--amend )?(--no-verify )?(-v )?-e -F /' "$OUT") || could_not_run "awk cannot read what git printed"
   [ "$(wc -l <<<"$line")" = 1 ] || could_not_run "$what: more than one line has the command"
   # The line is read by the shell, as the user's shell would read it.
   if ! eval "words=(${line#git commit })" 2>/dev/null; then bad "$what: the shell cannot read the command"; return; fi
