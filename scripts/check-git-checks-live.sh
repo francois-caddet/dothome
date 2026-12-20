@@ -1,44 +1,34 @@
 #!/usr/bin/env bash
 # The check to run after the switch: do git's hooks really work on this computer, in the shell that you use?
-# Usage: check-git-checks-live.sh (no argument). It uses the HOME, the PATH and the environment that it is started with,
-# so run it in a new shell, outside a project's development shell: a git from there may be older, and then it runs no hook.
+# Usage: check-git-checks-live.sh (no argument). Run it in a new shell, outside a project's development shell: a git from
+# there may be older, and then it runs no hook.
 #
-# It says one line for each thing checked, then PASS, FAIL or COULD NOT RUN:
+# It uses the HOME, the PATH and the environment that it is started with, so that a commit that it refuses is a commit
+# like yours. It says one line for each thing checked, then PASS, FAIL or COULD NOT RUN:
 # - the git on PATH is 2.54 or later, the first version that runs the hooks of its configuration. With an older one it
 #   stops at once, with FAIL;
-# - git, with your own HOME and environment, lists dothome-secrets at pre-commit, commit-msg and pre-push,
-#   dothome-formatting at pre-commit and dothome-commits at commit-msg, each at the global scope and none of them
-#   disabled (git hook list --show-scope);
-# - what git reads of these hooks (git config --get-regexp '^hook\.dothome-') is the same with your own HOME and
-#   environment as with the HOME of the script, where only ~/.config/git/config of yours is read. When it differs, the
-#   hooks are WRONG, and the text names where to look: ~/.gitconfig, /etc/gitconfig and the variables GIT_CONFIG_GLOBAL,
-#   GIT_CONFIG_COUNT and the like of this shell. It is what makes the cases below, which run in the HOME of the script, a
-#   fair stand-in for a commit of yours;
-# - your configuration does not set core.hooksPath, which would turn off the hooks of a repository's own .git/hooks;
-# - merge.log is on, and, on a NixOS machine, nix says "chore(flake): update inputs" for commit-lock-file-summary. Where
-#   the machine is not NixOS, that line says NOT CHECKED, aloud, and the cases are counted without it;
-# - in a throwaway repository, a clean commit and a clean push are accepted; a made-up token is refused at commit, and
-#   at push when the commit was made with --no-verify; and the repository asks for formatting and for commits: an
-#   unformatted Nix file and a message outside Conventional Commits are refused;
-# - a repository's own hook runs, in its .git/hooks and in the folder of its own core.hooksPath.
+# - git lists dothome-secrets at pre-commit, commit-msg and pre-push, dothome-formatting at pre-commit and
+#   dothome-commits at commit-msg, each global. A word between the scope and the name in git hook list means that git does
+#   not run that hook, as with hook.NAME.enabled or hook.EVENT.enabled false: the text then says where to look;
+# - core.hooksPath is not set, merge.log is on, and, on a NixOS machine, nix says "chore(flake): update inputs" for
+#   commit-lock-file-summary (elsewhere that line says NOT CHECKED and is left out of the count);
+# - in throwaway repositories: a clean commit and push are accepted; a made-up token is refused at commit, and at push
+#   after --no-verify; an unformatted Nix file and a message outside Conventional Commits are refused where the
+#   repository asks for them; a repository's own hook runs in .git/hooks and in its own core.hooksPath.
 #
-# What is not seen: a setting that depends on the repository, such as an includeIf on a folder, a git that a shell
-# function or alias of yours replaces, and a template folder (init.templateDir) with hooks for new repositories.
+# Not seen: a setting that depends on the repository, such as an includeIf on a folder; a shell function that replaces git.
 #
-# Harmless by construction. Nothing is written in HOME, no repository of the user is touched, nothing leaves the
-# computer. With your own HOME and environment, three things only read: git hook list and git config --get on named keys,
-# in a folder that is not yours, and nix config show on a single setting. Everything else runs in a temporary folder,
-# with a HOME of its own: there, ~/.config/git/config of the real HOME is a link, ~/.gitconfig is the script's own (a
-# name, an address, and no signing, no template folder and no credential helper), the environment is empty but for HOME,
-# PATH and a few settings, git has no system configuration and may use no other transport than a local folder
-# (GIT_ALLOW_PROTOCOL=file), and the remote of the repositories is a folder of the same temporary folder, with a name of
-# its own, so that no setting of yours for another remote applies to it. A case is ok only when that remote got the
-# commit, or stayed as it was.
-# The token is made up when it runs, written in a file of that folder, and never printed: nothing that git says is shown
-# without a check that it holds no token.
+# Harmless by construction. The repositories are in a temporary folder, empty of templates, and git itself must say that
+# they are there before anything is written in them. The remote of each has a name of its own, a folder of the same
+# temporary folder, and a case is ok only when it got the commit, or stayed as it was. A shell that sets GIT_DIR or
+# another variable that leads git elsewhere is COULD NOT RUN. The commands of the cases get settings that keep out
+# signing, fsmonitor, gc, maintenance, credential helpers, an editor, a pager, a prompt, the traces of the shell and every
+# transport but a local folder. Nothing touches hook.*, core.hooksPath or what the hooks read. Nothing is written in HOME,
+# but a trace that a file of yours sets with trace2.eventTarget, as at every commit of yours. The token is
+# made up when it runs, never printed, and nothing that git says is shown without a check that it holds no token.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 C_VERSION="the git is 2.54 or later"
-C_LISTED="git lists the hooks, and they are the same in your own HOME and in the script's"
+C_LISTED="git lists the five hooks and runs them"
 C_GLOBAL="the hooks are global"
 C_HOOKSPATH="your configuration sets no core.hooksPath"
 C_MERGELOG="merge.log is on"
@@ -58,10 +48,23 @@ source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] || could_not_run "HOME is not set, or is not a folder"
 GIT=$(command -v git) || could_not_run "no git on PATH"
 command -v mktemp >/dev/null 2>&1 || could_not_run "no mktemp on PATH"
+# Every trace of git that a variable of the shell asks for is off. (A setting such as trace2.eventTarget in a file of yours
+# cannot be switched off from outside, and the hooks' own git commands obey it, as at every commit of yours.)
+TRACES_OFF=(GIT_TRACE=0 GIT_TRACE_PACK_ACCESS=0 GIT_TRACE_PACKET=0 GIT_TRACE_PACKFILE=0 GIT_TRACE_PERFORMANCE=0
+  GIT_TRACE_REFS=0 GIT_TRACE_SETUP=0 GIT_TRACE_SHALLOW=0 GIT_TRACE_CURL=0 GIT_TRACE_FSMONITOR=0 GIT_TRACE2=0
+  GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0)
+# Before anything else: a variable that leads git to another repository would make every command of the cases work in it.
+# The variables of settings, GIT_CONFIG_COUNT and the like, are part of what is checked.
+local_vars=$(env "${TRACES_OFF[@]}" "$GIT" rev-parse --local-env-vars) || could_not_run "git rev-parse --local-env-vars failed"
+for var in $local_vars; do
+  case $var in GIT_CONFIG*) continue ;; esac
+  if [ "${!var+set}" = set ]; then
+    could_not_run "$var is set in this shell, and leads git to another repository. Open a new shell, and run this again"
+  fi
+done
 make_workdir
-mkdir "$WORK/tmp" "$WORK/home" "$WORK/home/.config" "$WORK/home/.config/git" \
-  || could_not_run "cannot make the temporary folders"
-TH=$WORK/home
+mkdir "$WORK/tmp" "$WORK/repos" || could_not_run "cannot make the temporary folders"
+REAL_WORK=$(readlink -f "$WORK") || could_not_run "cannot find the temporary folder"
 OUT=$WORK/out
 ERR=$WORK/err
 # The made-up values that no output may show.
@@ -76,71 +79,82 @@ if [ ! -e /etc/NIXOS ]; then
   CASES=("${kept[@]}")
 fi
 
-# The git of the helper (g, must, past, put, new_repo, said): the git of PATH, with the HOME of the script.
-gc_adopt "$GIT" "$TH" "$PATH"
-GC_ENV=(LC_ALL=C.UTF-8 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file)
-# real ARGUMENT...: what you would run yourself, with your own HOME and environment, in a folder that is no repository of
-# yours. Only reads: git hook list, git config --get on named keys, nix config show. Sets STATUS, OUT holds what it
-# printed, and ERR what it said as errors and warnings, which change no verdict.
+# The helper's git (must, put, past, said) is this git, with the user's own HOME, PATH and environment.
+gc_adopt "$GIT" "$HOME" "$PATH"
+# What can start a program or leave this computer, kept out of the commands of the cases. It names no hook.*, no
+# core.hooksPath and nothing that the hooks read.
+CASE_SETTINGS=(-c commit.gpgSign=false -c tag.gpgSign=false -c push.gpgSign=false -c core.fsmonitor=false -c gc.auto=0
+  -c maintenance.auto=false -c credential.helper= -c core.askPass=true -c core.editor=true -c core.pager=cat
+  -c init.templateDir= -c push.default=simple -c push.autoSetupRemote=false -c push.followTags=false
+  -c "user.name=$GC_NAME" -c "user.email=$GC_EMAIL")
+# g REPO ARGUMENT...: git in REPO, a folder of the temporary folder, with the user's environment and these settings. It
+# replaces the helper's g, which empties the environment. No step depends on a cd.
+g() {
+  local repo=$1
+  shift
+  case $repo in
+    "$WORK" | "$WORK"/*) ;;
+    *) could_not_run "a git command was asked for a folder outside the temporary folder: $repo" ;;
+  esac
+  env TMPDIR="$WORK/hooks-tmp" GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true \
+    GIT_ASKPASS=true GIT_PAGER=cat "${TRACES_OFF[@]}" "$GC_GIT" --no-pager -C "$repo" "${CASE_SETTINGS[@]}" "$@"
+}
+# real ARGUMENT...: what you would run yourself, with your own environment, in a folder that is no repository of yours.
+# Only reads: git hook list, git config --get, nix config show. Sets STATUS, OUT holds what it printed, and ERR what it
+# said as errors and warnings, which change no verdict.
 real() {
   STATUS=0
-  env -C "$WORK/tmp" LC_ALL=C TMPDIR="$WORK/tmp" "$@" </dev/null >"$OUT" 2>"$ERR" || STATUS=$?
+  env -C "$WORK/tmp" LC_ALL=C TMPDIR="$WORK/tmp" "${TRACES_OFF[@]}" "$@" </dev/null >"$OUT" 2>"$ERR" || STATUS=$?
 }
 # real_failed WHAT: COULD NOT RUN, with the first lines of what the command said.
+real_failed_text() { LC_ALL=C sed -n '1,6s/[^ -~]/?/g; 1,6s/^/    /p' "$ERR" >&2; }
 real_failed() {
-  LC_ALL=C sed -n '1,6s/[^ -~]/?/g; 1,6s/^/    /p' "$ERR" >&2
+  real_failed_text
   could_not_run "$1 failed (status $STATUS)"
 }
 # lg REPO ARGUMENT...: g, with its status in STATUS and what it printed, errors too, in OUT.
 lg() { STATUS=0; g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?; }
 # rev REPO ARGUMENT...: a git command that answers with one line, in REV. A failure is COULD NOT RUN, never an answer.
 rev() {
-  lg "$@"
-  if [ "$STATUS" -ne 0 ]; then said >&2; could_not_run "git ${*:2:3} failed in a throwaway repository (status $STATUS)"; fi
+  STATUS=0
+  g "$@" </dev/null >"$OUT" 2>"$ERR" || STATUS=$?
+  if [ "$STATUS" -ne 0 ]; then
+    if [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$ERR" "${VALUES[@]}"; then echo "    (what git printed holds a made-up value)" >&2; else real_failed_text; fi
+    could_not_run "git ${*:2:3} failed in a throwaway repository (status $STATUS)"
+  fi
   REV=$(<"$OUT")
 }
 # remote_head NAME: the commit of main in the throwaway remote of a repository, read by its own folder, so that
 # safe.bareRepository does not matter.
 remote_head() { rev "$WORK" --git-dir="$WORK/repos/$1.remote" rev-parse --verify main; }
-# newrepo NAME: a throwaway repository with its own remote, called by a name that nobody else uses; its path is in REPO.
+# makerepo NAME [OPTION...]: an empty repository with no template, in the temporary folder. Before anything is written in
+# it, git itself must say that its git folder, and its top folder if it has one, are there.
+makerepo() {
+  local dir=$WORK/repos/$1
+  mkdir "$dir" || could_not_run "cannot make the folder of the repository $1"
+  lg "$dir" init -q -b main --template= "${@:2}"
+  if [ "$STATUS" -ne 0 ]; then said >&2; could_not_run "git init failed for the throwaway repository $1 (status $STATUS)"; fi
+  # A bare repository is named by its folder: safe.bareRepository may refuse to find it.
+  if [ "${2:-}" = --bare ]; then rev "$WORK" --git-dir="$dir" rev-parse --absolute-git-dir; else rev "$dir" rev-parse --absolute-git-dir; fi
+  if [ "$REV" != "$REAL_WORK/repos/$1/.git" ] && [ "$REV" != "$REAL_WORK/repos/$1" ]; then
+    could_not_run "git does not say that the repository $1 is where it was made: $REV"
+  fi
+  if [ "${2:-}" != --bare ]; then
+    rev "$dir" rev-parse --show-toplevel
+    [ "$REV" = "$REAL_WORK/repos/$1" ] || could_not_run "git does not say that the top folder of the repository $1 is where it was made: $REV"
+  fi
+}
+# newrepo NAME: a repository with a remote of its own name, which nobody else uses; its path is in REPO.
 REMOTE=throwaway-remote-of-the-live-check
 newrepo() {
-  REPO=$(new_repo "$1")
-  new_repo "$1.remote" --bare >/dev/null
+  makerepo "$1"
+  makerepo "$1.remote" --bare
+  REPO=$WORK/repos/$1
   must "$REPO" remote add "$REMOTE" "$WORK/repos/$1.remote"
 }
-# Where the user's configuration file for git is: the one that home-manager installs.
-CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/git/config
-if [ -e "$CONFIG" ]; then
-  ln -s "$(readlink -f "$CONFIG")" "$TH/.config/git/config" || could_not_run "cannot link the configuration file"
-fi
-cat >"$TH/.gitconfig" <<EOF || could_not_run "cannot write the configuration of the script"
-[user]
-	name = $GC_NAME
-	email = $GC_EMAIL
-[commit]
-	gpgSign = false
-[tag]
-	gpgSign = false
-[push]
-	gpgSign = false
-	default = simple
-	autoSetupRemote = false
-	followTags = false
-[init]
-	templateDir =
-[credential]
-	helper =
-[core]
-	fsmonitor = false
-[gc]
-	auto = 0
-[maintenance]
-	auto = false
-EOF
 
 # --- the git
-version=$("$GIT" --version) || could_not_run "git --version failed"
+version=$(env "${TRACES_OFF[@]}" "$GIT" --version) || could_not_run "git --version failed"
 number=${version#git version }
 if [[ $number =~ ^([0-9]+)\.([0-9]+) ]]; then
   major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
@@ -154,19 +168,24 @@ else
   fail "the git on PATH ($GIT) is $number, older than 2.54: it runs no hook of the configuration and says nothing. Nothing else is checked. A shell opened before the switch, or the development shell of a project, may bring it. What to do: open a new shell outside any project's shell, and run this again"
 fi
 
-# --- the hooks, as git lists them with your own HOME and environment
+# --- the hooks, as git lists them
 newrepo probe
 probe=$REPO
-missing="" notglobal="" disabled="" listed=()
+missing="" notglobal="" off="" listed=()
 check_hook() {
   # check_hook EVENT NAME: what git lists for EVENT, and compares.
-  local event=$1 name=$2 scope="" line
+  local event=$1 name=$2 scope="" line rest word=""
   real "$GIT" -C "$probe" hook list --show-scope "$event"
   # Status 1 with no line is "no hook for this event"; anything else that is not 0 is a failure of git.
   [ "$STATUS" -le 1 ] || real_failed "git hook list for $event"
   while IFS= read -r line; do
     case $line in
-      *$'\t'disabled$'\t'"$name") scope=disabled ;;
+      # A word between the scope and the name: git does not run the hook (disabled, event-disabled, and any other).
+      *$'\t'*$'\t'"$name")
+        scope=${line%%$'\t'*}
+        rest=${line#*$'\t'}
+        word=${rest%%$'\t'*}
+        ;;
       *$'\t'"$name") scope=${line%%$'\t'*} ;;
     esac
   done <"$OUT"
@@ -175,8 +194,8 @@ check_hook() {
     return 0
   fi
   listed+=("$name at $event")
-  if [ "$scope" = disabled ]; then
-    disabled+="; $name at $event is disabled"
+  if [ -n "$word" ]; then
+    off+="; $name at $event, which git lists as $word"
   elif [ "$scope" != global ]; then
     notglobal+="; $name at $event is $scope"
   fi
@@ -186,19 +205,8 @@ check_hook pre-commit dothome-formatting
 check_hook commit-msg dothome-secrets
 check_hook commit-msg dothome-commits
 check_hook pre-push dothome-secrets
-# The cases below run in the HOME of the script, with the installed file alone. What your own git reads of these hooks,
-# with ~/.gitconfig, /etc/gitconfig and the environment, must be the same. Both are asked in the same folder.
-real "$GIT" -C "$probe" config --get-regexp '^hook\.dothome-'
-[ "$STATUS" -le 1 ] || real_failed "git config for the hooks"
-mv "$OUT" "$WORK/theirs" || could_not_run "cannot keep the settings of the hooks"
-lg "$probe" config --get-regexp '^hook\.dothome-'
-[ "$STATUS" -le 1 ] || { said >&2; could_not_run "git config for the hooks failed in the script's HOME (status $STATUS)"; }
-same=yes
-cmp -s "$OUT" "$WORK/theirs" || { [ $? -eq 1 ] || could_not_run "cmp failed"; same=no; }
-if [ "$same" = no ]; then
-  wrong "$C_LISTED" "another setting changes the hooks, so what the check does here is not what a commit of yours does. Look at ~/.gitconfig, at /etc/gitconfig, and at the variables GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG_COUNT of this shell. What to do: take the setting out, or turn a check off only for one repository, with git config hook.NAME.enabled false in it"
-elif [ -n "$disabled" ]; then
-  wrong "$C_LISTED" "${disabled#; }. Disabled hooks run nothing"
+if [ -n "$off" ]; then
+  wrong "$C_LISTED" "git does not run ${off#; }. Look at hook.NAME.enabled and hook.EVENT.enabled in ~/.gitconfig, in /etc/gitconfig, in the installed file, and in the variables GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG_COUNT of this shell"
 elif [ -z "$missing" ]; then
   ok "$C_LISTED"
 else
@@ -243,7 +251,7 @@ fi
 # --- a repository that asks for everything. A clean commit and a clean push, with the hooks, in one of them.
 # seed REPO: the files of the repository that asks for formatting and for commits, staged.
 seed() {
-  printf 'formatting\ncommits\n' | put "$1" .git-checks
+  put "$1" .git-checks $'formatting\ncommits'
   put "$1" formatted.nix "{ a = 1; }"
 }
 newrepo clean
@@ -398,12 +406,18 @@ must "$repo" config core.hooksPath "$repo/hooks"
 printf 'one\n' >"$repo/own.txt" || could_not_run "cannot write a file"
 mark_ran "$C_OWN_PATH" "$repo" "$WORK/ran-path"
 
-# What to do, said once, when something is wrong. The FAIL line puts each case on a line of its own.
+# What to do, said once, when something is wrong. The last line says what is not so, so that heard alone it is no good news.
+names="" count=0
 for name in "${CASES[@]}"; do
-  if [ "${_gc_ended[$name]:-}" = wrong ]; then
-    echo "Something is wrong. First open a new shell, outside the development shell of any project, and run this again."
-    echo "If it still fails, the switch may not have been made, or a setting of yours changes the hooks: see the lines above."
-    break
+  if [ -z "${_gc_ended[$name]+set}" ]; then wrong "$name" "the case did not run"; fi
+  if [ "${_gc_ended[$name]}" = wrong ]; then
+    count=$((count + 1))
+    names+="${names:+; }$name"
   fi
 done
-IFS=$'\n' gc_end "git's hooks work on this computer"
+if [ "$count" -gt 0 ]; then
+  echo "Something is wrong. First open a new shell, outside the development shell of any project, and run this again."
+  echo "If it still fails, the switch may not have been made, or a setting of yours changes the hooks: see the lines above."
+  fail "$count of ${#CASES[@]} are not so: $names"
+fi
+pass "git's hooks work on this computer (${#CASES[@]} cases)"
