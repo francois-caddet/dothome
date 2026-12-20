@@ -113,7 +113,7 @@ if home_of git; then
   calls=""
   for setting in git-checks-test.marker=nothing log.date=relative format.pretty=oneline; do
     : >"$WORK/calls"
-    GC_ENV=(GIT_CHECKS_TEST_FAIL=0 GIT_CHECKS_TEST_CALLS="$WORK/calls")
+    GC_ENV=(CHECKS_TEST_FAIL=0 CHECKS_TEST_CALLS="$WORK/calls")
     must "$repo" config "${setting%%=*}" "${setting#*=}"
     GC_HOME=$VARIANT_HOME refused "$setting, calls counted" "$places" "$repo" "${BOTH[@]}"
     must "$repo" config --unset "${setting%%=*}"
@@ -481,6 +481,10 @@ declare -A ELSEWHERE=(
   [doublePatch]="spoils git diff, which a push does not use"
   [oddMode]="spoils git diff-index, which a push does not use"
 )
+for variant in noPython noNixfmt noCommitted noConvco nixfmtStatus nixfmtText committedStatus committedRefuses committedReason \
+  convcoStatus convcoRefuses convcoReason; do
+  ELSEWHERE[$variant]="for the checks that a repository asks for, in scripts/test-git-checks-asked.sh"
+done
 start broken
 variants=$(gc_index '(.broken // {}) | keys[]') || could_not_run "the stand-ins have no names"
 if [ "$variants" != "$(printf '%s\n' "${!REASONS[@]}" "${!ELSEWHERE[@]}" | LC_ALL=C sort)" ]; then
@@ -515,7 +519,7 @@ if home_of git; then
   record
   for ((call = 1; call <= 40; call++)); do
     : >"$WORK/calls"
-    GC_ENV=(GIT_CHECKS_TEST_FAIL="$call" GIT_CHECKS_TEST_CALLS="$WORK/calls")
+    GC_ENV=(CHECKS_TEST_FAIL="$call" CHECKS_TEST_CALLS="$WORK/calls")
     GC_HOME=$VARIANT_HOME attempt "$repo" "${PUSH[@]}"
     GC_ENV=()
     if [ "$(wc -l <"$WORK/calls")" -lt "$call" ]; then break; fi

@@ -1,0 +1,24 @@
+# How committed checks the message of a commit: the form of Conventional Commits with the 11 types, and nothing on
+# length, capitals or mood, as its own defaults would. convco.yaml has the same types, and so has git-checks.py.
+style = "conventional"
+allowed_types = [
+  "build",
+  "chore",
+  "ci",
+  "docs",
+  "feat",
+  "fix",
+  "perf",
+  "refactor",
+  "revert",
+  "style",
+  "test",
+]
+subject_capitalized = false
+subject_not_punctuated = false
+imperative_subject = false
+subject_length = 0
+line_length = 0
+# A fixup! that git writes does not reach committed, and "wip" is a word as any other.
+no_fixup = false
+no_wip = false

@@ -11,6 +11,7 @@
 # Usage: test-git-checks-commit.sh (no argument).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
+source "$(dirname "$0")/lib/git-checks-commit-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-commit-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-commit.sh (no argument)"
 CASES=(
   clean token two-secrets numbers-changed old-line allow attributes settings replaced traces skipped-names archive-names
@@ -22,7 +23,7 @@ CASES=(
 gc_setup
 hook_setup
 
-# --- What the cases use, beside what scripts/lib/git-checks-test.sh gives.
+# --- What the cases use, beside what the two files of scripts/lib give.
 # two VALUE VALUE: a text of ten lines, with them on the second and the last. body VALUE: a message with VALUE on its
 # third line.
 two() { printf 'docs: two\nThe first is at %s now.\n3\n4\n5\n6\n7\n8\n9\nThe second is at %s now.\n' "$1" "$2"; }
@@ -54,52 +55,6 @@ with_old_token() {
 }
 mapfile -t NUMBERS < <(fake_numbers 16)
 [ "${#NUMBERS[@]}" = 16 ] || could_not_run "cannot make up 16 numbers"
-# editor NAME SCRIPT: sets EDITOR to a program that edits a message with that sed script.
-sed_path=$(command -v sed) || could_not_run "sed is not on PATH"
-editor() {
-  EDITOR=$WORK/editor-$1
-  printf '#!%s\nexec %q -i -E %q "$1"\n' "$(gc_index .bash)/bash" "$sed_path" "$2" >"$EDITOR"
-  chmod +x "$EDITOR"
-}
-head_of() {
-  local status=0
-  g "$1" rev-parse --verify --quiet HEAD || status=$?
-  [ "$status" -le 1 ] || could_not_run "git cannot read HEAD"
-}
-# attempt REPO ARGUMENT...: that git command. Sets STATUS, MOVED (whether HEAD changed), and the file OUT to all that it
-# prints.
-attempt() {
-  local after
-  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no MOVED=no
-  BEFORE=$(head_of "$1")
-  g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?
-  after=$(head_of "$1")
-  if [ "$BEFORE" != "$after" ]; then MOVED=yes; fi
-}
-# undo REPO: takes back the commit of attempt, which should have been refused, so that the next check says its own truth.
-# What it committed is staged again.
-undo() {
-  if [ "$MOVED" = no ]; then
-    return 0
-  elif [ -n "$BEFORE" ]; then
-    must "$1" reset -q --soft "$BEFORE" --
-  else
-    must "$1" update-ref -d HEAD
-  fi
-}
-# accepted WHAT REPO ARGUMENT...: the git command makes a commit, and the hooks print nothing.
-accepted() {
-  local what=$1
-  shift
-  attempt "$@"
-  if [ "$STATUS" -ne 0 ] || [ "$MOVED" = no ]; then
-    said
-    bad "$what: the commit was not made (status $STATUS)"
-  elif [ -s "$OUT" ]; then
-    said
-    bad "$what: something was printed"
-  fi
-}
 # refused WHAT PLACES REPO ARGUMENT...: the git command is refused for exactly the places of PLACES, in this order, one
 # per line.
 refused() {
@@ -141,15 +96,6 @@ advised() {
   holds "$1" "$message" "Git kept it"
   holds "$1" "$message" "-e -F "
   holds "$1" "" "dothome-secrets"
-}
-# cannot WHAT REASON REPO ARGUMENT...: the git command is refused with COULD NOT RUN. REASON: see cannot_said.
-cannot() {
-  local what=$1 reason=$2
-  shift 2
-  attempt "$@"
-  cannot_said "$what" "$reason"
-  if [ "$MOVED" = yes ]; then bad "$what: the commit was made"; fi
-  undo "$1"
 }
 # unread PATH: why a file that gitleaks skips, or reads in part, cannot be checked.
 unread() { echo "File $1, gitleaks does not read it whole"; }
@@ -636,23 +582,8 @@ finish
 # quoting.
 start message-kept
 editor typed ""
-without=$WORK/editor-without
 editor without 's/ghp_[0-9A-Za-z]{36}/nothing/'
-# retried WHAT REPO PLACE EXPECTED COMMAND [OPTION...]: the text after "git commit" in OUT, run in PLACE with the same
-# options, commits the message EXPECTED.
-retried() {
-  local what=$1 repo=$2 place=$3 expected=$4 line words=() kept
-  shift 4
-  line=$(awk '/^(git commit |-v )?-e -F /' "$OUT") || could_not_run "awk cannot read what git printed"
-  [ "$(wc -l <<<"$line")" = 1 ] || could_not_run "$what: more than one line has the command"
-  # The line is read by the shell, as the user's shell would read it.
-  if ! eval "words=(${line#git commit })" 2>/dev/null; then bad "$what: the shell cannot read the command"; return; fi
-  if [ "${#words[@]}" = 0 ]; then bad "$what: no line has the command"; return; fi
-  attempt "$place" -c core.editor="$without" commit -q "$@" "${words[@]}"
-  if [ "$STATUS" -ne 0 ] || [ "$MOVED" = no ]; then said; bad "$what: the command does not commit"; return; fi
-  kept=$(g "$repo" log -1 --format=%B)
-  if [ "$kept" != "$expected" ]; then bad "$what: the message is not the one that git kept"; fi
-}
+MENDER=$EDITOR
 for name in "plain" "it's a space" $'d\303\251p\303\264t d\'ici'; do
   repo=$(new_repo "kept $name")
   put "$repo" folder/notes.txt "Notes."
@@ -934,7 +865,7 @@ for ((i = 10000; i < 13000; i++)); do echo "File $i, changed." >"$repo/$folder/$
 before=$(now)
 accepted "3,000 changed files" "$repo" commit -q -a -m "feat: many changes"
 echo "    the commit of 3,000 changed files takes $(($(now) - before)) ms"
-# The same again, with a git that counts its calls. The case git-fails finds 6 of them for a commit of one file.
+# The same again, with a git that counts its calls. The case git-fails says how many there are for a commit of one file.
 configuration=$(gc_index .broken.git)
 if [ -z "$configuration" ]; then
   bad "fcaddet has no git-checks whose calls of git could be counted"
@@ -942,7 +873,7 @@ else
   git_home=$(new_home counting-git "$configuration")
   for ((i = 10000; i < 13000; i++)); do echo "File $i, changed again." >"$repo/$folder/$long-$i.txt"; done
   : >"$WORK/calls"
-  GC_ENV=(GIT_CHECKS_TEST_FAIL=none GIT_CHECKS_TEST_CALLS="$WORK/calls")
+  GC_ENV=(CHECKS_TEST_FAIL=none CHECKS_TEST_CALLS="$WORK/calls")
   GC_HOME=$git_home accepted "3,000 changed files, counted" "$repo" commit -q -a -m "feat: many changes again"
   GC_ENV=()
   calls=$(wc -l <"$WORK/calls")
@@ -1134,11 +1065,19 @@ else
   with_old_token git-fails
   for ((call = 1; call <= 30; call++)); do
     : >"$WORK/calls"
-    GC_ENV=(GIT_CHECKS_TEST_FAIL="$call" GIT_CHECKS_TEST_CALLS="$WORK/calls")
+    GC_ENV=(CHECKS_TEST_FAIL="$call" CHECKS_TEST_CALLS="$WORK/calls")
     GC_HOME=$git_home attempt "$repo" commit -q -m "docs: clean"
     GC_ENV=()
     if [ "$(wc -l <"$WORK/calls")" -lt "$call" ]; then break; fi
-    cannot_said "call $call of git" "git $(tail -n 1 "$WORK/calls") failed, with status 128"
+    # After a hook that could not run, git still runs the next one.
+    failed=$(sed -n "${call}p" "$WORK/calls")
+    if [ "$failed" != ls-files ]; then
+      cannot_said "call $call of git" "git $failed failed, with status 128"
+    elif [ "$STATUS" != 0 ] || [ "$MOVED" = no ]; then
+      # git-checks-if-asked, the only one that makes this call here, leaves the question to git-checks, which asks again.
+      said
+      bad "call $call of git, $failed: the commit is not made"
+    fi
     undo "$repo"
   done
   echo "    the hooks made $((call - 1)) calls of git"

@@ -1,0 +1,16 @@
+# How convco checks the message of a commit: the 11 types, and any scope. committed.toml has the same types.
+# convco uses its own defaults, without a word, for a file that it cannot read: a type without a section is enough. They
+# refuse the type revert, and a scope with a dot, as in fix(flake.lock). So package.nix asks convco what it reads here.
+types:
+  - { type: build, section: Build }
+  - { type: chore, section: Chores }
+  - { type: ci, section: Continuous integration }
+  - { type: docs, section: Documentation }
+  - { type: feat, section: Features }
+  - { type: fix, section: Fixes }
+  - { type: perf, section: Performance }
+  - { type: refactor, section: Refactoring }
+  - { type: revert, section: Reverts }
+  - { type: style, section: Style }
+  - { type: test, section: Tests }
+scopeRegex: "^[^()]+$"

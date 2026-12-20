@@ -7,6 +7,13 @@ refuses a commit or a push that holds a secret. Git does not tell a hook which e
 arguments does: none at pre-commit, when the staged files are checked; one at commit-msg, the file of the message; two
 at pre-push, when each commit that the push would publish is checked, its content and its message.
 
+    git-checks formatting
+    git-checks commits MESSAGE
+
+do nothing in a repository that does not ask for them in its file .git-checks, with the words "formatting" and
+"commits". The first refuses a commit with a Nix file that nixfmt would change; git runs it at pre-commit. The second
+refuses a message outside Conventional Commits; git runs it at commit-msg, with the file of the message.
+
     git-checks history REVISION...
 
 reads commits in the same way, those that these arguments of git log choose, and prints one line for each possible
@@ -16,9 +23,9 @@ It ends with status 0, and prints nothing, when the check found nothing; 1 when 
 could not check, for any reason. Git refuses the commit or the push on both 1 and 2.
 
 What it prints is read by ear: short plain sentences in ASCII. It never holds a secret, a text of the file or of the
-message, or what a tool printed.
+message, or what a tool printed. Of .git-checks, it may hold an unknown word that can do no harm.
 
-package.nix writes the path of each tool here: no tool is taken from PATH, and no configuration of gitleaks from the
+package.nix writes the path of each tool here: no tool is taken from PATH, and no configuration of a tool from the
 repository.
 """
 
@@ -41,18 +48,24 @@ from itertools import batched
 GIT = "@git@"
 GITLEAKS = "@gitleaks@"
 GITLEAKS_RULES = "@rules@"
+NIXFMT = "@nixfmt@"
+COMMITTED = "@committed@"
+COMMITTED_RULES = "@committedrules@"
+CONVCO = "@convco@"
+CONVCO_RULES = "@convcorules@"
 
 # The status that gitleaks is told to end with when it finds something: its own choice, 1, is also its status when it
 # fails.
 FOUND = 42
 
 # The environment of every git command. The variables of a hook stay, as some say which repository and which index the
-# commit uses. Out go the traces, which are for the user's own command, and GIT_DIFF_OPTS, which wins over -U0. In
-# comes the one that shows each content as it is, not what `git replace` puts in its place.
+# commit uses. Out go the traces, which are for the user's own command, GIT_DIFF_OPTS, which wins over -U0, and those
+# of options such as `git --literal-pathspecs`, which change what a path means. In comes the one that shows each content
+# as it is, not what `git replace` puts in its place.
 GIT_ENVIRONMENT = {
     name: value
     for name, value in os.environ.items()
-    if not name.startswith("GIT_TRACE") and name != "GIT_DIFF_OPTS"
+    if not name.startswith("GIT_TRACE") and not name.endswith("_PATHSPECS") and name != "GIT_DIFF_OPTS"
 } | {"GIT_NO_REPLACE_OBJECTS": "1"}
 
 
@@ -137,6 +150,11 @@ def git(*arguments: str, **options) -> bytes:
         return process.stdout.read()
 
 
+def git_path(name: str) -> bytes:
+    """Where git has that file of its own folder. It may not exist."""
+    return git("rev-parse", "--git-path", name).removesuffix(b"\n")
+
+
 def empty_tree() -> str:
     """The name of a commit's content without a file. It is not the same in a SHA-256 repository."""
     return git("hash-object", "-t", "tree", "/dev/null").decode("ascii").strip()
@@ -150,9 +168,8 @@ def parents() -> list[str]:
     head = git("rev-parse", "--verify", "--quiet", "HEAD^{commit}", accepted=(0, 1))
     if not head:
         head = empty_tree().encode("ascii") + b"\n"
-    merged = git("rev-parse", "--git-path", "MERGE_HEAD").removesuffix(b"\n")
     try:
-        with open(merged, "rb") as file:
+        with open(git_path("MERGE_HEAD"), "rb") as file:
             others = file.read()
     except FileNotFoundError:
         others = b""
@@ -167,12 +184,16 @@ def staged(parent: str, *options: str) -> list[bytes]:
     return listed.split(b"\0")[:-1]
 
 
-def changed_contents(parent: str) -> dict[str, tuple[str, str | None]]:
+REGULAR_FILE = ("100644", "100755")  # the modes that git has for one
+
+
+def changed_contents(parent: str, renames: str) -> dict[str, tuple[str, str | None]]:
     """For each path where the index has a regular file with another content than that parent: the name of the new
-    content, and of the old one, which is None when the whole content is new at this path. A moved file has the content
-    of the path it comes from as its old one, so moving it changes nothing."""
+    content, and of the old one, which is None when the whole content is new at this path. With the option --find-renames,
+    a moved file has the content of the path it comes from as its old one, so moving it changes nothing. With --no-renames,
+    it is a new file."""
     changed = {}
-    fields = iter(staged(parent, "--raw", "--find-renames"))
+    fields = iter(staged(parent, "--raw", renames))
     for field in fields:
         _, mode, old, new, status = field.decode("ascii").split(" ")
         path = decoded(next(fields))
@@ -180,7 +201,7 @@ def changed_contents(parent: str) -> dict[str, tuple[str, str | None]]:
             path = decoded(next(fields))
         if status == "D" or mode in ("120000", "160000"):  # a deletion, a symbolic link, a submodule
             continue
-        if mode not in ("100644", "100755"):
+        if mode not in REGULAR_FILE:
             could_not_run(f"git lists a staged file with the mode {mode}, which the check does not know")
         # T: a link or a submodule becomes a file. The text of the link may even be the content of the file.
         if status in ("A", "T"):
@@ -253,17 +274,17 @@ def new_lines(old: str, new: str) -> set[int]:
 
 @dataclass
 class StagedFile:
-    """A regular file with a text, whose content the commit adds or changes."""
+    """A regular file whose content the commit adds or changes."""
 
     path: str
-    content: bytes
+    content: bytes | None  # None for a binary one
     name: str  # of the content
     old_names: list[str | None]  # of the content that each parent has in its place, None for none
 
     @cached_property
     def changed(self) -> set[int]:
-        """The numbers of the lines that the commit adds or changes: those that differ from every parent. They are read
-        only when asked for, with a git command for each parent."""
+        """The numbers of the lines of a text that the commit adds or changes: those that differ from every parent. They
+        are read only when asked for, with a git command for each parent."""
         every_line = set(range(1, self.content.count(b"\n") + 2))
         return set.intersection(
             *(every_line if old is None else new_lines(old, self.name) for old in self.old_names)
@@ -274,17 +295,17 @@ def in_every(sets: Iterable[Iterable[str]]) -> list[str]:
     return sorted(set.intersection(*map(set, sets)))
 
 
-def staged_files() -> list[StagedFile]:
-    """The files whose text the commit adds or changes. While a merge is being finished, only those that differ from
-    every parent: the others come from a commit that exists already."""
-    against = [changed_contents(parent) for parent in parents()]
-    paths = in_every(against)
+def staged_files(ending: str = "", renames: str = "--find-renames") -> list[StagedFile]:
+    """The files whose content the commit adds or changes, of those whose name has this ending. renames: see
+    changed_contents. While a merge is being finished, only those that differ from every parent: the others come from a
+    commit that exists already."""
+    against = [changed_contents(parent, renames) for parent in parents()]
+    paths = [path for path in in_every(against) if path.endswith(ending)]
     names = [against[0][path][0] for path in paths]
     texts = contents("blob", "a staged file", names)
     return [
         StagedFile(path, content, name, [changed[path][1] for changed in against])
         for path, name, content in zip(paths, names, texts, strict=True)
-        if content is not None
     ]
 
 
@@ -398,7 +419,8 @@ def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> lis
     )
 
 
-# --- The checks of a commit.
+# --- The check of secrets, in a commit.
+
 
 def staged_key_containers() -> list[Finding]:
     """Each .p12 or .pfx file that the commit adds, changes or moves, whatever it is: gitleaks would not see a binary one
@@ -415,7 +437,7 @@ def staged_key_containers() -> list[Finding]:
 
 
 def check_files():
-    files = {file.path: file for file in staged_files()}
+    files = {file.path: file for file in staged_files() if file.content is not None}
     found = scan_folder({("", path): file.content for path, file in files.items()}, allow_comment=True)
     touched = {
         finding
@@ -442,32 +464,236 @@ def check_files():
     refuse(text)
 
 
+def check_message(file: str):
+    text, cut = read_message(file)
+    findings = scan_folder({("", ""): text}, allow_comment=False)
+    if findings:
+        refuse(f"{refused('Commit', findings)}\n{places(findings)}\n{open_again(file, cut)}")
+
+
+# --- The message of a commit, in the file that git gives to commit-msg.
+
 # The end of the line under which `git commit -v` puts the changes, and where git cuts the message. The comment mark in
 # front of it is a setting.
 CUT = b" ------------------------ >8 ------------------------"
 
 
-def check_message(file: str):
+def read_message(file: str) -> tuple[bytes, bool]:
+    """The message down to git's cut line, and whether it has one."""
     with open(file, "rb") as message:
         lines = message.read().split(b"\n")
     cut = next((number for number, line in enumerate(lines) if line.endswith(CUT)), None)
-    findings = scan_folder({("", ""): b"\n".join(lines[:cut])}, allow_comment=False)
-    if not findings:
-        return
+    return b"\n".join(lines[:cut]), cut is not None
+
+
+def open_again(file: str, cut: bool) -> str:
+    """What to do with a message that is refused."""
     command = f"-e -F {for_the_shell(decoded(os.fsencode(os.path.abspath(file))))}"
     if os.path.basename(file) == "MERGE_MSG":
-        advice = (
+        return (
             "Reword the message. Git kept it, but a message typed in the editor must be typed again. Run this command:\n"
             f"git commit {command}"
         )
-    else:
-        if cut is not None:
-            command = f"-v {command}"
-        advice = (
-            "Reword the message. Git kept it. Run the same git commit again, with its own options, and with this in "
-            f"place of the message:\n{command}"
+    if cut:
+        command = f"-v {command}"
+    return (
+        "Reword the message. Git kept it. Run the same git commit again, with its own options, and with this in "
+        f"place of the message:\n{command}"
+    )
+
+
+# --- The checks that a repository asks for.
+
+CHECKS = ("formatting", "commits")
+EXPECTED = f"The words that exist are {' and '.join(CHECKS)}, one on each line."
+
+
+def asked_checks() -> set[str]:
+    """The words of the file .git-checks at the top of the repository, one on each line, as the commit has it. Empty
+    lines and those that start with # do not count. Anything else is refused: no mistake in it may turn a check off."""
+    listed = git("ls-files", "--stage", "--full-name", "-z", "--", ":(top).git-checks")
+    if not listed:
+        return set()
+    # "MODE NAME STAGE", a tab and the path. There is more than one when it is a folder or has a conflict.
+    entry, _, path = listed.split(b"\0")[0].partition(b"\t")
+    mode, name, stage = entry.decode("ascii").split(" ")
+    if stage != "0":
+        refuse("Commit refused: .git-checks has a conflict. Settle it, then stage .git-checks again.")
+    content = None
+    if mode in REGULAR_FILE and path == b".git-checks":
+        [content] = contents("blob", "the file .git-checks", [name])
+    if content is None:
+        refuse(
+            "Commit refused: .git-checks, at the top of the repository, is not an ordinary text file.\n"
+            f"{EXPECTED} Make it one, then stage .git-checks again."
         )
-    refuse(f"{refused('Commit', findings)}\n{places(findings)}\n{advice}")
+    asked = set()
+    # Some editors of Windows put a mark of three bytes in front of a text.
+    for number, line in enumerate(content.removeprefix(b"\xef\xbb\xbf").split(b"\n"), 1):
+        word = decoded(line).strip()
+        if not word or word.startswith("#"):
+            continue
+        if word not in CHECKS:
+            # It is said only when it can do no harm, to the terminal or to the ear, and when it looks like no secret,
+            # which the check of secrets would not show.
+            harmless = len(word) <= 30 and re.fullmatch(r"[A-Za-z]+(?:[ _-][A-Za-z]+)*", word)
+            refuse(
+                f"Commit refused: Line {number} of .git-checks has an unknown word{f', {word}' if harmless else ''}.\n"
+                f"{EXPECTED} Correct the line, then stage .git-checks again."
+            )
+        asked.add(word)
+    return asked
+
+
+def run_tool(tool: str, *arguments: str, text: bytes, folder: str | None = None) -> tuple[int, bytes]:
+    """Gives a tool this text on its standard input, and nothing in its environment. Gives its status and all that it
+    prints."""
+    try:
+        run = subprocess.run(
+            [tool, *arguments], cwd=folder, env={}, input=text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+    except OSError:
+        could_not_run(f"{os.path.basename(tool)} cannot be started")
+    return run.returncode, run.stdout
+
+
+def is_utf_8(text: bytes) -> bool:
+    try:
+        text.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def check_formatting():
+    if "formatting" not in asked_checks():
+        return
+    unformatted = invalid = False
+    faults = []
+    # A moved file counts as new: it may have had another kind of name.
+    for file in staged_files(".nix", "--no-renames"):
+        path = escaped(file.path)
+        if file.content is None or not is_utf_8(file.content):
+            could_not_run(f"File {path} is not in UTF-8, so nixfmt cannot read it")
+        # Without a locale, nixfmt fails on an accent in the name that it is given, so it gets another one.
+        status, answer = run_tool(NIXFMT, "--check", "--filename=staged.nix", text=file.content)
+        if status == 0:
+            continue
+        error = re.match(rb"staged\.nix:(\d+):\d+:\n", answer)
+        if status == 1 and answer == b"staged.nix: not formatted\n":
+            unformatted = True
+            faults.append(f"File {path} is not formatted.")
+        elif status == 1 and error:
+            invalid = True
+            faults.append(f"File {path} is not valid Nix, line {int(error[1])}.")
+        else:
+            could_not_run(f"nixfmt failed on the file {path}, with status {status}")
+    if invalid:
+        faults.append("Correct what is not valid, then stage the file again.")
+    if unformatted:
+        faults.append("Run nix fmt, then stage the files again.")
+    if faults:
+        refuse("Commit refused: " + "\n".join(faults))
+
+
+# The first lines that git itself writes: for a merge, a revert, the revert of a revert, and a commit for
+# `git rebase --autosquash`.
+WRITTEN_BY_GIT = re.compile(r'Merge \S.*|(?:Revert|Reapply) ".*"|(?:fixup|squash|amend)! \S.*')
+
+TYPES = "build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test"
+FIRST_LINE = (
+    "The first line must be a type, an optional scope in parentheses, a colon, one space and a description, "
+    "for example fix(scripts): name the missing file."
+)
+TYPE = f"The type must be one of these {len(TYPES.split())}: {TYPES}."
+BODY = "Leave one empty line before the body."
+FOOTER = "A footer, such as BREAKING CHANGE, needs a text after its colon."
+# In the order in which they are said.
+FAULTS = (FIRST_LINE, TYPE, BODY, FOOTER)
+# What the two tools say of a fault, and what is said here in its place: they quote the message. Their other reasons are
+# for nothing that was ever tried.
+COMMITTED_SAYS = {
+    # It takes a first line that starts with # for a comment, also with a space in front.
+    b'"type":"empty_commit"': FIRST_LINE,
+    b'"error":"Missing type in the commit summary': FIRST_LINE,
+    b'"type":"disallowed_commit_type"': TYPE,
+    b'"error":"Incorrect body syntax': BODY,
+    b'"error":"Incorrect conventional commit format': FOOTER,
+}
+CONVCO_SAYS = {
+    b"FAIL  -  first line doesn't match ": FIRST_LINE,
+    b"FAIL  -  wrong type: ": TYPE,
+}
+
+
+def faults_seen_by(tool: str, *arguments: str, says: dict[bytes, str], text: str, folder: str) -> set[str]:
+    """What this tool refuses in a message, in our words. A reason that is not known gives all of them."""
+
+    def run(text: str) -> tuple[int, bytes]:
+        return run_tool(tool, *arguments, text=text.encode("utf-8"), folder=folder)
+
+    status, answer = run(text)
+    if status == 0:
+        return set()
+    if status != 1:
+        could_not_run(f"{os.path.basename(tool)} failed, with status {status}")
+    # convco ends with 1 when it fails, too.
+    if run("chore: x")[0] != 0:
+        could_not_run(f"{os.path.basename(tool)} refuses a message that is right")
+    return {sentence for reason, sentence in says.items() if reason in answer} or set(FAULTS)
+
+
+def making_again() -> bool:
+    """Whether a cherry-pick, a revert or a rebase is under way: the message is then that of a commit that exists."""
+    # Where the references are in a reftable, these two are no files.
+    heads = ("CHERRY_PICK_HEAD", "REVERT_HEAD")
+    return any(git("rev-parse", "--verify", "--quiet", head, accepted=(0, 1)) for head in heads) or any(
+        os.path.exists(git_path(folder)) for folder in ("rebase-merge", "rebase-apply")
+    )
+
+
+def check_form(file: str):
+    if "commits" not in asked_checks() or making_again():
+        return
+    message, cut = read_message(file)
+    with started_git("stripspace", "--strip-comments", stdin=subprocess.PIPE) as process:
+        # It reads all of it before it prints anything.
+        stripped = process.communicate(message)[0]
+    # The two tools fail on a text that is not in UTF-8. What is replaced here is never a part of the form.
+    text = stripped.decode("utf-8", "replace")
+    if not text:
+        refuse("Commit refused: The message is empty, or holds only comment lines. Commit again, and write one.")
+    if WRITTEN_BY_GIT.fullmatch(text.partition("\n")[0]):
+        return
+    with tempfile.TemporaryDirectory(prefix="git-checks-") as folder:
+        # convco stops without a repository, and with one that has a reftable. This one is empty, and no setting of the
+        # user's has a say in it.
+        git(
+            "init",
+            "-q",
+            "--ref-format=files",
+            "--template=",
+            folder,
+            environment={name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+        )
+        seen = faults_seen_by(
+            COMMITTED,
+            "--config",
+            COMMITTED_RULES,
+            "--commit-file",
+            "-",
+            "--format",
+            "json",
+            says=COMMITTED_SAYS,
+            # It takes a line that starts with # for a comment, whatever the mark is here.
+            text=re.sub("^#", " #", text, flags=re.MULTILINE),
+            folder=folder,
+        ) | faults_seen_by(
+            CONVCO, "-c", CONVCO_RULES, "check", "--from-stdin", says=CONVCO_SAYS, text=text, folder=folder
+        )
+    if seen:
+        sentences = "\n".join(sentence for sentence in FAULTS if sentence in seen)
+        refuse(f"Commit refused: {sentences}\n{open_again(file, cut)}")
 
 
 # --- The check of commits that exist.
@@ -531,8 +757,7 @@ class History:
         self.environment.pop("GIT_CONFIG_PARAMETERS", None)
         # The one place of attributes that is left. --text is not for every repository: with it, a binary file of 100 MB
         # takes minutes.
-        attributes = git("rev-parse", "--git-path", "info/attributes").removesuffix(b"\n")
-        self.options = LOG_OPTIONS + (["--text"] if os.path.exists(attributes) else [])
+        self.options = LOG_OPTIONS + (["--text"] if os.path.exists(git_path("info/attributes")) else [])
 
     def started(self, *arguments: str):
         return started_git(*arguments, environment=self.environment, folder=self.folder)
@@ -854,6 +1079,10 @@ def main(arguments: list[str]):
             check_push()
         case ["secrets", *others]:
             could_not_run(f"the check of secrets does not know an event with {len(others)} arguments")
+        case ["formatting"]:
+            check_formatting()
+        case ["commits", message]:
+            check_form(message)
         case ["history", *revisions]:
             print_history(revisions)
         case _:

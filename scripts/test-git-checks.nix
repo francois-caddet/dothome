@@ -23,7 +23,7 @@
 #                         noCount        it does not say how much it read
 #                         sawNothing     for a history, it says that it read nothing, 0 commits, and found nothing
 #                         git            one call of git ends with status 128 after its work: the one whose number is
-#                                        in GIT_CHECKS_TEST_FAIL; the file GIT_CHECKS_TEST_CALLS gets the name of the
+#                                        in CHECKS_TEST_FAIL; the file CHECKS_TEST_CALLS gets the name of the
 #                                        command, one line for each call
 #                         emptyPatch     git diff prints nothing
 #                         doublePatch    git diff prints its patch twice
@@ -37,6 +37,16 @@
 #                                        for a binary one; not when GIT_ATTR_NOSYSTEM tells it to read none
 #                         otherNames     git rev-list gives more than the names of the commits
 #                         otherFiles     git log --name-only gives its answer without the last byte
+#                         noPython       there is no Python for the program
+#                         noNixfmt, noCommitted, noConvco
+#                                        there is no such tool
+#                         nixfmtStatus, committedStatus, convcoStatus
+#                                        the tool ends with status 3 after its work
+#                         nixfmtText     nixfmt prints one line more, for a file that is not formatted too
+#                         committedRefuses, convcoRefuses
+#                                        the tool ends with status 1, whatever the message
+#                         committedReason, convcoReason
+#                                        the tool gives another reason than those it has, for a message that it refuses
 #   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
 #                       one of ours; missesToken, where the rule for the token the build plants skips two of its files
@@ -71,7 +81,14 @@ let
         variant: args:
         pkgs.runCommand "gitconfig-${variant}" { } ''
           substitute ${config.fcaddet} $out --replace-fail ${checks} ${
-            checks.override (_: { inherit rules; } // args)
+            checks.override (
+              _:
+              {
+                inherit rules;
+                inherit (checks) convcoRules;
+              }
+              // args
+            )
           }
         '';
       tools = lib.makeBinPath [
@@ -94,6 +111,18 @@ let
             exit "$status"
           '';
         };
+      # A stand-in of nixfmt, committed or convco. body: what it does after the real one, whose status is in $status, and
+      # whose text is in $text.
+      toolThat =
+        name: body:
+        pkgs.writeShellScriptBin name ''
+          status=0
+          text=$(${lib.getExe pkgs.${name}} "$@" 2>&1) || status=$?
+          ${body}
+          if [ -n "$text" ]; then printf '%s\n' "$text"; fi
+          exit "$status"
+        '';
+      none = pkgs.runCommand "no-such-tool" { } "mkdir $out";
       # What each stand-in of git does before it becomes the real git, $real.
       gitThat =
         variant: body:
@@ -107,15 +136,32 @@ let
         };
     in
     {
-      missing = with_ "missing" { gitleaks = pkgs.runCommand "no-gitleaks" { } "mkdir $out"; };
+      missing = with_ "missing" { gitleaks = none; };
+    }
+    // lib.mapAttrs with_ {
+      # The build still has one.
+      noPython.python3 = pkgs.python3 // {
+        interpreter = "${none}/bin/python3";
+      };
+      noNixfmt.nixfmt = none;
+      noCommitted.committed = none;
+      noConvco.convco = none;
+      nixfmtStatus.nixfmt = toolThat "nixfmt" "status=3";
+      nixfmtText.nixfmt = toolThat "nixfmt" ''text="staged.nix: not formatted"$'\n'"planted"; status=1'';
+      committedStatus.committed = toolThat "committed" "status=3";
+      convcoStatus.convco = toolThat "convco" "status=3";
+      committedRefuses.committed = toolThat "committed" "status=1";
+      convcoRefuses.convco = toolThat "convco" "status=1";
+      committedReason.committed = toolThat "committed" ''if [ "$status" = 1 ]; then text="{}"; fi'';
+      convcoReason.convco = toolThat "convco" ''if [ "$status" = 1 ]; then text="FAIL  -  planted"; fi'';
     }
     // lib.mapAttrs gitThat {
       git = ''
-        echo "$1" >>"$GIT_CHECKS_TEST_CALLS"
-        count=$(wc -l <"$GIT_CHECKS_TEST_CALLS")
+        echo "$1" >>"$CHECKS_TEST_CALLS"
+        count=$(wc -l <"$CHECKS_TEST_CALLS")
         status=0
         "$real" "$@" || status=$?
-        if [ "$count" = "$GIT_CHECKS_TEST_FAIL" ]; then exit 128; fi
+        if [ "$count" = "$CHECKS_TEST_FAIL" ]; then exit 128; fi
         exit "$status"
       '';
       emptyPatch = ''if [ "$1" = diff ]; then "$real" "$@" >/dev/null; exit; fi'';
