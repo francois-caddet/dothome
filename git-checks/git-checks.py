@@ -77,13 +77,44 @@ def refuse(text: str):
     sys.exit(1)
 
 
-def could_not_run(reason: str):
-    print(
-        f"COULD NOT RUN: {reason}.\n"
-        "Nothing was checked, so git refuses. The fault is in dothome's checks.",
-        file=sys.stderr,
-    )
+# Where the fault is when a check could not run. Most of the time it is here.
+OURS = "The fault is in dothome's checks."
+NOT_READ = "This can happen with a text that has no fault."
+NOT_UTF_8 = "Save the file in UTF-8, then stage it again."
+STOPPED = "It was stopped from outside: run the same command again."
+REPOSITORY = "The repository may be damaged, which git fsck shows, or git could not fetch it."
+
+
+def could_not_run(reason: str, cause: str = OURS):
+    print(f"COULD NOT RUN: {reason}.\n{going_on(cause)}", file=sys.stderr)
     sys.exit(2)
+
+
+def going_on(cause: str) -> str:
+    """Where the fault is, and what to do next, which depends on the event."""
+    match sys.argv[1:]:
+        case ["secrets" | "commits", message] if of_a_merge(message):
+            # git merge has begun the merge, and does not begin it again.
+            step = "To commit now, run git commit --no-verify: the push checks for secrets again."
+        case ["secrets"] | ["formatting"] | ["secrets" | "commits", _]:
+            step = "To commit now, add --no-verify: the push checks for secrets again."
+        case ["secrets", _, _]:
+            # Nothing looks for secrets after the push: --no-verify is not named.
+            step = {
+                OURS: "They must be repaired before the push.",
+                NOT_READ: "The top of git-checks.nix, in dothome, says what to do.",
+            }.get(cause, "")
+        case _:  # started by hand
+            return "Nothing was checked."
+    if cause == REPOSITORY:
+        # git itself cannot commit such a content.
+        step = ""
+    return f"Nothing was checked, so git refuses. {cause} {step}".rstrip()
+
+
+def of_a_merge(message: str) -> bool:
+    """Whether this file of commit-msg comes from git merge, and not from git commit."""
+    return os.path.basename(message) == "MERGE_MSG"
 
 
 # --- Names. A path is the bytes that git has for it, as a str: a byte that is not UTF-8 is kept in it as a surrogate.
@@ -218,7 +249,7 @@ def contents(kind: str, what: str, names: list[str]) -> Iterator[bytes | None]:
     def read(size: int) -> bytes:
         data = process.stdout.read(size)
         if len(data) != size:
-            could_not_run(f"git stopped in the middle of {what}")
+            could_not_run(f"git stopped in the middle of {what}", REPOSITORY)
         return data
 
     with started_git("cat-file", "--batch", "-z", stdin=subprocess.PIPE) as process:
@@ -228,7 +259,7 @@ def contents(kind: str, what: str, names: list[str]) -> Iterator[bytes | None]:
             # The answer is "NAME KIND SIZE", the content and a line break; or "NAME missing".
             answer = process.stdout.readline().split()
             if len(answer) != 3 or answer[1] != kind.encode("ascii"):
-                could_not_run(f"git cannot read the content of {what}")
+                could_not_run(f"git cannot read the content of {what}", REPOSITORY)
             size = int(answer[2])
             content = read(min(size, 8000))
             if kind == "blob" and b"\0" in content:
@@ -398,7 +429,7 @@ def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> lis
         report, log = run_gitleaks("dir", "scan", *options, folder=top, environment={})
     if scanned(log) != size:
         if len(keys) == 1:
-            could_not_run(f"{place(*keys[0])}, gitleaks does not read it whole")
+            could_not_run(f"{place(*keys[0])}, gitleaks does not read it whole", NOT_READ)
         # Each half again, which ends the program at the first file that gitleaks does not read whole.
         half = len(keys) // 2
         for part in (keys[:half], keys[half:]):
@@ -489,7 +520,7 @@ def read_message(file: str) -> tuple[bytes, bool]:
 def open_again(file: str, cut: bool) -> str:
     """What to do with a message that is refused."""
     command = f"-e -F {for_the_shell(decoded(os.fsencode(os.path.abspath(file))))}"
-    if os.path.basename(file) == "MERGE_MSG":
+    if of_a_merge(file):
         return (
             "Reword the message. Git kept it, but a message typed in the editor must be typed again. Run this command:\n"
             f"git commit {command}"
@@ -574,7 +605,7 @@ def check_formatting():
     for file in staged_files(".nix", "--no-renames"):
         path = escaped(file.path)
         if file.content is None or not is_utf_8(file.content):
-            could_not_run(f"File {path} is not in UTF-8, so nixfmt cannot read it")
+            could_not_run(f"File {path} is not in UTF-8, so nixfmt cannot read it", NOT_UTF_8)
         # Without a locale, nixfmt fails on an accent in the name that it is given, so it gets another one.
         status, answer = run_tool(NIXFMT, "--check", "--filename=staged.nix", text=file.content)
         if status == 0:
@@ -859,7 +890,7 @@ class History:
                 # The one case known: gitleaks drops a file whose name ends in a backslash, and says nothing.
                 dropped = sorted(path for name, path in paths if name == commit and path.endswith("\\"))
                 if dropped:
-                    could_not_run(f"{place(commit, dropped[0])}, gitleaks does not read it whole")
+                    could_not_run(f"{place(commit, dropped[0])}, gitleaks does not read it whole", NOT_READ)
                 could_not_run(f"Commit {short(commit)}, gitleaks does not read all that it adds")
             return [found | {"Commit": commit} for found in report]
         # gitleaks loses the name of the commit after the word "commit" in what git says of a conflict, and after a date
@@ -1096,7 +1127,7 @@ def stopped(number, _):
     # A second one must not stop the cleaning up.
     for other in SIGNALS:
         signal.signal(other, signal.SIG_IGN)
-    could_not_run(f"the check was stopped by {signal.Signals(number).name}")
+    could_not_run(f"the check was stopped by {signal.Signals(number).name}", STOPPED)
 
 
 if __name__ == "__main__":

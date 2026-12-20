@@ -4,7 +4,7 @@
 # - A refused commit must leave HEAD where it was, name each secret once, by its file, line and rule, in order, say what
 #   to do, be readable by ear and hold no part of a value.
 # - An accepted commit must be made, and the hooks must print nothing.
-# - A check that could not run must print one reason, the one that the case names, and whose fault it is, and no more.
+# - A check that could not run must print one reason, the one that the case names, and how to go on, and no more.
 #   The cases broken and git-fails give the hooks a tool that fails in one way.
 # The case large is timed, with a limit far above what it takes: run nothing else that keeps all processors or the disk
 # busy beside this test, a build or another test battery among them.
@@ -18,7 +18,7 @@ CASES=(
   program-like unread p12 name-rule pem own-config long-text binary-limit counted-once
   message message-cut message-kept
   forms partial merge-conflict merge-three not-files names large many-files
-  own-hooks off no-terminal detached rebase bare f-caddet broken git-fails arguments nothing-left
+  own-hooks off no-terminal detached rebase bare f-caddet broken go-on git-fails arguments nothing-left
 )
 gc_setup
 hook_setup
@@ -1053,6 +1053,45 @@ for variant in skippedFile skippedTogether; do
 done
 finish
 
+# What to do then, as the text of COULD NOT RUN says it: the same git command with --no-verify, and git commit --no-verify
+# after git merge. The push reads what nothing has read, once the tool works again.
+start go-on
+configuration=$(gc_index .broken.noReport)
+if [ -z "$configuration" ]; then
+  bad "fcaddet has no git-checks to break"
+  CHECKS=1
+else
+  works=$GC_HOME
+  fails=$(new_home go-on "$configuration")
+  reason=${REASONS[noReport]}
+  repo=$(new_repo go-on)
+  put "$repo" README.md "A repository."
+  past "$repo"
+  must "$repo" switch -q -c other
+  put "$repo" other.txt "A text."
+  past "$repo"
+  must "$repo" switch -q main
+  token
+  notes "$TOKEN" | put "$repo" notes.txt
+  GC_HOME=$fails cannot "git commit" "$reason" "$repo" commit -q -m "docs: notes"
+  GC_HOME=$fails accepted "git commit, with --no-verify" "$repo" commit -q -m "docs: notes" --no-verify
+  GC_HOME=$fails cannot "git commit --amend" "$reason" "$repo" commit -q --amend -m "docs: some notes"
+  GC_HOME=$fails accepted "git commit --amend, with --no-verify" "$repo" commit -q --amend -m "docs: some notes" --no-verify
+  GC_HOME=$fails cannot "git merge" "$reason" "$repo" merge -q --no-ff -m "docs: a merge" other
+  editor as-it-is ""
+  GC_HOME=$fails accepted "git commit --no-verify, after git merge" "$repo" -c core.editor="$EDITOR" commit -q --no-verify
+  if [ "$(g "$repo" log -1 --format='%s, %p' | wc -w)" != 5 ]; then bad "git commit --no-verify, after git merge: no merge with its message"; fi
+  remote=$WORK/repos/go-on.git
+  g "$WORK" init -q --bare "$remote" || could_not_run "git cannot make a repository"
+  must "$repo" remote add origin "$remote"
+  status=0
+  g "$repo" push -q origin main </dev/null >"$OUT" 2>&1 || status=$?
+  if [ "$status" = 0 ]; then bad "the push lets the token through"; fi
+  holds "the push" yes "Push refused: 1 possible secret."
+  GC_HOME=$works
+fi
+finish
+
 # A git that fails. First each call that the hooks make, one after the other, ends with a status that says so; then some
 # give another answer than the one asked for, with status 0.
 start git-fails
@@ -1162,7 +1201,7 @@ else
     # The folder holds what is staged: nobody else may read it.
     mode=$(find "$WORK/hooks-tmp" -mindepth 1 -maxdepth 1 -printf '%m\n')
     if [ -n "$mode" ] && [ "$mode" != 700 ]; then bad "the temporary folder has the mode $mode, not 700"; fi
-    STATUS=0 DIRECT=yes
+    STATUS=0 DIRECT=yes EVENT=commit
     if ! kill -s "$signal" "$pid" 2>/dev/null; then
       wait "$pid" || STATUS=$?
       said

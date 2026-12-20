@@ -260,7 +260,6 @@ _gc_try_text_checks() {
 # --- What the tests of the hooks share. One calls hook_setup after gc_setup. start CASE begins a case and finish ends it:
 # ok when no check of it went wrong, COULD NOT RUN when it made none. bad REASON: a check of it went wrong.
 NL=$'\n'
-FAULT="Nothing was checked, so git refuses. The fault is in dothome's checks."
 # hook_setup sets PROGRAM, the program that fcaddet's hook runs, empty without one, and OUT, the file that holds what the
 # last command of a check printed.
 hook_setup() {
@@ -270,7 +269,7 @@ hook_setup() {
   PROGRAM=${PROGRAM%% *}
   [ -z "$PROGRAM" ] || [ -x "$PROGRAM" ] || could_not_run "the program of the hook is not there: $PROGRAM"
 }
-start() { CASE=$1 CHECKS=0 BAD=no DIRECT=no VALUES=(); }
+start() { CASE=$1 CHECKS=0 BAD=no DIRECT=no EVENT="" VALUES=(); }
 bad() { BAD=yes; wrong "$CASE" "$1"; }
 finish() {
   [ "$CHECKS" -gt 0 ] || could_not_run "the case $CASE checks nothing"
@@ -313,12 +312,41 @@ holds() {
   if [ -n "$2" ] && ! gc_grep -F -e "$3" "$OUT"; then bad "$1: it does not say: $3"; fi
   if [ -z "$2" ] && gc_grep -F -e "$3" "$OUT"; then bad "$1: it says, out of place: $3"; fi
 }
-# cannot_said WHAT REASON: what is printed is COULD NOT RUN with that REASON, and whose fault it is, and nothing else.
-# REASON is a pattern of bash, for the numbers that a case cannot know.
+# going_on REASON: what follows COULD NOT RUN and that REASON: where the fault is, and what to do next. That depends on
+# EVENT: commit, merge, push, or none when git did not start the program.
+going_on() {
+  local fault="The fault is in dothome's checks." pushed=" They must be repaired before the push." next
+  case $1 in
+    *"gitleaks does not read it whole")
+      fault="This can happen with a text that has no fault."
+      pushed=" The top of git-checks.nix, in dothome, says what to do."
+      ;;
+    *"is not in UTF-8, so nixfmt cannot read it") fault="Save the file in UTF-8, then stage it again." ;;
+    "git cannot read the content of "* | "git stopped in the middle of "*)
+      echo "Nothing was checked, so git refuses. The repository may be damaged, which git fsck shows, or git could not fetch it."
+      return
+      ;;
+    "the check was stopped by "*) fault="It was stopped from outside: run the same command again." pushed="" ;;
+  esac
+  case $EVENT in
+    commit) next=" To commit now, add --no-verify: the push checks for secrets again." ;;
+    merge) next=" To commit now, run git commit --no-verify: the push checks for secrets again." ;;
+    push) next=$pushed ;;
+    none)
+      echo "Nothing was checked."
+      return
+      ;;
+    *) could_not_run "the case $CASE does not say at which event a check could not run" ;;
+  esac
+  echo "Nothing was checked, so git refuses. $fault$next"
+}
+# cannot_said WHAT REASON: what is printed is COULD NOT RUN with that REASON, and how to go on, and nothing else. REASON is
+# a pattern of bash, for the numbers that a case cannot know.
 cannot_said() {
-  local expected=no
+  local expected=no next
+  next=$(going_on "$2") || exit 2
   # shellcheck disable=SC2053 # REASON is a pattern
-  if [[ $(<"$OUT") == "COULD NOT RUN: "$2.$NL$FAULT ]]; then expected=yes; fi
+  if [[ $(<"$OUT") == "COULD NOT RUN: "$2.$NL$next ]]; then expected=yes; fi
   if [ "$STATUS" -eq 0 ]; then
     bad "$1: it is accepted"
   elif [ "$DIRECT" = yes ] && [ "$STATUS" != 2 ]; then
@@ -328,15 +356,20 @@ cannot_said() {
     bad "$1: $GC_WHY"
   elif [ "$expected" = no ]; then
     said
-    bad "$1: it does not say only COULD NOT RUN, \"$2\", and whose fault it is"
+    bad "$1: it does not say only COULD NOT RUN, \"$2\", and: $next"
   elif ! by_ear "$OUT"; then
     bad "$1: not readable by ear: $GC_WHY"
   fi
 }
 # direct FOLDER ARGUMENT...: the program of the hook, started in that folder with the standard input of direct and
 # GC_ENV. Sets STATUS and OUT, and DIRECT, as STATUS is then the program's own and not that of git: 1 when it refuses, 2
-# when it could not run.
+# when it could not run. EVENT is the one at which git starts it with these arguments.
 direct() {
+  case $#:${2:-} in
+    2:secrets | 3:secrets | 2:formatting | 3:commits) EVENT=commit ;;
+    4:secrets) EVENT=push ;;
+    *) EVENT=none ;;
+  esac
   CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes
   env -i -C "$1" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "${GC_ENV[@]}" "$PROGRAM" "${@:2}" >"$OUT" 2>&1 || STATUS=$?
 }

@@ -6,7 +6,7 @@
 # Each makes real commits and merges in new repositories.
 # - A refused commit must leave HEAD where it was.
 # - An accepted commit must be made, and the hooks must print nothing.
-# - A check that could not run must print one reason, the one that the case names, and whose fault it is, and no more.
+# - A check that could not run must print one reason, the one that the case names, and how to go on, and no more.
 
 # editor NAME SCRIPT: sets EDITOR to a program that edits a message with that sed script.
 sed_path=$(command -v sed) || could_not_run "sed is not on PATH"
@@ -20,13 +20,17 @@ head_of() {
   g "$1" rev-parse --verify --quiet HEAD || status=$?
   [ "$status" -le 1 ] || could_not_run "git cannot read HEAD"
 }
-# attempt REPO ARGUMENT...: that git command. Sets STATUS, MOVED (whether HEAD changed), and the file OUT to all that it
-# prints.
+# attempt REPO ARGUMENT...: that git command, a commit or a merge. Sets STATUS, MOVED (whether HEAD changed), and the file
+# OUT to all that it prints, without git's own line on a merge that a hook refuses.
 attempt() {
-  local after
-  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no MOVED=no
+  local after argument
+  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no EVENT=commit MOVED=no
+  for argument in "${@:2}"; do
+    if [ "$argument" = merge ]; then EVENT=merge; fi
+  done
   BEFORE=$(head_of "$1")
   g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?
+  sed -i "/^Not committing merge; use 'git commit' to complete the merge\.\$/d" "$OUT" || could_not_run "sed cannot change what git printed"
   after=$(head_of "$1")
   if [ "$BEFORE" != "$after" ]; then MOVED=yes; fi
 }

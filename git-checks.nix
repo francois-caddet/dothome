@@ -9,7 +9,7 @@
 # - At git push, each commit that no branch known from a remote has. Secrets: in the lines that it adds, and in its
 #   message.
 # A refusal says where the fault is and what to do next. It never shows the secret. When a check cannot run, it says
-# COULD NOT RUN and why, and git refuses. No check changes a file.
+# COULD NOT RUN, why, and how to go on, and git refuses. No check changes a file.
 #
 # How a repository asks: with a file named .git-checks at its top, in git, with one word on each line.
 # - formatting: every Nix file is as nixfmt writes it.
@@ -33,7 +33,7 @@
 # - In one repository: git config hook.NAME.enabled false. The names are dothome-secrets, for all that is said of
 #   secrets above, dothome-formatting and dothome-commits.
 # - For one commit, one merge or one push: the option --no-verify. The push still looks for secrets in a commit that was
-#   made with it.
+#   made with it. Nothing looks at the formatting of that commit, or at the form of its message, again.
 #
 # After a refused push, the rebase that the refusal names, for a commit that is not the last one:
 # - It makes each later merge again. Their conflicts have to be solved again, and what was changed in a merge itself
@@ -83,9 +83,9 @@
 # - A message whose last paragraph is one word and a colon, such as "Files:". It is taken for a footer without a text.
 #
 # When it says COULD NOT RUN, and nothing is broken:
-# - A text that gitleaks does not read whole: one that holds the mark of an archive or of a disc image, one in a folder
-#   named go.sum, and at push one whose name ends in a backslash. The file is named. Look at it yourself, then use
-#   --no-verify.
+# - A text that gitleaks does not read whole. At commit: one that holds the mark of an archive or of a disc image, and
+#   one in a folder named go.sum. Use --no-verify: the push can read them. At push: a file whose name ends in a
+#   backslash, and a message with such a mark. Look at it yourself: if it holds no secret, push with --no-verify.
 # - A Nix file that is not in UTF-8, where the formatting is asked for.
 # - In a partial clone, a content that git does not have and cannot fetch now. Fetch it, for example with git show, then
 #   try again.

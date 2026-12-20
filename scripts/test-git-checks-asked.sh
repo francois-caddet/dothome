@@ -5,7 +5,7 @@
 # - A refused commit must leave HEAD where it was, and the hooks must print the text that the case names, all of it and
 #   no more, readable by ear.
 # - An accepted commit must be made, and the hooks must print nothing.
-# - A check that could not run must print one reason, the one that the case names, and whose fault it is, and no more.
+# - A check that could not run must print one reason, the one that the case names, and how to go on, and no more.
 #   The case broken gives the hooks a tool that fails in one way.
 # Usage: test-git-checks-asked.sh (no argument).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
@@ -79,8 +79,6 @@ refused() {
 }
 # refusal WHAT TEXT: STATUS and OUT are those of a refusal with this TEXT.
 refusal() {
-  # What git itself says after a merge that a hook refuses.
-  sed -i "/^Not committing merge; use 'git commit' to complete the merge\.\$/d" "$OUT" || could_not_run "sed cannot change what git printed"
   if [ "$STATUS" -eq 0 ]; then
     bad "$1: it is accepted"
   elif [ "$DIRECT" = yes ] && [ "$STATUS" != 1 ]; then
@@ -774,6 +772,18 @@ tool committedStatus commits "committed failed, with status 3"
 tool convcoStatus commits "convco failed, with status 3"
 tool committedRefuses commits "committed refuses a message that is right"
 tool convcoRefuses commits "convco refuses a message that is right"
+# In commits, where the message goes by git-checks-if-asked: refused, and made with what the text says.
+echo "just words" >"$WORK/words"
+if with_broken noConvco; then
+  GC_HOME=$WORK/homes/broken-noConvco cannot "a commit" "convco cannot be started" "$repo" commit -q -F "$WORK/words"
+  GC_HOME=$WORK/homes/broken-noConvco accepted "a commit, with --no-verify" "$repo" commit -q -F "$WORK/words" --no-verify
+  must "$repo" switch -q -c other
+  put "$repo" other.txt "A text."
+  past "$repo"
+  must "$repo" switch -q main
+  GC_HOME=$WORK/homes/broken-noConvco cannot "a merge" "convco cannot be started" "$repo" merge -q --no-ff -F "$WORK/words" other
+  GC_HOME=$WORK/homes/broken-noConvco accepted "git commit --no-verify, after it" "$repo" commit -q --no-edit --no-verify
+fi
 # A reason that the program does not know gives every sentence.
 for variant in committedReason convcoReason; do
   if with_broken "$variant"; then
