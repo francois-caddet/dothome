@@ -10,8 +10,8 @@ source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(
 source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-push-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push-changed.sh (no argument)"
 CASES=(
-  replaced moved merge merge-three numbers under-a-name in-front each-commit two-ways untouched untouched-merges allow
-  large nothing-left
+  replaced moved merge merge-three numbers under-a-name in-front each-commit two-ways untouched untouched-merges
+  both-kept allow large nothing-left
 )
 gc_setup
 hook_setup
@@ -43,7 +43,8 @@ for kind in key placeholder; do
   past "$repo"
   publish main
   body
-  keyed "$BODY" | put "$repo" server.txt
+  # The first line changes too: what the commit adds is then at two places of the file.
+  keyed "$BODY" | sed '1s/$/ Changed./' | put "$repo" server.txt
   record
   place=$(its_key "$COMMIT" server.txt)
   read_history "a $kind" "${place##* }" "$COMMIT~1..$COMMIT"
@@ -145,6 +146,14 @@ for kind in key placeholder; do
   read_history "a $kind" "${place##* }" "$COMMIT^1..$COMMIT" ^one ^two
   excepted "a $kind" "$place" "${place##* }"
 done
+pair merge-three-beside
+keyed "The key goes here." | put "$repo" server.txt
+three
+record "Merge one and two"
+body
+keyed "$BODY" | put "$repo" server.txt
+record
+refused "in a commit that is pushed with such a merge" "$(its_key "$COMMIT" server.txt)" "$repo" "${PUSH[@]}"
 finish
 
 # list KIND NUMBER...: a key as a list, one number per line, the first on line 4. KIND: nix, or yaml, which has no line
@@ -182,6 +191,17 @@ for kind in nix yaml; do
     must "$repo" reset -q --hard HEAD~1
   done
 done
+pair numbers-and-key
+body
+{ keyed "$BODY"; list nix "${NUMBERS[@]}"; } | put "$repo" all.txt
+past "$repo"
+publish main
+body
+{ keyed "$BODY"; list nix "${CHANGED[@]}"; } | put "$repo" all.txt
+record
+line=$(sed -n '/network_key/=' "$repo/all.txt")
+refused "a key and a number in one file" \
+  "$(its_key "$COMMIT" all.txt)$NL$(in_file "$COMMIT" all.txt "$line" key-as-number-list)" "$repo" "${PUSH[@]}"
 finish
 
 start under-a-name
@@ -242,6 +262,16 @@ for end in "The real end." "The end."; do
   record
 done
 refused "three of five commits" "$(printf '%s\n' "${each[@]}")" "$repo" "${PUSH[@]}"
+# The first commit brings the whole key, and the second one changes a part of it.
+pair each-commit-new
+start_with
+each=()
+for key in "$FIRST" "$SECOND"; do
+  keyed "$key" | put "$repo" server.txt
+  record
+  each+=("$(its_key "$COMMIT" server.txt)")
+done
+refused "a new key, and then another in its place" "$(printf '%s\n' "${each[@]}")" "$repo" "${PUSH[@]}"
 # In one commit, the same text at two places, and only one of them had another key before.
 pair each-place
 keyed "$FIRST" | put "$repo" one.txt
@@ -266,6 +296,14 @@ printf 'Notes.\n%s\nThe key goes here.\n%s\nThe end.\n' "$first_line" "$key" | p
 record
 print=$COMMIT:server.txt:private-key:4
 excepted "one key, under the first line of another" "$(in_file "$COMMIT" server.txt 4 private-key)" "$print"
+# The same at the end of a text without a line break there, where gitleaks does not give the last line of the key.
+pair two-ways-end
+printf 'Notes.\n%s\nThe key goes here.\n' "$first_line" | put "$repo" server.txt
+past "$repo"
+publish main
+printf 'Changed.\n%s\nThe key goes here.\n%s' "$first_line" "$key" | put "$repo" server.txt
+record
+refused "the same, at the end of the text" "$(in_file "$COMMIT" server.txt 4 private-key)" "$repo" "${PUSH[@]}"
 # Two keys, the second on the last line of the first. The commit changes that line and not the one before it.
 pair two-ways-two
 two_lists() { printf 'key_one = [\n%s,\n%s ]; key_two = [ %s ];\n' "$(commas "${NUMBERS[@]:0:15}")" "$1" "$(commas "${@:2}")"; }
@@ -278,6 +316,56 @@ other_number 15
 two_lists "${CHANGED[15]}" "${NUMBERS[@]}" | put "$repo" keys.nix
 record
 excepted "two keys, one on the last line of the other" "$(in_file "$COMMIT" keys.nix 3 key-as-number-list)" \
+  "$COMMIT:keys.nix:key-as-number-list:3" "$(in_file "$COMMIT" keys.nix 1 key-as-number-list)"
+# One secret of two lines. The second line looks like one by itself, so the two readings find it in other lines.
+pair two-ways-last-line
+two_lines() { printf 'password:\n  secret=%s\n' "$1"; }
+two_lines none | put "$repo" settings.yaml
+past "$repo"
+publish main
+two_lines "$(fake_text 11)7$(fake_text 12)" | put "$repo" settings.yaml
+VALUES+=("$(sed -n 2p "$repo/settings.yaml")")
+record
+refused "a secret whose last line is one too" "$(in_file "$COMMIT" settings.yaml 2 generic-api-key)" "$repo" "${PUSH[@]}"
+# Two rules, with a secret each that starts on the same line. The lines that the commit adds show only the first one.
+pair two-ways-rules
+list nix "${NUMBERS[@]}" | put "$repo" keys.nix
+past "$repo"
+publish main
+token
+list nix "${NUMBERS[@]}" | sed "s|= \\[|= [ # $TOKEN|" | put "$repo" keys.nix
+record
+excepted "two rules at one line" "$(in_file "$COMMIT" keys.nix 3)" \
+  "$COMMIT:keys.nix:github-pat:3" "$(in_file "$COMMIT" keys.nix 3 key-as-number-list)"
+# Two secrets, where the second one starts inside the first and ends elsewhere. The lines that the commit adds show the
+# second one, and only the whole text shows the first. First a key without a last line and a whole one, then a list in a
+# list: gitleaks counts a comment as a part of it.
+for end in "The end." ""; do
+  pair "two-ways-cut${end:+-more}"
+  body
+  printf 'Notes.\n%s\n%s\nMore.\n' "$first_line" "$BODY" | put "$repo" server.txt
+  past "$repo"
+  publish main
+  body
+  key=$(pem "PRIVATE KEY")
+  VALUES+=("$(sed -n 2p <<<"$key")" "$(sed -n 6p <<<"$key")")
+  printf 'Notes.\n%s\n%s\n%s%s' "$first_line" "$BODY" "$key" "${end:+$NL$end$NL}" | put "$repo" server.txt
+  record
+  excepted "a key without its last line, and a whole one under it${end:+, and more}" "$(in_file "$COMMIT" server.txt 8 private-key)" \
+    "$COMMIT:server.txt:private-key:8" "$(in_file "$COMMIT" server.txt 2 private-key)"
+done
+pair two-ways-inside
+inside() { printf 'key_one = [\n%s,\n# It was key_two = [ %s ]\n%s ];\n' "$(commas "${@:2:8}")" "$1" "$(commas "${@:10}")"; }
+inside none "${NUMBERS[@]}" | put "$repo" keys.nix
+past "$repo"
+publish main
+mapfile -t others < <(fake_numbers 16)
+[ "${#others[@]}" = 16 ] || could_not_run "cannot make up 16 numbers"
+other_number 0
+VALUES+=("$(commas "${others[@]}")")
+inside "$(commas "${others[@]}")" "${CHANGED[@]}" | put "$repo" keys.nix
+record
+excepted "a list in a list" "$(in_file "$COMMIT" keys.nix 3 key-as-number-list)" \
   "$COMMIT:keys.nix:key-as-number-list:3" "$(in_file "$COMMIT" keys.nix 1 key-as-number-list)"
 finish
 
@@ -363,6 +451,148 @@ for kept in before main; do
   COMMIT=$(g "$repo" commit-tree -p before -p one -p two -m "Merge one and two" "$tree") || could_not_run "git cannot make a merge"
   accepted "a merge of three with the secrets of two of them, and the text of $kept" "$repo" push -q origin "$COMMIT:refs/heads/with-$kept"
 done
+# A merge of three puts a key together from lines that two of them have, and main has none. Each line of it is new against
+# some of them, and none is new against all: as at commit, the merge adds nothing.
+pair untouched-merges-together
+start_with one two
+body
+KEY=$BODY
+for branch in one two main; do
+  must "$repo" switch -q "$branch"
+  body
+  case $branch in
+    one) keyed "$(head -n 2 <<<"$KEY")$NL$(tail -n 3 <<<"$BODY")" | put "$repo" server.txt ;;
+    two) keyed "$(head -n 2 <<<"$BODY")$NL$(tail -n 3 <<<"$KEY")" | put "$repo" server.txt ;;
+    main) put "$repo" main.txt "Of main." ;;
+  esac
+  past "$repo"
+done
+publish main one two
+keyed "$KEY" | put "$repo" server.txt
+tree=$(g "$repo" write-tree) || could_not_run "git cannot write the files of the merge"
+COMMIT=$(g "$repo" commit-tree -p main -p one -p two -m "Merge one and two" "$tree") || could_not_run "git cannot make a merge"
+accepted "a key put together in a merge of three" "$repo" push -q origin "$COMMIT:refs/heads/together"
+finish
+
+# The most ordinary conflict: each branch adds a key at the same place, and the merge keeps both. The first and the last line
+# are the same in both, so git puts them outside the conflict, once: whoever keeps both keys adds these two lines.
+start both-kept
+# two_keys KEY KEY: a text with the two, on line 3 and on line 10. sides NAME [PATH [EDIT]]: main and other, which the remote
+# has, have each added a key to server.txt, MINE and THEIRS, and the merge of other has stopped at that conflict. PATH: main
+# has moved the file there first. EDIT: what sed does to the text of other.
+two_keys() { printf 'Notes.\n\n%s\n%s\n\nThe end.\n' "$1" "$2"; ordinary 11 40; }
+sides() {
+  local status=0 branch key file
+  pair "$1"
+  two_keys "First." "Second." | put "$repo" server.txt
+  start_with other
+  for branch in other main; do
+    must "$repo" switch -q "$branch"
+    file=server.txt
+    if [ "$branch" = main ] && [ -n "${2:-}" ]; then
+      file=$2
+      must "$repo" mv server.txt "$file"
+    fi
+    key=$(pem "PRIVATE KEY")
+    VALUES+=("$(sed -n 2p <<<"$key")" "$(sed -n 6p <<<"$key")")
+    if [ "$branch" = main ]; then
+      MINE=$key
+      two_keys "$key" "Second." | put "$repo" "$file"
+    else
+      THEIRS=$key
+      two_keys "$key" "Second." | sed "${3:-}" | put "$repo" "$file"
+    fi
+    past "$repo"
+  done
+  publish main other
+  g "$repo" merge other >"$WORK/merge.log" 2>&1 || status=$?
+  [ "$status" = 1 ] || could_not_run "the merge has no conflict (status $status)"
+}
+sides both-kept
+two_keys "$MINE" "$THEIRS" | put "$repo" server.txt
+record "Merge other"
+accepted "both keys" "$repo" "${PUSH[@]}"
+sides both-kept-moved moved.txt
+two_keys "$MINE" "$THEIRS" | put "$repo" moved.txt
+record "Merge other"
+accepted "both keys, in a file that one side has moved" "$repo" "${PUSH[@]}"
+# A line of the second key is neither branch's.
+sides both-kept-changed
+body
+two_keys "$MINE" "$(sed "4s/.*/$(head -n 1 <<<"$BODY")/" <<<"$THEIRS")" | put "$repo" server.txt
+record "Merge other"
+refused "both keys, one with a line changed" "$(in_file "$COMMIT" server.txt 10 private-key)" "$repo" "${PUSH[@]}"
+# Each line is in one of the branches, and no branch has them all.
+sides both-kept-mixed
+two_keys "$(head -n 3 <<<"$THEIRS")$NL$(tail -n 4 <<<"$MINE")" "Second." | put "$repo" server.txt
+record "Merge other"
+refused "one key with lines of both" "$(in_file "$COMMIT" server.txt 3 private-key)" "$repo" "${PUSH[@]}"
+# The other branch excuses its key with a comment on its first or last line, and the merge leaves the comment out.
+for line in 3 9; do
+  sides "both-kept-comment-$line" "" "$line s/\$/ # gitleaks:allow/"
+  two_keys "$MINE" "$THEIRS" | put "$repo" server.txt
+  record "Merge other"
+  refused "both keys, without the comment of one (line $line)" "$(in_file "$COMMIT" server.txt 10 private-key)" "$repo" "${PUSH[@]}"
+done
+# The other branch has the file as a binary one, and the merge changes a line of the key of main.
+sides both-kept-binary "" '1s/$/\x00/'
+body
+two_keys "$(sed "4s/.*/$(head -n 1 <<<"$BODY")/" <<<"$MINE")" "Second." | put "$repo" server.txt
+record "Merge other"
+refused "a key with a line changed, beside a binary file" "$(in_file "$COMMIT" server.txt 3 private-key)" "$repo" "${PUSH[@]}"
+# Only the other branch has the file, and the merge changes a line of its key.
+pair both-kept-one-side
+start_with other
+must "$repo" switch -q other
+body
+keyed "$BODY" | put "$repo" server.txt
+past "$repo"
+must "$repo" switch -q main
+put "$repo" main.txt "Of main."
+past "$repo"
+publish main other
+must "$repo" merge -q --no-commit other
+keyed "$(sed "2s/.*/$(fake_text 64)/" <<<"$BODY")" | put "$repo" server.txt
+record "Merge other"
+refused "a key with a line changed, in a file that main has not" "$(in_file "$COMMIT" server.txt 3 private-key)" "$repo" "${PUSH[@]}"
+# A merge of three that keeps the keys of two of them, where git takes the first line of the second key for a new one against
+# each of the three: it is named again. What stands together in a parent is left out for a merge of two only.
+pair both-kept-three
+keys() { printf 'Notes.\n%s\nThe end.\n' "$*"; }
+start_with one two
+KEYS=()
+for branch in one two main; do
+  must "$repo" switch -q "$branch"
+  if [ "$branch" = main ]; then
+    keys Nothing. | put "$repo" server.txt
+  else
+    KEYS+=("$(pem "PRIVATE KEY")")
+    VALUES+=("$(sed -n 2p <<<"${KEYS[-1]}")" "$(sed -n 6p <<<"${KEYS[-1]}")")
+    keys "${KEYS[-1]}" | put "$repo" server.txt
+  fi
+  past "$repo"
+done
+publish main one two
+keys "${KEYS[0]}$NL${KEYS[1]}" | put "$repo" server.txt
+tree=$(g "$repo" write-tree) || could_not_run "git cannot write the files of the merge"
+COMMIT=$(g "$repo" commit-tree -p main -p one -p two -m "Merge one and two" "$tree") || could_not_run "git cannot make a merge"
+refused "both keys, in a merge of three" "$(in_file "$COMMIT" server.txt 9 private-key)" "$repo" push -q origin "$COMMIT:refs/heads/both"
+# main has changed a line of a key, and the merge takes the whole file of the other branch, with the line as it was.
+pair both-kept-taken
+body
+keyed "$BODY" | put "$repo" server.txt
+start_with other
+keyed "$(sed '2s/.*/'"$(fake_text 64)"'/' <<<"$BODY")" | put "$repo" server.txt
+past "$repo"
+must "$repo" switch -q other
+put "$repo" other.txt "Of other."
+past "$repo"
+must "$repo" switch -q main
+publish main other
+must "$repo" merge -q --no-commit other
+must "$repo" checkout -q other -- server.txt
+record "Merge other"
+accepted "the key of the other branch, in place of the changed one" "$repo" "${PUSH[@]}"
 finish
 
 start allow
@@ -393,15 +623,14 @@ past "$repo"
 publish main
 each=()
 for number in {1..12}; do
-  # The first change brings a key, and the last one another.
-  case $number in 1 | 12) body ;; esac
+  body
   many "$BODY" "$number" | put "$repo" large.txt
   record
-  case $number in 1 | 12) each+=("$(in_file "$COMMIT" large.txt 115003 private-key)") ;; esac
+  each+=("$(in_file "$COMMIT" large.txt 115003 private-key)")
 done
 if home_of largeFolder; then
   before=$(now)
-  GC_HOME=$VARIANT_HOME refused "12 commits, each with a change in a text of 5 MB" "$(printf '%s\n' "${each[@]}")" "$repo" "${PUSH[@]}"
+  GC_HOME=$VARIANT_HOME refused "12 commits, each with another key in a text of 5 MB" "$(printf '%s\n' "${each[@]}")" "$repo" "${PUSH[@]}"
   echo "    the check of 12 changes in a text of 5 MB takes $(($(now) - before)) ms"
 fi
 finish

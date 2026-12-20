@@ -11,7 +11,7 @@ source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot lo
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push.sh (no argument)"
 CASES=(
   clean no-verify cherry-pick merge merge-three moved became-text message message-raw advice exceptions skipped-names
-  pem p12 names known refs own-hooks submodule clones forms stdin history nothing-left
+  pem p12 names names-by-hand known refs own-hooks submodule clones forms stdin history nothing-left
 )
 gc_setup
 hook_setup
@@ -250,6 +250,27 @@ typed "$TOKEN" | put "$repo" settings.ini
 record "Merge other"
 unshown 1 --remerge-diff
 refused "in a merge" "$(in_file "$COMMIT" settings.ini 3)" "$repo" "${PUSH[@]}"
+# The other branch has it as a text already, with a token that the remote has. The merge takes that text, and git shows no line
+# of it: it is named again.
+pair became-text-known
+notes nothing | utf_16 | put "$repo" settings.ini
+start_with other
+must "$repo" switch -q other
+token
+notes "$TOKEN" | put "$repo" settings.ini
+past "$repo"
+must "$repo" switch -q main
+notes changed | utf_16 | put "$repo" settings.ini
+past "$repo"
+publish main other
+status=0
+g "$repo" merge other >"$WORK/merge.log" 2>&1 || status=$?
+[ "$status" = 1 ] || could_not_run "the merge has no conflict (status $status)"
+must "$repo" checkout -q --theirs settings.ini
+must "$repo" add settings.ini
+record "Merge other"
+unshown 1 --remerge-diff
+refused "a known token, in a merge that git does not show" "$(in_file "$COMMIT" settings.ini 3)" "$repo" "${PUSH[@]}"
 # In a merge of three, git shows the file against main, which has none, and no line of it against the two others, which have
 # it in UTF-16. The token is there as it stands, and then only as base64.
 for kind in token base64; do
@@ -714,6 +735,56 @@ if [ "$STATUS" != 0 ] && [ "$found" != "$(g "$repo" rev-list main)" ]; then bad 
 sed 's/.* Fingerprint: //' <<<"$all" | put "$repo" .gitleaksignore
 past "$repo"
 accepted "with the exceptions as they are printed" "$repo" "${PUSH[@]}"
+finish
+
+# Paths that git refuses to add. A commit made by hand may hold them, and git fetches it and pushes it. The check writes each
+# text to a folder of its own, to have gitleaks read it: none of these paths may lead out of that folder.
+start names-by-hand
+pair names-by-hand
+start_with
+# commit_with PARENT PATH: sets COMMIT to a commit whose only file has this PATH, as it stands, and the content of $WORK/text.
+commit_with() {
+  local blob tree
+  blob=$(g "$repo" hash-object -w "$WORK/text") || could_not_run "git cannot store a text"
+  # shellcheck disable=SC2059 # the name of the content, as bytes
+  { printf '100644 %s\0' "$2"; printf "$(sed 's/../\\x&/g' <<<"$blob")"; } >"$WORK/tree"
+  tree=$(g "$repo" hash-object -t tree -w --literally "$WORK/tree") || could_not_run "git cannot store a folder"
+  COMMIT=$(g "$repo" commit-tree -p "$1" -m "docs: by hand" "$tree") || could_not_run "git cannot make a commit by hand"
+}
+mkdir "$WORK/outside" || could_not_run "cannot make a folder"
+# The temporary folder is below $WORK/hooks-tmp, and a text is two folders below it. The way to the known file goes through a
+# folder that is not there: when all of them are, the check only fails to make them.
+paths=()
+for outside in "$WORK/outside" ../../../../outside; do paths+=("$outside/new/.././planted-known" "$outside/new/planted-new"); done
+paths+=(./notes.txt folder/. folder/.. folder/)
+for path in "${paths[@]}"; do
+  for before in nothing binary; do
+    echo "The user's own text." >"$WORK/outside/planted-known"
+    parent=main
+    if [ "$before" = binary ]; then
+      random 900 >"$WORK/text"
+      commit_with main "$path"
+      parent=$COMMIT
+    fi
+    token
+    notes "$TOKEN" >"$WORK/text"
+    commit_with "$parent" "$path"
+    what="$path, $before before"
+    place=$(in_file "$COMMIT" "$path" 3 github-pat "${path#/}")
+    read_history "$what" "${place##* }" "$parent..$COMMIT"
+    refused "$what" "$place" "$repo" push -q origin "$COMMIT:refs/heads/by-hand"
+    if [ "$(<"$WORK/outside/planted-known")" != "The user's own text." ]; then bad "$what: the check writes over a file"; fi
+    if [ "$(find "$WORK" -name 'planted-*' -o -path "$WORK/outside/*")" != "$WORK/outside/planted-known" ]; then
+      bad "$what: the check writes outside its folder"
+      rm -rf "$WORK/outside/new"
+    fi
+  done
+done
+for path in //notes.txt folder//notes.txt; do
+  commit_with main "$path"
+  cannot "$path" "Commit $(short "$COMMIT"), gitleaks does not read all that it adds" \
+    "$repo" push -q origin "$COMMIT:refs/heads/by-hand"
+done
 finish
 
 # --- Which commits are read.

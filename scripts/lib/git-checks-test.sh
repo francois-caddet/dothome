@@ -300,6 +300,40 @@ pem() {
   for i in 1 2 3 4 5; do fake_text 64; done
   printf -- '-----END %s-----\n' "$1"
 }
+# stopped_while_removing WHAT REPO ARGUMENT...: the program with these arguments, where it reads MANY texts, stopped while it
+# removes its temporary folder: it must say so, and leave nothing. many_files REPO: puts so many small files there.
+MANY=10000
+many_files() { seq 1 "$MANY" | split -l 1 -a 3 - "$1/file-" || could_not_run "cannot make $MANY files"; }
+stopped_while_removing() {
+  local what=$1 repo=$2 pid left=0 full=no attempt
+  shift 2
+  event_of "$@"
+  for attempt in 1 2 3; do
+    CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes
+    env -i -C "$repo" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "$PROGRAM" "$@" </dev/null >"$OUT" 2>&1 &
+    pid=$!
+    # Once all the texts are there, until one of them is gone. A folder may go while find looks at it.
+    while kill -0 "$pid" 2>/dev/null && [ "$(_texts 2>/dev/null)" -lt "$MANY" ]; do sleep 0.01; done
+    while kill -0 "$pid" 2>/dev/null && [ "$(_texts 2>/dev/null)" = "$MANY" ]; do full=yes; done
+    # It stands still, so that nothing of this depends on the time.
+    if kill -s STOP "$pid" 2>/dev/null; then
+      left=$(_texts)
+      kill -s TERM "$pid"
+      kill -s CONT "$pid"
+    fi
+    wait "$pid" || STATUS=$?
+    if [ "$left" -gt 0 ]; then break; fi
+  done
+  if [ "$full" = no ]; then
+    bad "$what: the check does not write the $MANY texts"
+    return
+  fi
+  [ "$left" -gt 0 ] || could_not_run "$what: the check cannot be stopped before its folder is gone"
+  cannot_said "$what" "the check was stopped by SIGTERM"
+  left=$(find "$WORK/hooks-tmp" -mindepth 1 | wc -l)
+  if [ "$left" -gt 0 ]; then bad "$what: the check left $left files"; rm -rf "${WORK:?}/hooks-tmp/"*; fi
+}
+_texts() { find "$WORK/hooks-tmp" -mindepth 3 -maxdepth 3 -path '*/scan/*' | wc -l; }
 # now: the time in milliseconds.
 now() { date +%s%3N || could_not_run "date failed"; }
 # must REPO ARGUMENT...: a git command that only prepares a case.
@@ -416,18 +450,22 @@ cannot_said() {
     bad "$1: not readable by ear: $GC_WHY"
   fi
 }
-# direct FOLDER ARGUMENT...: the program of the hook, started in that folder with the standard input of direct and
-# GC_ENV. Sets STATUS and OUT, and DIRECT, as STATUS is then the program's own and not that of git: 1 when it refuses, 2
-# when it could not run. EVENT is the one at which git starts it with these arguments, and AGAIN is for the message that
-# they name.
-direct() {
+# event_of ARGUMENT...: sets EVENT, the event at which git starts the program with these arguments, and AGAIN, for the
+# message that they name.
+event_of() {
   AGAIN=""
-  case $#:${2:-} in
-    2:secrets | 2:formatting) EVENT=${STATE:-commit} ;;
-    3:secrets | 3:commits) EVENT=${STATE:-commit} AGAIN="--no-verify -e -F $3" ;;
-    4:secrets) EVENT=push ;;
+  case $#:${1:-} in
+    1:secrets | 1:formatting) EVENT=${STATE:-commit} ;;
+    2:secrets | 2:commits) EVENT=${STATE:-commit} AGAIN="--no-verify -e -F $2" ;;
+    3:secrets) EVENT=push ;;
     *) EVENT=none ;;
   esac
+}
+# direct FOLDER ARGUMENT...: the program of the hook, started in that folder with the standard input of direct and
+# GC_ENV. Sets STATUS and OUT, and DIRECT, as STATUS is then the program's own and not that of git: 1 when it refuses, 2
+# when it could not run; and EVENT and AGAIN (event_of).
+direct() {
+  event_of "${@:2}"
   CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes
   env -i -C "$1" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "${GC_ENV[@]}" "$PROGRAM" "${@:2}" >"$OUT" 2>&1 || STATUS=$?
 }

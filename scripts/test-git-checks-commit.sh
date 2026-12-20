@@ -1373,6 +1373,10 @@ else
     left=$(find "$WORK/hooks-tmp" -mindepth 1 | wc -l)
     if [ "$left" -gt 0 ]; then bad "stopped by $signal, the check left $left files"; rm -rf "${WORK:?}/hooks-tmp/"*; fi
   done
+  repo=$(new_repo stopped-later)
+  many_files "$repo"
+  must "$repo" add .
+  stopped_while_removing "stopped while it removes the texts" "$repo" secrets
 fi
 finish
 

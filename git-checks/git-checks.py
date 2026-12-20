@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -487,6 +488,20 @@ def scanned(log: bytes) -> int:
     return int(size[1])
 
 
+@contextmanager
+def own_folder() -> Iterator[str]:
+    """A new folder that only the user can read, and that is gone at the end, also when a signal stops the check while it is
+    being removed: only the first signal does anything (stopped), so nothing stops the second try."""
+    folder = tempfile.mkdtemp(prefix="git-checks-")
+    try:
+        yield folder
+    finally:
+        try:
+            shutil.rmtree(folder)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> list[Finding]:
     """What gitleaks finds in these texts, each given by its commit, empty before the commit exists, and its path, empty
     for a message. allow_comment: whether the comment gitleaks:allow counts."""
@@ -497,10 +512,13 @@ def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> lis
     # gitleaks runs in a folder that holds nothing but the folder "scan", and that one only numbers: a .gitleaksignore of
     # the repository is not where it looks for one. Each file has a numbered folder to itself, so the number gives its
     # path back, whatever happens to the name, and no two files meet.
-    with tempfile.TemporaryDirectory(prefix="git-checks-") as top:
+    with own_folder() as top:
         for number, ((_, path), content) in enumerate(files.items()):
-            folder, _, name = encoded(path or "message").rpartition(b"/")
-            folder = os.path.join(os.fsencode(top), b"scan", b"%d" % number, folder)
+            # git does not add a path that starts with a slash or holds "..", but a commit made by hand may have one. Nothing
+            # of it may lead out of the numbered folder.
+            parts = [b"_" if part in (b"", b".", b"..") else part for part in encoded(path or "message").split(b"/")]
+            name = parts.pop()
+            folder = os.path.join(os.fsencode(top), b"scan", b"%d" % number, *parts)
             os.makedirs(folder)
             # The first empty line keeps gitleaks from taking a text for a program, by its first letters, and skipping
             # it. Without a line break at the end, it gives a list that ends there its first line as its last.
@@ -899,7 +917,7 @@ class History:
             could_not_run(FORM_OF_COMMITS)
         return {commit: others for commit, *others in lines}
 
-    def added(self, commits: list[str], merges: str) -> tuple[int, dict[Change, list[range]]]:
+    def read_patches(self, commits: list[str], merges: str) -> tuple[int, dict[Change, list[range]]]:
         """What these commits add in lines of text: how many bytes, as gitleaks counts them; and the numbers of the lines,
         for each change of a content. Where lines are only taken out, a range is empty. Without any range, git does not show
         the lines, as one of the two contents is binary."""
@@ -977,7 +995,7 @@ class History:
         self, commits: list[str], merges: str, paths: Iterable[tuple[str, str]]
     ) -> tuple[list[dict], dict[Change, list[range]]]:
         """What gitleaks reports in these commits, each with its name, once it has read all that they add; and which lines
-        they add, as added gives them."""
+        they add, as read_patches gives them."""
         options = ["--pretty=medium", *self.options, merges, *commits]
         # Without --platform=none, gitleaks logs an error for an address of the remote that it cannot read.
         report, log = run_gitleaks(
@@ -988,11 +1006,11 @@ class History:
             folder=self.folder,
             environment=self.environment,
         )
-        size, added = self.added(commits, merges)
-        whole = scanned(log) == size
+        size, added = self.read_patches(commits, merges)
+        all_read = scanned(log) == size
         if len(commits) == 1:
             commit = commits[0]
-            if not whole:
+            if not all_read:
                 # The one case known: gitleaks drops a file whose name ends in a backslash, and says nothing.
                 dropped = sorted(path for name, path in paths if name == commit and path.endswith("\\"))
                 if dropped:
@@ -1001,7 +1019,7 @@ class History:
             return [found | {"Commit": commit} for found in report], added
         # gitleaks loses the name of the commit after the word "commit" in what git says of a conflict, and after a date
         # that it cannot read.
-        if whole and all(found["Commit"] for found in report):
+        if all_read and all(found["Commit"] for found in report):
             return report, added
         half = len(commits) // 2
         report = [found for part in (commits[:half], commits[half:]) for found in self.scan(part, merges, paths)[0]]
@@ -1009,8 +1027,8 @@ class History:
 
 
 def as_gitleaks_gives(path: str) -> str:
-    """The path with U+FFFD for each byte that is not UTF-8."""
-    return re.sub("[\udc80-\udcff]", "\ufffd", path)
+    """The path with U+FFFD for each byte that is not UTF-8, and without a slash in front."""
+    return re.sub("[\udc80-\udcff]", "\ufffd", path).removeprefix("/")
 
 
 def fingerprint(commit: str, path: str, rule: str, line: int) -> str:
@@ -1026,7 +1044,7 @@ def scan_commits(revisions: list[str], exceptions: set[str]) -> list[Finding]:
     """The possible secrets in the content and in the messages of the commits that git rev-list gives for these arguments,
     in its order. The exceptions are fingerprints."""
     findings = set()
-    with tempfile.TemporaryDirectory(prefix="git-checks-") as folder:
+    with own_folder() as folder:
         history = History(folder)
         commits = history.commits(*revisions)
         for batch in batched(commits, COMMITS_AT_ONCE):
@@ -1065,7 +1083,7 @@ def in_parts(names: dict[tuple[str, str], str]) -> Iterator[dict[tuple[str, str]
 
 def scan_texts(files: dict[tuple[str, str], list[Change | None]], added: dict[Change, list[range]]) -> list[Finding]:
     """The possible secrets in these files of commits, each read whole, that have a line that the commit adds: one that is new
-    each time that the file is shown. files is what History.changed gives, and added what History.added does."""
+    each time that the file is shown. files is what History.changed gives, and added what History.read_patches does."""
     lines = {}  # for each file, the new ones, once for each time
     commits = {}  # that have the same content at the same path: it is read once, and a rule may look at the path too
     for (commit, path), changes in files.items():
@@ -1101,6 +1119,32 @@ def scan_texts(files: dict[tuple[str, str], list[Change | None]], added: dict[Ch
     return findings
 
 
+def in_a_parent(history: History, findings: list[Finding]) -> set[Finding]:
+    """Those of these findings, each in a merge of two, whose lines, from the first to the last, stand together in that file
+    in one of the parents already. When a merge keeps two keys that the branches have added at the same place, git takes the
+    first and the last line of one of them for new ones, as both keys have the same."""
+    if not findings:
+        return set()
+    files = {}
+    for one in findings:
+        files.setdefault((one.commit, one.path), []).append(one)
+    against = history.changed(list({commit: None for commit, _ in files}), MERGE_OF_MORE)
+    known = set()
+    for file, those in files.items():
+        changes = against.get(file, [])
+        if len(changes) < 2:  # a parent has the same file
+            known.update(those)
+            continue
+        names = [changes[0].new, *(change.old for change in changes if change.old.strip("0"))]
+        texts = [text and b"\n" + text + b"\n" for text in contents("blob", "a file of a commit", names)]
+        lines = texts[0].split(b"\n")
+        for one in those:
+            block = b"\n".join([b"", *lines[one.first_line : one.last_line + 1], b""])
+            if any(text and block in text for text in texts[1:]):
+                known.add(one)
+    return known
+
+
 def scan_content(
     history: History, commits: list[str], merges: str, parents_of: dict[str, list[str]]
 ) -> set[Finding]:
@@ -1121,29 +1165,56 @@ def scan_content(
         each of its parents: what it brings is seen each time, what a parent already has is not seen against that one."""
         return merges != MERGE_OF_MORE or times >= len(parents_of[commit])
 
-    real = {(commit, as_gitleaks_gives(path)): path for commit, path in changed}
-    findings = set()
-    for (commit, file, rule, line), times in reported.items():
-        # The names are looked at below, for binary files too.
-        if rule == KEY_CONTAINER or not own(commit, times):
-            continue
-        # For a file that had a conflict, gitleaks puts b/ in front of its path.
-        path = real.get((commit, file)) or real.get((commit, file.removeprefix("b/")), file)
-        findings.add(Finding(commit, path, line, line, rule, fingerprint(commit, file, rule, line)))
     files = {(commit, path): changes for (commit, path), changes in changed.items() if own(commit, len(changes))}
+
+    def last_line(found: dict, path: str) -> int:
+        """The last line of what gitleaks reports. Where a text ends without a line break, gitleaks gives the first line of a
+        secret as its last, and 0 as its last column: it then ends where the text does."""
+        if found["EndColumn"]:
+            return found["EndLine"]
+        changes = changed.get((found["Commit"], path), ())
+        new = [lines[-1] for change in changes for lines in added.get(change, ()) if lines]
+        return max(new, default=found["EndLine"])
 
     def at(one: Finding, line: int) -> tuple[str, str, str, int]:
         return one.commit, one.path, one.rule, line
 
+    real = {(commit, as_gitleaks_gives(path)): path for commit, path in changed}
+    findings = set()
+    ends = {}  # for the place of each of these findings, its last line, or those of several that start there
+    for found in report:
+        commit, file, rule, line = found["Commit"], found["File"], found["RuleID"], found["StartLine"]
+        # The names are looked at below, for binary files too.
+        if rule == KEY_CONTAINER or not own(commit, reported[commit, file, rule, line]):
+            continue
+        # For a file that had a conflict, gitleaks puts b/ in front of its path.
+        path = real.get((commit, file)) or real.get((commit, file.removeprefix("b/")), file)
+        one = Finding(commit, path, line, line, rule, fingerprint(commit, file, rule, line))
+        findings.add(one)
+        ends.setdefault(at(one, line), set()).add(last_line(found, path))
+
     # A secret that both readings find is told once, with the line and the fingerprint that the added lines alone give it.
-    # Read whole, the same secret may start on a line above, which the commit does not add.
+    # Read whole, the same secret may start on a line above, which the commit does not add. It then ends on the same line:
+    # one that ends elsewhere is another secret.
     whole = scan_texts(files, added)
-    alone = {at(one, one.first_line) for one in findings}
-    start_above = alone - {at(one, one.first_line) for one in whole}
-    for one in whole:
-        told = any(at(one, line) in start_above for line in range(one.first_line, one.last_line + 1))
-        if not told and at(one, one.first_line) not in alone:
-            findings.add(one)
+    start_above = ends.keys() - {at(one, one.first_line) for one in whole}
+    only_whole = [
+        one
+        for one in whole
+        if at(one, one.first_line) not in ends
+        and not any(
+            one.last_line in ends[at(one, line)]
+            for line in range(one.first_line, one.last_line + 1)
+            if at(one, line) in start_above
+        )
+    ]
+    # Not where git shows no line of the text: each then counts as new.
+    merged = [
+        one
+        for one in only_whole
+        if len(parents_of[one.commit]) == 2 and all(added.get(change) for change in files[one.commit, one.path])
+    ]
+    findings.update(set(only_whole) - in_a_parent(history, merged))
     for commit, path in files:
         if is_key_container(path):
             printed = fingerprint(commit, as_gitleaks_gives(path), KEY_CONTAINER, 0)
@@ -1281,7 +1352,7 @@ SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
 
 def stopped(number, _):
-    # A second one must not stop the cleaning up.
+    # A second one must not stop the cleaning up: own_folder counts on it.
     for other in SIGNALS:
         signal.signal(other, signal.SIG_IGN)
     could_not_run(f"the check was stopped by {signal.Signals(number).name}", STOPPED)

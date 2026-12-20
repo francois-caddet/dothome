@@ -13,7 +13,7 @@ source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot lo
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push-whole.sh (no argument)"
 CASES=(
   attributes own-config settings merge-program large cut counted unread odd-commits odd-remote many-commits many-references
-  broken git-fails nothing-left
+  broken git-fails stopped nothing-left
 )
 gc_setup
 hook_setup
@@ -496,13 +496,17 @@ finish
 # the options of git log as one.
 start many-commits
 pair many-commits
+pem "PRIVATE KEY" | put "$repo" key.txt
 start_with
 [ "$(getconf PAGE_SIZE)" = 4096 ] || could_not_run "an argument may have another length on this machine"
 COUNT=3300
 [ $((COUNT * 41)) -gt 131072 ] || could_not_run "$COUNT names fit in one argument"
 # The commits with a token, by their number: in their file, and in their message, there after a long first line. The middle
 # one has a date that gitleaks cannot read, so it does not name the commit.
-IN_FILE=(1 1500 "$COUNT") IN_MESSAGE=(7 "$((COUNT - 5))")
+# Another one, which is read with it, puts another key between the first and the last line of a known one.
+IN_FILE=(1 1500 "$COUNT") IN_MESSAGE=(7 "$((COUNT - 5))") IN_PART=1400
+KEY=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$KEY")" "$(sed -n 6p <<<"$KEY")")
 declare -A tokens=()
 for i in "${IN_FILE[@]}" "${IN_MESSAGE[@]}"; do token; tokens[$i]=$TOKEN; done
 {
@@ -517,6 +521,7 @@ for i in "${IN_FILE[@]}" "${IN_MESSAGE[@]}"; do token; tokens[$i]=$TOKEN; done
       "$i" "$((1700000000 + i))" "$zone" "${#message}" "$message"
     if [ "$i" = 1 ]; then echo "from refs/heads/main^0"; fi
     printf 'M 100644 inline file-%d\ndata %d\n%s\n' "$((i % 50))" "${#text}" "$text"
+    if [ "$i" = "$IN_PART" ]; then printf 'M 100644 inline key.txt\ndata %d\n%s\n\n' "$((${#KEY} + 1))" "$KEY"; fi
   done
 } >"$WORK/import"
 g "$repo" fast-import --quiet --date-format=raw-permissive --export-marks="$WORK/marks" <"$WORK/import" || could_not_run "git fast-import failed"
@@ -524,6 +529,7 @@ marked() { sed -n "s/^:$1 //p" "$WORK/marks"; }
 each=()
 for i in "${IN_FILE[@]}"; do each+=("$(in_file "$(marked "$i")" "file-$((i % 50))" 1)"); done
 for i in "${IN_MESSAGE[@]}"; do each+=("$(in_message "$(marked "$i")" 3)"); done
+each+=("$(in_file "$(marked "$IN_PART")" key.txt 1 private-key)")
 before=$(now)
 refused "$COUNT commits" "$(printf '%s\n' "${each[@]}")" "$repo" "${PUSH[@]}"
 echo "    the check of $COUNT commits takes $(($(now) - before)) ms"
@@ -652,6 +658,19 @@ if home_of git; then
     by_hand refs/heads/main
     cannot_said "a content that is $damage" "gitleaks reports an error"
   done
+fi
+finish
+
+# --- The temporary folder is gone, also when the check is stopped while it removes it.
+start stopped
+if [ -z "$PROGRAM" ]; then
+  bad "fcaddet declares no hook"
+else
+  pair stopped
+  many_files "$repo"
+  must "$repo" add .
+  record
+  stopped_while_removing "many changed files" "$repo" history HEAD
 fi
 finish
 
