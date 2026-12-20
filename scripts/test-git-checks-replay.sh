@@ -2,7 +2,8 @@
 # Test what scripts/replay-git-checks.sh says of the repositories below a folder: PASS, FAIL or COULD NOT RUN, and the lines
 # before it, all of them, on folders made here. Whether it reads all, and changes nothing, is in the trial that it makes by
 # itself each time.
-# - nothing: a repository without a secret, beside one without a commit of the user, is PASS;
+# - nothing: a repository without a secret, beside one without a commit of the user, is PASS. A remote and a linked
+#   worktree have the name of a bare repository;
 # - token: a secret is FAIL, with its place and not its value;
 # - known: a false alarm that the script names is PASS, and one more at the same place is FAIL;
 # - damaged: a repository that cannot be read is named, and is COULD NOT RUN; a secret beside it is FAIL all the same;
@@ -37,6 +38,16 @@ number_list() {
 
 repository nothing/one
 repository nothing/two Somebody
+must "$repo" clone -q --bare . "$WORK/repos/nothing/three.git"
+# Git keeps folders of these names for them, each with a HEAD: one for the worktree, and two for a remote, its log included.
+for name in one three.git; do
+  must "$WORK/repos/nothing/$name" remote add far.git "$WORK/repos/nothing/two"
+  must "$WORK/repos/nothing/$name" -c core.logAllRefUpdates=true fetch -q far.git
+  must "$WORK/repos/nothing/$name" -c core.logAllRefUpdates=true remote set-head far.git main
+done
+must "$WORK/repos/nothing/one" worktree add -q "$WORK/repos/nothing/linked.git" -b linked
+count=$(find "$WORK/repos/nothing" -path '*/far.git/HEAD' -o -path '*/linked.git/HEAD' | wc -l)
+[ "$count" = 5 ] || could_not_run "git keeps $count such folders with a HEAD, not 5"
 # No repository, but for its name.
 { mkdir "$WORK/repos/nothing/notes.git" && echo "Notes." >"$WORK/repos/nothing/notes.git/notes.txt"; } \
   || could_not_run "cannot make a folder"
@@ -64,14 +75,19 @@ for root in known known-and-more; do
 done
 
 # In two, every object is gone, and in three one content. four and five are bare: of what git looks for, one has nothing but
-# HEAD left, and the other all but HEAD, so git itself sees no repository there.
+# HEAD left, and the other all but HEAD, so git itself sees no repository there. six.git is what is left of a submodule of
+# one that was taken out, and has nothing but HEAD either.
 for root in damaged damaged-and-token; do
   for name in one two three; do repository "$root/$name"; done
   content=$(g "$repo" rev-parse HEAD:first.txt)
   rm -f "$repo/.git/objects/${content:0:2}/${content:2}"
   rm -rf "$WORK/repos/$root/two/.git/objects"/??
   for name in four five; do must "$repo" clone -q --bare "$WORK/repos/$root/one" "$WORK/repos/$root/$name.git"; done
-  rm -r "$WORK/repos/$root/four.git/"{refs,objects} "$WORK/repos/$root/five.git/HEAD" || could_not_run "cannot damage a repository"
+  six=$WORK/repos/$root/one/.git/modules/six.git
+  mkdir -p "${six%/*}" || could_not_run "cannot make the folder of the submodules"
+  must "$repo" clone -q --bare "$WORK/repos/$root/one" "$six"
+  rm -r "$WORK/repos/$root/four.git/"{refs,objects} "$WORK/repos/$root/five.git/HEAD" "$six/"{refs,objects} \
+    || could_not_run "cannot damage a repository"
 done
 repo=$WORK/repos/damaged-and-token/one
 token
@@ -112,7 +128,7 @@ read_line() { echo "$2 commits read, in $3 of the $4 repositories below $(realpa
 others() { echo "Repositories without a commit of the user since 1 January 2026: $1."; }
 
 start nothing
-says nothing 0 "$(read_line nothing 1 1 2)" "$(others 1)" "PASS: nothing is found beyond the false alarms known, 0 of them"
+says nothing 0 "$(read_line nothing 1 1 3)" "$(others 2)" "PASS: nothing is found beyond the false alarms known, 0 of them"
 finish
 
 start token
@@ -133,10 +149,10 @@ finish
 
 start damaged
 lines=("Not read: three, 1 commits: gitleaks reports an error.")
-for name in two four.git five.git; do lines+=("Not read: $name: git cannot list its commits"); done
-says damaged 2 "$(read_line damaged 1 1 5)" "$(others 0)" "${lines[@]}" \
-  "COULD NOT RUN: repositories that could not be read, named above: 4"
-says damaged-and-token 1 "$(read_line damaged-and-token 2 1 5)" "$(others 0)" "${lines[@]}" \
+for name in two four.git five.git one/.git/modules/six.git; do lines+=("Not read: $name: git cannot list its commits"); done
+says damaged 2 "$(read_line damaged 1 1 6)" "$(others 0)" "${lines[@]}" \
+  "COULD NOT RUN: repositories that could not be read, named above: 5"
+says damaged-and-token 1 "$(read_line damaged-and-token 2 1 6)" "$(others 0)" "${lines[@]}" \
   "New: one, $IN_DAMAGED:notes.txt:github-pat:3" "FAIL: possible secrets beyond the false alarms known, named above: 1"
 finish
 

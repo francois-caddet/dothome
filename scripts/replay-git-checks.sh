@@ -79,7 +79,7 @@ find_repositories() {
     folder=${path%/HEAD}
     if [ "$folder" != "$path" ]; then
       if [ ! -e "$folder/objects" ] || [ ! -e "$folder/refs" ]; then continue; fi
-    elif [ "${path##*/}" = .git ] || { [ ! -e "$path/HEAD" ] && [ ! -e "$path/objects" ]; }; then
+    elif [ "${path##*/}" = .git ] || { [ ! -e "$path/HEAD" ] && [ ! -e "$path/objects" ]; } || name_in_git "$path"; then
       continue
     fi
     add_repository "$(called "$1" "$folder")" "$folder"
@@ -92,6 +92,18 @@ find_repositories() {
       UNREADABLE+=("$(called "$1" "${path%.git}"): a linked worktree, whose repository is not below this folder")
     fi
   done
+}
+# name_in_git PATH: whether git itself made that folder in a git folder, for a remote, a branch or a linked worktree of that
+# name. What it keeps in modules is the git folder of a submodule, a repository.
+name_in_git() {
+  local above=${1%/*}
+  while [ -n "$above" ]; do
+    if [ -e "$above/HEAD" ] && [ -e "$above/objects" ] && [ -e "$above/refs" ]; then
+      case ${1#"$above"} in /modules/*) return 1 ;; *) return 0 ;; esac
+    fi
+    above=${above%/*}
+  done
+  return 1
 }
 # called ROOT PATH: the name of what is at that path, below ROOT.
 called() {
