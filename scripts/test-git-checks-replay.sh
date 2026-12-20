@@ -37,6 +37,9 @@ number_list() {
 
 repository nothing/one
 repository nothing/two Somebody
+# No repository, but for its name.
+{ mkdir "$WORK/repos/nothing/notes.git" && echo "Notes." >"$WORK/repos/nothing/notes.git/notes.txt"; } \
+  || could_not_run "cannot make a folder"
 
 repository token/one
 token
@@ -60,12 +63,15 @@ for root in known known-and-more; do
   IN_KNOWN[$root]=$COMMIT
 done
 
-# In two, every object is gone, and in three one content.
+# In two, every object is gone, and in three one content. four and five are bare: of what git looks for, one has nothing but
+# HEAD left, and the other all but HEAD, so git itself sees no repository there.
 for root in damaged damaged-and-token; do
   for name in one two three; do repository "$root/$name"; done
   content=$(g "$repo" rev-parse HEAD:first.txt)
   rm -f "$repo/.git/objects/${content:0:2}/${content:2}"
   rm -rf "$WORK/repos/$root/two/.git/objects"/??
+  for name in four five; do must "$repo" clone -q --bare "$WORK/repos/$root/one" "$WORK/repos/$root/$name.git"; done
+  rm -r "$WORK/repos/$root/four.git/"{refs,objects} "$WORK/repos/$root/five.git/HEAD" || could_not_run "cannot damage a repository"
 done
 repo=$WORK/repos/damaged-and-token/one
 token
@@ -126,10 +132,11 @@ says known-and-more 1 "$(read_line known-and-more 2 1 1)" "$(others 0)" \
 finish
 
 start damaged
-lines=("Not read: two: git cannot list its commits" "Not read: three, 1 commits: gitleaks reports an error.")
-says damaged 2 "$(read_line damaged 1 1 3)" "$(others 0)" "${lines[@]}" \
-  "COULD NOT RUN: repositories that could not be read, named above: 2"
-says damaged-and-token 1 "$(read_line damaged-and-token 2 1 3)" "$(others 0)" "${lines[@]}" \
+lines=("Not read: three, 1 commits: gitleaks reports an error.")
+for name in two four.git five.git; do lines+=("Not read: $name: git cannot list its commits"); done
+says damaged 2 "$(read_line damaged 1 1 5)" "$(others 0)" "${lines[@]}" \
+  "COULD NOT RUN: repositories that could not be read, named above: 4"
+says damaged-and-token 1 "$(read_line damaged-and-token 2 1 5)" "$(others 0)" "${lines[@]}" \
   "New: one, $IN_DAMAGED:notes.txt:github-pat:3" "FAIL: possible secrets beyond the false alarms known, named above: 1"
 finish
 

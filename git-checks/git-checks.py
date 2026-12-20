@@ -494,9 +494,9 @@ LOG_OPTIONS = [
 MERGE_OF_TWO = "--remerge-diff"
 MERGE_OF_MORE = "--diff-merges=separate"
 # The settings that none of its options replaces. A text larger than the first one counts as binary. To show a merge, git
-# merges again, and merge.default may name a program of the user for it; a line merge=NAME in .git/info/attributes still
-# has git start the program of that name. With the last one, git does not warn of a branch or a tag whose name is the full
-# name of a commit: gitleaks would take the warning for an error.
+# merges again, and merge.default may name a program of the user for it. Git still starts one that the user has named text,
+# or that a line merge=NAME in .git/info/attributes names. With the last setting, git does not warn of a branch or a tag
+# whose name is the full name of a commit: gitleaks would take the warning for an error.
 HISTORY_SETTINGS = {
     "core.bigFileThreshold": "512m",
     "core.attributesFile": "/dev/null",
@@ -775,18 +775,19 @@ def check_push():
         return
     # So a rebase that starts at the last one meets them all.
     oldest = findings[-1].commit
-    # It prints nothing, with status 1, when the commit has no parent.
-    if git("rev-parse", "--verify", "--quiet", f"{oldest}^", accepted=(0, 1)):
-        start = f"{short(oldest)}^"
-    else:
-        start = "--root"
+    parents = git("rev-list", "--parents", "--max-count=1", oldest, "--").split()[1:]
+    start = f"{short(oldest)}^" if parents else "--root"
+    # With this option, the rebase makes a later merge again, and the commits that it brings, such as those of a pull, stay
+    # as they are: the remote may have them. But git then offers no way to edit a merge.
+    option = "--rebase-merges " if len(parents) < 2 else ""
     content = any(finding.path for finding in findings)
     message = any(not finding.path for finding in findings)
     advice = "Take a real secret out of the commit" if content else "Reword the message"
     if content and message:
         advice += ", and reword the message"
     advice += (
-        f": with git commit --amend if it is the last commit, with git rebase -i {start} if it is an older one."
+        ": on the branch that holds it, with git commit --amend if it is the last commit, "
+        f"with git rebase -i {option}{start} if it is an older one."
     )
     if content:
         advice += (

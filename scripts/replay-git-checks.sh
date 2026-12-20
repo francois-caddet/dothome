@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Read again every commit that the user made since 1 January 2026, on any branch, in every repository below ROOT, as the
 # check at push does (git-checks history), to find its false alarms. A repository is each folder that holds what git keeps
-# there, whatever its name is: also a bare one, and that of a submodule, even one taken out since. A linked worktree is
-# read with its repository, and named as not read when that one is not below ROOT.
+# there, whatever its name is: also a bare one, and that of a submodule, even one taken out since. A folder x.git that
+# holds only a part of it is a damaged one, and named as not read. A linked worktree is read with its repository, and named
+# as not read when that one is not below ROOT.
 # It prints how much it read, and each possible secret by its repository, commit, path, rule and line, never its value:
 # that may be a real one, so do not look at it in a way that shows it.
 # PASS when nothing is found beyond the false alarms known (KNOWN below), FAIL when something is. COULD NOT RUN when
@@ -32,9 +33,9 @@ KNOWN="1 llms/tts/burn-tts CLAUDE.md generic-api-key
 command -v nix >/dev/null 2>&1 || could_not_run "nix is not on PATH"
 need_jq
 make_workdir
-gc_nix eval --json index >"$WORK/index.json" 2>"$WORK/nix.log" \
+gc_nix eval --json index >"$WORK/index.json" \
   || { tail -n 20 "$WORK/nix.log" | sed 's/^/    /' >&2; could_not_run "the test set does not evaluate"; }
-gc_nix build --out-link "$WORK/checks" checks 2>"$WORK/nix.log" \
+gc_nix build --out-link "$WORK/checks" checks \
   || { tail -n 30 "$WORK/nix.log" | sed 's/^/    /' >&2; could_not_run "the program does not build"; }
 GIT=$(gc_index .git)
 PROGRAM=$WORK/checks/bin/git-checks
@@ -48,13 +49,13 @@ export GIT_NO_LAZY_FETCH=1
 listing() { find "$1" -printf '%P %y %s %T@ %C@ %m %l\0' | sort -z; }
 
 # find_repositories ROOT: sets FOLDERS to the git folders of the repositories below it, and NAMES to what each is called: those
-# that a .git is or names, and each other folder that holds HEAD, objects and refs, whatever its name is. Adds to UNREADABLE
-# what cannot be read.
+# that a .git is or names, each other folder that holds HEAD, objects and refs, whatever its name is, and each folder x.git
+# that holds HEAD or objects, which may have lost the rest. Adds to UNREADABLE what cannot be read.
 find_repositories() {
   local found path folder line status=0
   local -A seen=() linked=()
   FOLDERS=() NAMES=()
-  find "$1" \( -name .git -o -name HEAD \) -print0 >"$WORK/found" 2>"$WORK/find.log" || status=$?
+  find "$1" \( -name '*.git' -o -name HEAD \) -print0 >"$WORK/found" 2>"$WORK/find.log" || status=$?
   if [ "$status" != 0 ]; then UNREADABLE+=("folders that find cannot read, $(wc -l <"$WORK/find.log") of them"); fi
   mapfile -d '' -t found <"$WORK/found"
   for path in "${found[@]}"; do
@@ -76,9 +77,12 @@ find_repositories() {
   # What is left has a git folder and nothing that names it: a bare repository, or a submodule that was taken out.
   for path in "${found[@]}"; do
     folder=${path%/HEAD}
-    if [ "$folder" != "$path" ] && [ -e "$folder/objects" ] && [ -e "$folder/refs" ]; then
-      add_repository "$(called "$1" "$folder")" "$folder"
+    if [ "$folder" != "$path" ]; then
+      if [ ! -e "$folder/objects" ] || [ ! -e "$folder/refs" ]; then continue; fi
+    elif [ "${path##*/}" = .git ] || { [ ! -e "$path/HEAD" ] && [ ! -e "$path/objects" ]; }; then
+      continue
     fi
+    add_repository "$(called "$1" "$folder")" "$folder"
   done
   for path in "${!linked[@]}"; do
     folder=${linked[$path]}

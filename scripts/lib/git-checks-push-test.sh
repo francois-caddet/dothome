@@ -161,7 +161,7 @@ advised() {
   holds "$1" "$content" "ake a real secret out of the commit"
   holds "$1" "$content" ".gitleaksignore"
   holds "$1" "$message" "eword the message"
-  holds "$1" yes "git commit --amend"
+  holds "$1" yes "on the branch that holds it, with git commit --amend if"
   holds "$1" yes "git rebase -i"
   holds "$1" yes "push again"
   holds "$1" "" "dothome-secrets"

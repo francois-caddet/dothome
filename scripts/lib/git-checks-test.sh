@@ -49,12 +49,16 @@ gc_end() {
   pass "$1 (${#CASES[@]} cases)"
 }
 
-# gc_nix ARGUMENT...: nix with the test set, scripts/test-git-checks.nix, of this repository's working tree.
-gc_nix() { nix "$@" --impure --file "$REPO_ROOT/scripts/test-git-checks.nix" --argstr repo "$REPO_ROOT"; }
+# gc_nix ARGUMENT...: nix with the test set, scripts/test-git-checks.nix, of this repository's working tree. What it prints
+# as errors goes to $WORK/nix.log, from here and not from where this function is called: a script that is stopped meanwhile
+# says so in its trap, which prints where the function does.
+gc_nix() {
+  nix "$@" --impure --file "$REPO_ROOT/scripts/test-git-checks.nix" --argstr repo "$REPO_ROOT" 2>"$WORK/nix.log"
+}
 # gc_nix_works WHAT: a failed build says something of dothome only while nix still evaluates the index, which evaluated
 # at the start. When it no longer does, WHAT is COULD NOT RUN.
 gc_nix_works() {
-  gc_nix eval --json index >/dev/null 2>"$WORK/nix.log" || {
+  gc_nix eval --json index >/dev/null || {
     tail -n 20 "$WORK/nix.log" | sed 's/^/    /' >&2
     could_not_run "$1, and nix now fails on the index too, which evaluated at the start: the failure may be nix's"
   }
@@ -76,10 +80,10 @@ gc_setup() {
   need_jq
   make_workdir
   _gc_try_text_checks
-  gc_nix eval --json index >"$WORK/index.json" 2>"$WORK/nix.log" \
+  gc_nix eval --json index >"$WORK/index.json" \
     || { tail -n 20 "$WORK/nix.log" | sed 's/^/    /' >&2; could_not_run "the test set does not evaluate"; }
   # The links under $WORK keep what is built in the store while the test runs.
-  gc_nix build --out-link "$WORK/built" all 2>"$WORK/nix.log" \
+  gc_nix build --out-link "$WORK/built" all \
     || { tail -n 30 "$WORK/nix.log" | sed 's/^/    /' >&2; could_not_run "the test set does not build"; }
   GC_GIT=$(gc_index .git)
   GC_CONFIG=$(gc_index .config.fcaddet)

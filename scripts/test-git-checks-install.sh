@@ -70,7 +70,7 @@ failed_assertions() {
 # refused CASE PLANT
 refused() {
   local count
-  if gc_nix build --no-link "plants.$2" 2>"$WORK/nix.log"; then
+  if gc_nix build --no-link "plants.$2"; then
     wrong "$1" "it builds: no assertion refuses it"
     return
   fi

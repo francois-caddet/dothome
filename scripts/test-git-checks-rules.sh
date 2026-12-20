@@ -442,7 +442,7 @@ END
 
 # not_built CASE ATTRIBUTE TEXT: the build from those defaults fails, and TEXT is in its log.
 not_built() {
-  if gc_nix build --no-link --print-build-logs "badDefaults.$2" 2>"$WORK/nix.log"; then
+  if gc_nix build --no-link --print-build-logs "badDefaults.$2"; then
     wrong "$1" "the configuration builds"
   elif gc_grep -F -e "$3" "$WORK/nix.log"; then
     ok "$1"

@@ -36,9 +36,9 @@ refused "the first push" "$place" "$repo" "${PUSH[@]}"
 if [ "$STATUS" != 0 ] && [ "$(<"$OUT")" != "Push refused: 1 possible secret.
 Commit $(short "$FIRST"), file notes.txt, line 3, rule github-pat.
 Fingerprint: $FIRST:notes.txt:github-pat:3
-Take a real secret out of the commit: with git commit --amend if it is the last commit, with git rebase -i --root if it \
-is an older one. If it is not a secret, put its fingerprint on a line of the file .gitleaksignore, at the top of the \
-repository, and commit that file. Then push again." ]; then
+Take a real secret out of the commit: on the branch that holds it, with git commit --amend if it is the last commit, with \
+git rebase -i --rebase-merges --root if it is an older one. If it is not a secret, put its fingerprint on a line of the \
+file .gitleaksignore, at the top of the repository, and commit that file. Then push again." ]; then
   said
   bad "the text is another one"
 fi
@@ -385,34 +385,40 @@ accepted "an empty message" "$repo" "${PUSH[@]}"
 finish
 
 # What the refusal says is done here to the letter. An editor takes the tokens out of each text it is given, and has git
-# stop at each commit of a rebase.
+# stop at the refused commits of a rebase, and at no other.
 start advice
 sed_path=$(command -v sed) || could_not_run "sed is not on PATH"
-printf '#!%s\nexec %q -i "s/ghp_[0-9A-Za-z]*/nothing/; s/^pick /edit /" "$@"\n' "$(gc_index .bash)/bash" "$sed_path" \
-  >"$WORK/editor"
+printf '#!%s\nexec %q -i -f %q "$@"\n' "$(gc_index .bash)/bash" "$sed_path" "$WORK/edits" >"$WORK/editor"
 chmod +x "$WORK/editor"
-# follow WHAT KIND COMMAND: for a commit of that KIND, "the last commit" or "an older one", the last refusal names this
-# COMMAND. Once it has done its work, the push goes through.
+# rebase_step ARGUMENT...: this git command, which may stop in the middle of a rebase.
+rebase_step() { g "$repo" "$@" </dev/null >"$WORK/rebase.log" 2>&1 || [ -d "$repo/.git/rebase-merge" ]; }
+# follow WHAT KIND COMMAND [BRANCH]: for a commit of that KIND, "the last commit" or "an older one", the last refusal names
+# this COMMAND. Once the command that it names has done its work, on BRANCH, or else on main, the push of that branch goes
+# through.
 follow() {
-  local words
-  holds "$1" yes "with $3 if it is $2"
-  read -ra words <<<"$3"
+  local command words steps=0
+  command=$(sed -n "s/.* with \(git [^,]*\) if it is $2.*/\1/p" "$OUT") || could_not_run "sed cannot read what git printed"
+  if [ "$command" != "$3" ]; then bad "$1: for $2 it names \"$command\", not \"$3\""; fi
+  read -ra words <<<"${command:-$3}"
+  { echo 's/ghp_[0-9A-Za-z]*/nothing/'; sed -n 's|^Commit \([0-9a-f]*\), .*|s/^pick \1/edit \1/|p' "$OUT"; } >"$WORK/edits"
   GC_ENV=(EDITOR="$WORK/editor")
   if [ "$2" = "the last commit" ]; then
     "$WORK/editor" "$repo"/*.txt
     must "$repo" add -A
     must "$repo" "${words[@]:1}"
   else
-    must "$repo" "${words[@]:1}"
+    if ! rebase_step "${words[@]:1}"; then bad "$1: git cannot do \"$command\""; fi
     while [ -d "$repo/.git/rebase-merge" ]; do
+      [ $((steps += 1)) -le 9 ] || could_not_run "the rebase does not end"
       "$WORK/editor" "$repo"/*.txt
       must "$repo" add -A
-      must "$repo" commit -q --amend
-      must "$repo" rebase --continue
+      # Git makes this file at a commit to edit, not at a conflict.
+      if [ -e "$repo/.git/rebase-merge/amend" ]; then must "$repo" commit -q --amend; fi
+      rebase_step rebase --continue || could_not_run "the rebase cannot go on"
     done
   fi
   GC_ENV=()
-  accepted "$1, after $3" "$repo" "${PUSH[@]}"
+  accepted "$1, after $command" "$repo" push -q origin "${4:-main}"
 }
 pair advice
 with_token one.txt
@@ -420,7 +426,7 @@ FIRST=$COMMIT
 put "$repo" two.txt "Two."
 record
 refused "a first push" "$(in_file "$FIRST" one.txt 3)" "$repo" "${PUSH[@]}"
-follow "a first push" "an older one" "git rebase -i --root"
+follow "a first push" "an older one" "git rebase -i --rebase-merges --root"
 with_token last.txt
 refused "the last commit" "$(in_file "$COMMIT" last.txt 3)" "$repo" "${PUSH[@]}"
 follow "the last commit" "the last commit" "git commit --amend"
@@ -435,7 +441,7 @@ NEWEST=$COMMIT
 put "$repo" five.txt "Five."
 record
 refused "two older commits" "$(in_file "$OLDEST" three.txt 3)$NL$(in_message "$NEWEST" 3)" "$repo" "${PUSH[@]}"
-follow "two older commits" "an older one" "git rebase -i $(short "$OLDEST")^"
+follow "two older commits" "an older one" "git rebase -i --rebase-merges $(short "$OLDEST")^"
 # The oldest is the one that the others come from, whatever their dates say.
 dated() { GC_ENV=(GIT_COMMITTER_DATE="2026-06-$1T12:00:00Z"); "${@:2}"; GC_ENV=(); }
 dated 10 with_token parent.txt
@@ -449,7 +455,44 @@ dated 20 record
 dated 21 must "$repo" merge -q --no-edit side
 refused "a commit with a later date than one that comes from it" \
   "$(in_file "$OLDEST" parent.txt 3)$NL$(in_file "$NEWEST" child.txt 3)" "$repo" "${PUSH[@]}"
-follow "dates that go back" "an older one" "git rebase -i $(short "$OLDEST")^"
+follow "dates that go back" "an older one" "git rebase -i --rebase-merges $(short "$OLDEST")^"
+# A pull has merged what somebody else published. Those commits stay as they are, or the remote would reject the push.
+pair advice-pull
+start_with theirs
+with_token mine.txt
+OLDEST=$COMMIT
+must "$repo" switch -q theirs
+for name in one two; do put "$repo" "$name.txt" "Of somebody else."; past "$repo"; done
+publish theirs:main
+must "$repo" switch -q main
+must "$repo" pull -q --no-rebase --no-edit origin main
+refused "below the merge of a pull" "$(in_file "$OLDEST" mine.txt 3)" "$repo" "${PUSH[@]}"
+follow "below the merge of a pull" "an older one" "git rebase -i --rebase-merges $(short "$OLDEST")^"
+if [ "$(g "$repo" rev-list --merges --count main)" != 1 ]; then bad "the rebase takes out the merge of the pull"; fi
+# The branch that is pushed is not always the current one.
+pair advice-branch
+start_with
+must "$repo" switch -q -c feature
+with_token six.txt
+OLDEST=$COMMIT
+put "$repo" seven.txt "Seven."
+record
+must "$repo" switch -q main
+refused "on another branch" "$(in_file "$OLDEST" six.txt 3)" "$repo" push -q origin feature
+must "$repo" switch -q feature
+follow "on another branch" "an older one" "git rebase -i --rebase-merges $(short "$OLDEST")^" feature
+# With --rebase-merges, git offers no line for the merge itself, and would change nothing. Without it, the conflict comes
+# back, to be resolved without the secret.
+pair advice-merge
+conflicting notes.txt
+token
+typed "$TOKEN" | put "$repo" notes.txt
+record "Merge other"
+OLDEST=$COMMIT
+put "$repo" after.txt "After."
+record
+refused "a merge" "$(in_file "$OLDEST" notes.txt 3 github-pat b/notes.txt)" "$repo" "${PUSH[@]}"
+follow "a merge" "an older one" "git rebase -i $(short "$OLDEST")^"
 finish
 
 start exceptions

@@ -4,6 +4,7 @@
 # status wanted, and prints the text wanted.
 # - ended-in-...: an ok or a wrong in a subshell, a pipeline or a substitution, where it would be lost, is COULD NOT RUN;
 # - named-twice: so is a name that is twice in CASES, which would count for two cases;
+# - stopped: a test that is stopped while nix works says so where it was started, not in the log of nix;
 # - environment: g gives git what GC_ENV holds and nothing else that it does not name;
 # - value-..., list-...: no_value refuses a text that holds a value, a part of one, or a list of numbers in any form;
 # - ear-...: by_ear wants each fingerprint whole, and takes an accent in it, nowhere else;
@@ -57,6 +58,10 @@ if [ "$without" != "$always" ]; then fail "without GC_ENV"; fi
 if [ "$with" != "$always"$'"'\nVAR_ONE=a b\nVAR_TWO='"' ]; then fail "with GC_ENV"; fi
 pass "as wanted"'
 try named-twice 2 "CASES names a case twice: a" 'CASES=(a b a); gc_setup; ok a; ok b; gc_end good'
+# A nix that stops the trial.
+try stopped 2 "stopped by SIGTERM before reaching a verdict" 'need_jq; mkdir "$WORK/bin"
+printf "#!%s\nkill -s TERM \$PPID\n" "$BASH" >"$WORK/bin/nix"; chmod +x "$WORK/bin/nix"; PATH=$WORK/bin:$PATH
+CASES=(a); gc_setup; ok a; gc_end good'
 
 # accepted NAME CHECK PRINT, and refused NAME REASON CHECK PRINT: what CHECK says of the text that PRINT prints.
 # V is a made-up value of 20 characters, and L a list of 16 numbers. N is a file name with two accents, and M the same
@@ -99,7 +104,7 @@ refused ear-accent-elsewhere "it holds a control character or a character outsid
 # fewer than 1,000 are found, they are written another way.
 try letters 0 "PASS: spelled: none" "$(
   cat <<'END'
-rules=$(gc_nix build --no-link --print-out-paths rules 2>/dev/null) || could_not_run "gitleaks' configuration does not build"
+rules=$(gc_nix build --no-link --print-out-paths rules) || could_not_run "gitleaks' configuration does not build"
 sed -nE '/^ *stopwords = \[/,/^ *\]/ s/^ *"(.*)",?$/\1/p' "$rules" >"$WORK/words"
 [ "$(wc -l <"$WORK/words")" -gt 1000 ] || could_not_run "the words are not where they are looked for"
 spelled=$(awk -v letters="^[$_gc_alphabet]+$" '$0 ~ letters && $0 !~ "^" substr($0, 1, 1) "+$"' "$WORK/words" | sort -u)
