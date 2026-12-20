@@ -28,7 +28,8 @@ way. The two other rules should hold without anyone having to remember them.
 
 ## What would make it a failure
 
-- A check that cannot run and stays silent. It must refuse and say COULD NOT RUN.
+- A check that cannot run and stays silent. It must refuse and say COULD NOT RUN. At commit it then names `--no-verify`, as
+  the push checks for secrets again; at push it asks only for a repair (USER, 2026-12-20).
 - False alarms frequent enough that the user turns it off.
 - A repository that loses its own hooks, such as the git-lfs hooks of `llms/supertonic`.
 
@@ -78,6 +79,9 @@ none (measured again during Task 2). The check at push is what catches those.
   remote yet, that is its whole history. Content added by the merge itself is checked too, also when
   it joins three branches or more, and neither `.gitattributes` nor a git setting may hide a file or stop the check without
   a word. The plan says how: `--text`, which an earlier version named here, took almost three minutes on a file of 100 MB. A branch deletion checks nothing.
+- At push too, each added or changed file is read whole, as each commit has it, and the findings that touch a line the commit
+  adds are reported (USER, 2026-12-20). So a private key that replaces another one or a placeholder, between two lines that
+  do not change, is refused also when the check at commit did not run. The first push of a long history takes longer for it.
 - The message is checked whole, lines starting with `#` included, down to the cut line under which `git commit -v` puts the
   diff.
 - The configuration is always dothome's, never a `.gitleaks.toml` found in the repository: a project must not be able to
@@ -175,8 +179,6 @@ none (measured again during Task 2). The check at push is what catches those.
 - The message of an annotated tag is not read, nor a tag that points straight at a file. Of a git-lfs file only the pointer
   is. A commit that any remote already has, another clone on the same disk included, is not read again.
 - Large text files cost about a third of a second per MB at commit, and half a second at push.
-- At push only added lines are read, so a list of numbers changed under an unchanged name, in a commit that skipped the
-  first check, is not seen.
 - The hooks use the nixfmt of the installed configuration. If a repository locks another version, `nix flake check` and the
   hook can disagree until both are updated.
 
