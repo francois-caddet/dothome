@@ -9,9 +9,10 @@
 # Git reads ~/.config/git/config and ~/.gitconfig, which stays the user's own, as does ~/.config/git/ignore: so
 # programs.git.ignores stays unset here. So does programs.git.hooks: it sets core.hooksPath for every repository, and git
 # then no longer runs the hooks in a repository's own .git/hooks.
-# Tested by scripts/test-git-checks-install.sh, for what is installed, scripts/test-git-checks-commit.sh and
-# scripts/test-git-checks-push.sh, for what is refused, and scripts/test-git-checks-rules.sh, for the rules that gitleaks
-# is given. scripts/replay-git-checks.sh reads the commits that exist, for false alarms.
+# Tested by scripts/test-git-checks-install.sh, for what is installed, scripts/test-git-checks-commit.sh,
+# scripts/test-git-checks-push.sh and scripts/test-git-checks-push-whole.sh, for what is refused, and
+# scripts/test-git-checks-rules.sh, for the rules that gitleaks is given. scripts/replay-git-checks.sh reads the commits
+# that exist, for false alarms.
 {
   config,
   lib,

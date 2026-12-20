@@ -70,7 +70,7 @@ head_of() {
 # prints.
 attempt() {
   local after
-  CHECKS=$((CHECKS + 1)) STATUS=0 MOVED=no
+  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=no MOVED=no
   BEFORE=$(head_of "$1")
   g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?
   after=$(head_of "$1")
@@ -1184,7 +1184,6 @@ else
   runs() {
     direct "${@:3}"
     cannot_said "$1" "$2"
-    if [ "$STATUS" != 2 ]; then bad "$1: status $STATUS, not 2"; fi
   }
   runs "no argument" "git-checks was not told what to check" \
     "$repo"
@@ -1224,7 +1223,7 @@ else
     # The folder holds what is staged: nobody else may read it.
     mode=$(find "$WORK/hooks-tmp" -mindepth 1 -maxdepth 1 -printf '%m\n')
     if [ -n "$mode" ] && [ "$mode" != 700 ]; then bad "the temporary folder has the mode $mode, not 700"; fi
-    STATUS=0
+    STATUS=0 DIRECT=yes
     if ! kill -s "$signal" "$pid" 2>/dev/null; then
       wait "$pid" || STATUS=$?
       said

@@ -1,201 +1,19 @@
 #!/usr/bin/env bash
-# Test that git refuses a secret at push, with the hooks that fcaddet declares (git-checks.nix, git-checks/), through
-# real pushes from new repositories to new bare ones, and that git-checks history reads commits in the same way. Every
-# value is made up here. The secrets are committed with --no-verify.
-# - A refused push must give the remote nothing, name each secret once, by its commit, its file, its line, its rule and
-#   its fingerprint, say what to do, be readable by ear and hold no part of a value.
-# - An accepted push must reach the remote, and the hook must print nothing.
-# - A check that could not run must print one reason, the one that the case names, and whose fault it is, and no more.
-#   The cases broken and git-fails give the hook a tool that fails in one way.
-# The case large is timed, with a limit far above what it takes: run nothing else that keeps all processors or the disk
-# busy beside this test, a build or another test battery among them.
+# Test that git refuses a secret at push, with the hooks that fcaddet declares (git-checks.nix, git-checks/): where it is
+# found, what is said of it, and which commits are read, for all kinds of commits, repositories and pushes; and that
+# git-checks history reads commits in the same way. What a push must do is in scripts/lib/git-checks-push-test.sh, and
+# scripts/test-git-checks-push-whole.sh is the test that all is read. The two can run side by side.
 # Usage: test-git-checks-push.sh (no argument).
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
+source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-push-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push.sh (no argument)"
 CASES=(
-  clean no-verify cherry-pick merge merge-three message message-raw attributes exceptions skipped-names pem p12 own-config
-  known refs settings large own-hooks
-  counted names unread odd-commits odd-remote submodule many-commits many-references clones forms stdin
-  broken git-fails history nothing-left
+  clean no-verify cherry-pick merge merge-three moved became-text message message-raw advice exceptions skipped-names
+  pem p12 names known refs own-hooks submodule clones forms stdin history nothing-left
 )
 gc_setup
 hook_setup
-
-# --- What the cases use, beside what scripts/lib/git-checks-test.sh gives. The current repository is repo, its origin
-# remote, and COMMIT the last commit that record made.
-# pair NAME [OPTION...]: a new repository and a new bare one, its origin, with these options of git init.
-pair() {
-  repo=$(new_repo "$@")
-  remote=$WORK/remotes/$1.git
-  must "$WORK" init -q --bare -b main "${@:2}" "$remote"
-  must "$repo" remote add origin "$remote"
-}
-# record [MESSAGE]: commits what is staged without the checks.
-record() { past "$repo" "$@"; COMMIT=$(g "$repo" rev-parse HEAD); }
-# with_token PATH: commits a text with a new token on its third line. start_with [BRANCH...]: a first commit, which the
-# remote has, and these branches on it. The current branch stays main.
-with_token() { token; notes "$TOKEN" | put "$repo" "$1"; record; }
-start_with() {
-  local branch
-  put "$repo" README.md "A repository."
-  past "$repo"
-  for branch in "$@"; do must "$repo" branch "$branch"; done
-  publish main "$@"
-}
-publish() { must "$repo" push -q --no-verify origin "$@"; }
-# in_file COMMIT PATH LINE [RULE [PRINTED]]: how a finding is said, here with its fingerprint on the same line. LINE is
-# 0 for a finding on the name alone. PRINTED: the path in the fingerprint, when it is another. in_message COMMIT LINE.
-in_file() {
-  local name line=", line $3"
-  name=$(short "$1") || could_not_run "a commit has no short name"
-  if [ "$3" = 0 ]; then line=""; fi
-  echo "Commit $name, file $2$line, rule ${4:-github-pat}. Fingerprint: $1:${5:-$2}:${4:-github-pat}:$3"
-}
-in_message() {
-  local name
-  name=$(short "$1") || could_not_run "a commit has no short name"
-  echo "Commit $name, its message, line $2, rule github-pat."
-}
-short() { plain "$repo" rev-parse --short=7 "$1"; }
-# plain REPO ARGUMENT...: g without what GC_ENV holds for the push under test.
-plain() { local GC_ENV=(); g "$@"; }
-# unread COMMIT [FILE]: why a commit, or a file of it, that gitleaks does not read whole, cannot be checked, as a pattern
-# for cannot_said.
-unread() {
-  local name
-  name=$(short "$1") || could_not_run "a commit has no short name"
-  if [ $# -gt 1 ]; then
-    echo "Commit $name, file ${2//\\/\\\\}, gitleaks does not read it whole"
-  else
-    echo "Commit $name, gitleaks does not read all that it adds"
-  fi
-}
-
-# refs REPO PATTERN: each reference and what it names.
-refs() { plain "$1" for-each-ref --format='%(refname) %(objectname)' "$2"; }
-# attempt REPO ARGUMENT...: that git command, a push to remote. Sets STATUS, RECEIVED (whether the references of the
-# remote changed), and the file OUT to all that it prints, without git's own last line on a refused push.
-attempt() {
-  local after
-  CHECKS=$((CHECKS + 1)) STATUS=0 RECEIVED=no
-  BEFORE=$(refs "$remote" refs)
-  TRACKED=$(refs "$repo" refs/remotes)
-  g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?
-  if [ "$STATUS" != 0 ]; then
-    sed -i '${/^error: failed to push some refs to /d}' "$OUT" || could_not_run "sed cannot change what git printed"
-  fi
-  after=$(refs "$remote" refs)
-  if [ "$BEFORE" != "$after" ]; then RECEIVED=yes; fi
-}
-# undo: takes back the push of attempt, which should have been refused, so that the next check says its own truth.
-undo() {
-  if [ "$RECEIVED" = no ]; then return 0; fi
-  put_back "$remote" refs "$BEFORE"
-  put_back "$repo" refs/remotes "$TRACKED"
-}
-put_back() {
-  local list=$WORK/references
-  { plain "$1" for-each-ref --format='delete %(refname)' "$2" >"$list" && plain "$1" update-ref --no-deref --stdin <"$list"; } \
-    || could_not_run "git cannot delete the references of $1"
-  { if [ -n "$3" ]; then sed 's/^/create /' <<<"$3"; fi; } >"$list"
-  plain "$1" update-ref --stdin <"$list" || could_not_run "git cannot put back the references of $1"
-}
-# accepted WHAT REPO ARGUMENT...: the push changes the remote, and the hook prints nothing. nothing_new: the same, but
-# the remote had it all.
-accepted() { pushed yes "$@"; }
-nothing_new() { pushed no "$@"; }
-pushed() {
-  local received=$1 what=$2
-  shift 2
-  attempt "$@"
-  if [ "$STATUS" -ne 0 ]; then
-    said
-    bad "$what: the push does not go through (status $STATUS)"
-  elif [ "$RECEIVED" != "$received" ]; then
-    bad "$what: did the remote change: $RECEIVED, not $received"
-  elif [ -s "$OUT" ]; then
-    said
-    bad "$what: something was printed"
-  fi
-}
-# refused WHAT PLACES REPO ARGUMENT...: the push gives the remote nothing, for exactly the PLACES, one per line, in any
-# order.
-refused() {
-  local what=$1 places=$2
-  shift 2
-  attempt "$@"
-  if [ "$RECEIVED" = yes ]; then
-    bad "$what: the push went through"
-    undo
-  else
-    refusal "$what" "$places"
-  fi
-}
-# refusal WHAT PLACES: STATUS and OUT are those of a refusal for exactly these PLACES.
-refusal() {
-  local what=$1 places count header found prints
-  places=$(LC_ALL=C sort <<<"$2")
-  count=$(wc -l <<<"$places")
-  header="Push refused: $count possible secrets."
-  if [ "$count" = 1 ]; then header="Push refused: 1 possible secret."; fi
-  # A fingerprint is joined to the line before it, which must be a place.
-  found=$(LC_ALL=C awk '
-    /^Fingerprint: / { print place " " $0; place = ""; next }
-    place != "" { print place }
-    { place = /^Commit [0-9a-f]+, / ? $0 : "" }
-    END { if (place != "") print place }' "$OUT" | LC_ALL=C sort) || could_not_run "awk cannot read what git printed"
-  mapfile -t prints < <(sed -n 's/.* Fingerprint: //p' <<<"$places")
-  if [ "$STATUS" -eq 0 ]; then
-    bad "$what: it is accepted"
-  elif ! gc_grep -xF -e "$header" "$OUT"; then
-    said
-    bad "$what: it does not say \"$header\""
-  elif [ "$found" != "$places" ]; then
-    said
-    bad "$what: the places are not \"$places\""
-  elif ! by_ear "$OUT" "${prints[@]}"; then
-    bad "$what: not readable by ear: $GC_WHY"
-  elif [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then
-    bad "$what: $GC_WHY"
-  else
-    advised "$what" "$places"
-  fi
-}
-# advised WHAT PLACES: what to do is said for each kind of place, and not for a kind that is not there.
-advised() {
-  local content="" message=""
-  if gc_grep -E '^Commit [0-9a-f]+, file ' <<<"$2"; then content=yes; fi
-  if gc_grep -E '^Commit [0-9a-f]+, its message, ' <<<"$2"; then message=yes; fi
-  holds "$1" "$content" "ake a real secret out of the commit"
-  holds "$1" "$content" ".gitleaksignore"
-  holds "$1" "$message" "eword the message"
-  holds "$1" yes "git commit --amend"
-  holds "$1" yes "git rebase -i"
-  holds "$1" yes "push again"
-  holds "$1" "" "dothome-secrets"
-  holds "$1" "" "--no-verify"
-}
-# cannot WHAT REASON REPO ARGUMENT...: the push is refused with COULD NOT RUN. REASON: see cannot_said.
-cannot() {
-  local what=$1 reason=$2
-  shift 2
-  attempt "$@"
-  cannot_said "$what" "$reason"
-  if [ "$RECEIVED" = yes ]; then bad "$what: the push went through"; fi
-  undo
-}
-# by_hand REFERENCE...: the program of the hook, started in repo as git starts it to push these references to a remote
-# that has none of them. Sets STATUS and OUT.
-by_hand() {
-  local reference commit
-  for reference in "$@"; do
-    commit=$(plain "$repo" rev-parse "$reference") || could_not_run "$reference names no commit"
-    echo "$reference $commit $reference ${commit//?/0}"
-  done >"$WORK/references"
-  direct "$repo" secrets origin "$remote" <"$WORK/references"
-}
-PUSH=(push -q origin main)
 
 # --- One secret, or none.
 start clean
@@ -218,8 +36,8 @@ refused "the first push" "$place" "$repo" "${PUSH[@]}"
 if [ "$STATUS" != 0 ] && [ "$(<"$OUT")" != "Push refused: 1 possible secret.
 Commit $(short "$FIRST"), file notes.txt, line 3, rule github-pat.
 Fingerprint: $FIRST:notes.txt:github-pat:3
-Take a real secret out of the commit: with git commit --amend if it is the last commit, with git rebase -i if it is an \
-older one. If it is not a secret, put its fingerprint on a line of the file .gitleaksignore, at the top of the \
+Take a real secret out of the commit: with git commit --amend if it is the last commit, with git rebase -i --root if it \
+is an older one. If it is not a secret, put its fingerprint on a line of the file .gitleaksignore, at the top of the \
 repository, and commit that file. Then push again." ]; then
   said
   bad "the text is another one"
@@ -259,24 +77,6 @@ COMMIT=$(g "$repo" rev-parse HEAD)
 refused "a token" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
 finish
 
-# conflicting PATH: main and other change the same line of that file of three lines, and the remote has both. The merge
-# of other has then stopped at the conflict.
-conflicting() {
-  local status=0
-  printf 'One\nTwo\nThree\n' | put "$repo" "$1"
-  past "$repo"
-  must "$repo" switch -q -c "other"
-  printf 'One\nTwo, on other\nThree\n' | put "$repo" "$1"
-  past "$repo" "${2:-docs: on other}"
-  must "$repo" switch -q main
-  printf 'One\nTwo, on main\nThree\n' | put "$repo" "$1"
-  past "$repo"
-  publish main other
-  g "$repo" merge other >"$WORK/merge.log" 2>&1 || status=$?
-  [ "$status" = 1 ] || could_not_run "the merge has no conflict (status $status)"
-}
-# typed VALUE: those three lines with both changes and VALUE, on the third line.
-typed() { printf 'One\nTwo, on both\nThe packages are at https://packages.example/%s\nThree\n' "$1"; }
 start merge
 for path in notes.txt folder/notes.txt b/notes.txt; do
   pair "merge-conflict-${path%%[/.]*}"
@@ -311,22 +111,6 @@ record "Merge other"
 refused "nothing added to a clean merge" "$known" "$repo" "${PUSH[@]}"
 finish
 
-# three: main, one and two each have a file of their own, main.txt, one.txt and two.txt, which the remote has. Both are
-# then merged into main at once, and not yet committed.
-three() {
-  local branch
-  start_with one two
-  for branch in one two main; do
-    must "$repo" switch -q "$branch"
-    if [ ! -e "$repo/$branch.txt" ]; then notes nothing | put "$repo" "$branch.txt"; past "$repo"; fi
-  done
-  publish main one two
-  three_again
-}
-three_again() {
-  must "$repo" merge -q --no-commit one two
-  [ "$(wc -l <"$repo/.git/MERGE_HEAD")" = 2 ] || could_not_run "git does not merge three branches"
-}
 start merge-three
 pair merge-three
 three
@@ -387,6 +171,144 @@ for kind in token base64; do
   record "Merge one and two"
   accepted "a $kind of one branch, with its exception" "$repo" "${PUSH[@]}"
 done
+pair merge-four-known
+start_with one two three
+for branch in one two three main; do
+  must "$repo" switch -q "$branch"
+  token
+  notes "$TOKEN" | put "$repo" "$branch.txt"
+  past "$repo"
+done
+publish main one two three
+three_again one two three
+record "Merge one, two and three"
+accepted "a merge of four, each with a token that the remote has" "$repo" "${PUSH[@]}"
+finish
+
+start moved
+pair moved
+ordinary 1 40 | put "$repo" before.txt
+ln -s before.txt "$repo/link.txt" || could_not_run "ln failed"
+must "$repo" add link.txt
+past "$repo"
+publish main
+must "$repo" mv before.txt after.txt
+rm "$repo/link.txt"
+for file in after.txt link.txt; do
+  token
+  { ordinary 1 40; address "$TOKEN"; } | put "$repo" "$file"
+done
+record
+g "$repo" show --format= --name-status HEAD >"$WORK/kinds" || could_not_run "git cannot show the commit"
+[ "$(cut -c 1 "$WORK/kinds" | paste -sd ' ')" = "R T" ] || could_not_run "git does not see a moved file and a link that became a file"
+refused "a file moved and changed, and one that was a link" \
+  "$(in_file "$COMMIT" after.txt 41)$NL$(in_file "$COMMIT" link.txt 41)" "$repo" "${PUSH[@]}"
+finish
+
+# Git shows no line of a text when the content before it was binary, or when it takes the text for a binary file that moved.
+# The check then reads the whole text.
+start became-text
+pair became-text
+notes nothing | utf_16 | put "$repo" settings.ini
+# The old name of the moved file looks like that of a commit.
+OLD=0123456789012345678901234567890123456789
+{ random 10; ordinary 1 100; } | put "$repo" "$OLD"
+{ random 10; ordinary 201 300; } | put "$repo" deleted.bin
+random 900 | put "$repo" picture.bin
+random 900 | put "$repo" module
+past "$repo"
+publish main
+must "$repo" update-index --cacheinfo "160000,$(g "$repo" rev-parse HEAD),module"
+must "$repo" mv "$OLD" moved.txt
+token
+{ ordinary 1 100; address "$TOKEN"; } | put "$repo" moved.txt
+must "$repo" rm -q deleted.bin
+token
+{ ordinary 201 300; address "$TOKEN"; } | put "$repo" $'a new\nfile.txt'
+token
+{ random 900; notes "$TOKEN"; } | put "$repo" picture.bin
+token
+ALLOWED=$TOKEN
+token
+{ notes "$TOKEN"; address "$ALLOWED # gitleaks:allow"; } | put "$repo" settings.ini
+record
+unshown 5
+excepted "a file that was in UTF-16" "$(in_file "$COMMIT" settings.ini 3)" "$COMMIT:settings.ini:github-pat:3" \
+  "$(in_file "$COMMIT" moved.txt 101)$NL$(in_file "$COMMIT" 'a new\nfile.txt' 101)"
+pair became-text-merge
+conflicting settings.ini "docs: on other" utf_16
+token
+typed "$TOKEN" | put "$repo" settings.ini
+record "Merge other"
+unshown 1 --remerge-diff
+refused "in a merge" "$(in_file "$COMMIT" settings.ini 3)" "$repo" "${PUSH[@]}"
+# In a merge of three, git shows the file against main, which has none, and no line of it against the two others, which have
+# it in UTF-16. The token is there as it stands, and then only as base64.
+for kind in token base64; do
+  pair "became-text-three-$kind"
+  start_with one two
+  for branch in one two main; do
+    must "$repo" switch -q "$branch"
+    if [ "$branch" != main ]; then notes nothing | utf_16 | put "$repo" settings.ini; fi
+    put "$repo" "$branch.txt" "Of $branch."
+    past "$repo"
+  done
+  publish main one two
+  three_again
+  token
+  text=$(notes "$TOKEN")
+  if [ "$kind" = base64 ]; then
+    # gitleaks does not decode a value after a slash, as in an address.
+    value=$(address "$TOKEN" | base64 -w 0) || could_not_run "base64 failed"
+    VALUES+=("$value")
+    text="Notes.$NL${NL}value: $value"
+  fi
+  put "$repo" settings.ini "$text"
+  record "Merge one and two"
+  unshown 2 --diff-merges=separate
+  refused "in a merge of three, $kind" "$(in_file "$COMMIT" settings.ini 3)" "$repo" "${PUSH[@]}"
+done
+# The branch two has it as a text already, with a token that the remote has: that one is not the merge's.
+pair became-text-three-known
+notes nothing | utf_16 | put "$repo" settings.ini
+start_with one two
+for branch in one two main; do
+  must "$repo" switch -q "$branch"
+  if [ "$branch" = two ]; then token; notes "$TOKEN" | put "$repo" settings.ini; fi
+  put "$repo" "$branch.txt" "Of $branch."
+  past "$repo"
+done
+publish main one two
+three_again
+token
+address "$TOKEN" >>"$repo/settings.ini"
+must "$repo" add settings.ini
+record "Merge one and two"
+unshown 2 --diff-merges=separate
+refused "beside a token that one of three has" "$(in_file "$COMMIT" settings.ini 6)" "$repo" "${PUSH[@]}"
+must "$repo" reset -q --hard HEAD~1
+three_again
+echo "One more line." >>"$repo/settings.ini"
+must "$repo" add settings.ini
+record "Merge one and two"
+accepted "a token that one of three has, and a new line" "$repo" push -q origin main:refs/heads/changed
+must "$repo" reset -q --hard HEAD~1
+three_again
+record "Merge one and two"
+unshown 2 --diff-merges=separate
+accepted "a text that one of three has" "$repo" "${PUSH[@]}"
+# With .git/info/attributes, git shows the lines of binary files too, and so which ones are new here.
+pair became-text-attributes
+token
+{ printf '\0\n'; notes "$TOKEN"; } | put "$repo" settings.ini
+past "$repo"
+publish main
+{ echo "First."; notes "$TOKEN"; } | put "$repo" settings.ini
+record
+unshown 1
+refused "a line that the binary file had" "$(in_file "$COMMIT" settings.ini 4)" "$repo" "${PUSH[@]}"
+echo "*.none -diff" >"$repo/.git/info/attributes"
+accepted "the same, with .git/info/attributes" "$repo" "${PUSH[@]}"
 finish
 
 start message
@@ -462,52 +384,74 @@ raw "" '\n'
 accepted "an empty message" "$repo" "${PUSH[@]}"
 finish
 
-# Git reads no .gitattributes from an empty folder, unless attr.tree names where they are.
-start attributes
-for attribute in -diff binary "diff=none -text"; do
-  pair "attributes-${attribute%%[ =]*}"
-  echo "* $attribute" | put "$repo" .gitattributes
-  notes nothing | put "$repo" known.txt
-  past "$repo"
-  publish main
-  must "$repo" config attr.tree HEAD
-  must "$repo" config diff.none.binary true
-  token
-  { notes nothing; notes "$TOKEN"; } | put "$repo" known.txt
-  with_token new.txt
-  places=$(in_file "$COMMIT" known.txt 8)$NL$(in_file "$COMMIT" new.txt 3)
-  refused "$attribute" "$places" "$repo" "${PUSH[@]}"
-  must "$repo" config --unset attr.tree
-  GC_ENV=(GIT_ATTR_SOURCE=HEAD)
-  refused "$attribute, with GIT_ATTR_SOURCE" "$places" "$repo" "${PUSH[@]}"
+# What the refusal says is done here to the letter. An editor takes the tokens out of each text it is given, and has git
+# stop at each commit of a rebase.
+start advice
+sed_path=$(command -v sed) || could_not_run "sed is not on PATH"
+printf '#!%s\nexec %q -i "s/ghp_[0-9A-Za-z]*/nothing/; s/^pick /edit /" "$@"\n' "$(gc_index .bash)/bash" "$sed_path" \
+  >"$WORK/editor"
+chmod +x "$WORK/editor"
+# follow WHAT KIND COMMAND: for a commit of that KIND, "the last commit" or "an older one", the last refusal names this
+# COMMAND. Once it has done its work, the push goes through.
+follow() {
+  local words
+  holds "$1" yes "with $3 if it is $2"
+  read -ra words <<<"$3"
+  GC_ENV=(EDITOR="$WORK/editor")
+  if [ "$2" = "the last commit" ]; then
+    "$WORK/editor" "$repo"/*.txt
+    must "$repo" add -A
+    must "$repo" "${words[@]:1}"
+  else
+    must "$repo" "${words[@]:1}"
+    while [ -d "$repo/.git/rebase-merge" ]; do
+      "$WORK/editor" "$repo"/*.txt
+      must "$repo" add -A
+      must "$repo" commit -q --amend
+      must "$repo" rebase --continue
+    done
+  fi
   GC_ENV=()
-done
-configuration=$(gc_index .broken.systemFile)
-if [ -z "$configuration" ]; then
-  bad "fcaddet has no git-checks to give another git"
-  CHECKS=1
-else
-  system_home=$(new_home system-file "$configuration")
-  GC_HOME=$system_home refused "-diff in /etc/gitattributes" "$places" "$repo" "${PUSH[@]}"
-fi
+  accepted "$1, after $3" "$repo" "${PUSH[@]}"
+}
+pair advice
+with_token one.txt
+FIRST=$COMMIT
+put "$repo" two.txt "Two."
+record
+refused "a first push" "$(in_file "$FIRST" one.txt 3)" "$repo" "${PUSH[@]}"
+follow "a first push" "an older one" "git rebase -i --root"
+with_token last.txt
+refused "the last commit" "$(in_file "$COMMIT" last.txt 3)" "$repo" "${PUSH[@]}"
+follow "the last commit" "the last commit" "git commit --amend"
+put "$repo" clean.txt "Clean."
+record
+with_token three.txt
+OLDEST=$COMMIT
+token
+put "$repo" four.txt "Four."
+record "docs: four$NL${NL}With $TOKEN."
+NEWEST=$COMMIT
+put "$repo" five.txt "Five."
+record
+refused "two older commits" "$(in_file "$OLDEST" three.txt 3)$NL$(in_message "$NEWEST" 3)" "$repo" "${PUSH[@]}"
+follow "two older commits" "an older one" "git rebase -i $(short "$OLDEST")^"
+# The oldest is the one that the others come from, whatever their dates say.
+dated() { GC_ENV=(GIT_COMMITTER_DATE="2026-06-$1T12:00:00Z"); "${@:2}"; GC_ENV=(); }
+dated 10 with_token parent.txt
+OLDEST=$COMMIT
+must "$repo" switch -q -c side
+dated 01 with_token child.txt
+NEWEST=$COMMIT
+must "$repo" switch -q main
+put "$repo" beside.txt "Beside."
+dated 20 record
+dated 21 must "$repo" merge -q --no-edit side
+refused "a commit with a later date than one that comes from it" \
+  "$(in_file "$OLDEST" parent.txt 3)$NL$(in_file "$NEWEST" child.txt 3)" "$repo" "${PUSH[@]}"
+follow "dates that go back" "an older one" "git rebase -i $(short "$OLDEST")^"
 finish
 
-# excepted WHAT PLACES PRINT [REST]: the push is refused for PLACES and REST while the fingerprint PRINT is not whole and
-# committed, then only for REST, or accepted without one.
-excepted() {
-  local what=$1 places=$2 print=$3 rest=${4:-}
-  refused "$what" "$places${rest:+$NL$rest}" "$repo" "${PUSH[@]}"
-  write "$repo" .gitleaksignore "$print"
-  refused "$what, the exception is not tracked" "$places${rest:+$NL$rest}" "$repo" "${PUSH[@]}"
-  must "$repo" add .gitleaksignore
-  refused "$what, the exception is only staged" "$places${rest:+$NL$rest}" "$repo" "${PUSH[@]}"
-  past "$repo"
-  if [ -n "$rest" ]; then
-    refused "$what, with the exception of one" "$rest" "$repo" "${PUSH[@]}"
-  else
-    accepted "$what, with its exception" "$repo" "${PUSH[@]}"
-  fi
-}
 start exceptions
 for format in sha1 sha256; do
   pair "exceptions-$format" --object-format="$format"
@@ -515,6 +459,7 @@ for format in sha1 sha256; do
   path=$'d\303\251p\303\264t/notes.txt:github-pat:3'
   place=$(in_file "$COMMIT" 'd\303\251p\303\264t/notes.txt' 3 github-pat $'d\303\251p\303\264t/notes.txt')
   printf '%s\n' "$path" "./$path" "${COMMIT:0:7}:$path" "${COMMIT:0:39}:$path" ":$path" "$COMMIT:$path:4" "x$COMMIT:$path" \
+    "$COMMIT" "$COMMIT:${path%3}" \
     | put "$repo" .gitleaksignore
   FIRST=$COMMIT
   record
@@ -527,6 +472,14 @@ token
 put "$repo" notes.txt "At https://packages.example/$TOKEN # gitleaks:allow"
 record
 accepted "the comment on its line" "$repo" "${PUSH[@]}"
+pair exceptions-one-file
+token
+FIRST=$TOKEN
+token
+{ notes "$FIRST"; notes "$TOKEN"; } | put "$repo" "notes #1.txt"
+record
+excepted "one of two in a file" "$(in_file "$COMMIT" "notes #1.txt" 3)" "$COMMIT:notes #1.txt:github-pat:3" \
+  "$(in_file "$COMMIT" "notes #1.txt" 8)"
 pair exceptions-one-of-two
 with_token one.txt
 place=$(in_file "$COMMIT" one.txt 3)
@@ -557,7 +510,7 @@ start skipped-names
 pair skipped-names
 names=(app.broker.yaml assets/logo.svg go.sum.txt node_modules/example/index.js package-lock.json yarn.lock)
 for mark in 7z br bz2 gz lz lz4 mz rar s2 sz tar xz zip zst zz; do names+=("notes.$mark" "NOTES.${mark^^}.txt" "d.$mark/notes.txt"); done
-places=()
+each=()
 for name in "${names[@]}"; do token; notes "$TOKEN" | put "$repo" "$name"; done
 for mark in MZ %PDF- %!PS '{\rtf' '!<arch>' BZh PK; do
   token
@@ -581,9 +534,9 @@ for path in go.sum module/go.sum; do
   printf 'github.com/example/%s v1.0.0 h1:%s\n' keyed "$(sum 32)" tokens "$(sum 32)" | put "$repo" "$path"
 done
 record
-for name in "${names[@]}"; do places+=("$(in_file "$COMMIT" "$name" 3)"); done
-places+=("$(in_file "$COMMIT" lock/package-lock.json 4 password-in-url)")
-refused "files that gitleaks does not read by itself, and go.sum" "$(printf '%s\n' "${places[@]}")" "$repo" "${PUSH[@]}"
+for name in "${names[@]}"; do each+=("$(in_file "$COMMIT" "$name" 3)"); done
+each+=("$(in_file "$COMMIT" lock/package-lock.json 4 password-in-url)")
+refused "files that gitleaks does not read by itself, and go.sum" "$(printf '%s\n' "${each[@]}")" "$repo" "${PUSH[@]}"
 pair go-sum
 printf 'github.com/example/%s v1.0.0 h1:%s\n' keyed "$(sum 32)" tokens "$(sum 32)" | put "$repo" go.sum
 record
@@ -602,8 +555,6 @@ record
 refused "a private key after it" "$(in_file "$COMMIT" server.pem 8 private-key)" "$repo" "${PUSH[@]}"
 finish
 
-# container COMMIT PATH [PRINTED]: a finding on the name alone.
-container() { in_file "$1" "$2" 0 pkcs12-file "${3:-$2}"; }
 start p12
 pair p12
 start_with
@@ -672,17 +623,46 @@ record "Merge one and two"
 refused "one that a branch of a merge of three has" "$(container "$(g "$repo" rev-parse one)" one.p12)" "$repo" "${PUSH[@]}"
 finish
 
-# The repository's own files about gitleaks change nothing, nor does the configuration in the environment.
-start own-config
-pair own-config
-configuration='[allowlist]
-paths = [".*"]'
-for file in .gitleaks.toml gitleaks.toml; do put "$repo" "$file" "$configuration"; done
-with_token notes.txt
-refused "committed" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
-GC_ENV=(GITLEAKS_CONFIG="$repo/.gitleaks.toml" GITLEAKS_CONFIG_TOML="$configuration")
-refused "in the environment" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
-GC_ENV=()
+# For each name, how the sentence says it and, when it is another, the fingerprint. The second holds the letters of the
+# name, and the exception is the one that is printed.
+start names
+declare -A shown=(
+  ['a space.txt']='a space.txt'
+  ['a b/a b.txt']='a b/a b.txt'
+  [' first.txt']=' first.txt'
+  ['a"quote.txt']='a"quote.txt'
+  ['back\slash.txt']='back\\slash.txt'
+  ['folder\/notes.txt']='folder\\/notes.txt'
+  ['-option.txt']='-option.txt'
+  ['b/notes.txt']='b/notes.txt'
+  [$'d\303\251p\303\264t/\303\251t\303\251.txt']='d\303\251p\303\264t/\303\251t\303\251.txt'
+  [$'line\nbreak.txt']='line\nbreak.txt'
+  [$'tab\tand \e[31mred.txt']='tab\tand \033[31mred.txt'
+  [$'not-utf-8-\377.txt']='not-utf-8-\377.txt'
+  [$'mark-\342\200\256.txt']='mark-\342\200\256.txt'
+)
+declare -A printed=(
+  [$'line\nbreak.txt']='line\nbreak.txt'
+  [$'tab\tand \e[31mred.txt']='tab\tand \x1b[31mred.txt'
+  [$'not-utf-8-\377.txt']=$'not-utf-8-\357\277\275.txt'
+  [$'mark-\342\200\256.txt']='mark-\u202e.txt'
+)
+pair names
+each=()
+for name in "${!shown[@]}"; do
+  with_token "$name"
+  each+=("$(in_file "$COMMIT" "${shown[$name]}" 3 github-pat "${printed[$name]:-$name}")")
+done
+random 900 | put "$repo" $'line\nbreak \377.p12'
+record
+each+=("$(container "$COMMIT" 'line\nbreak \377.p12' $'line\\nbreak \357\277\275.p12')")
+all=$(printf '%s\n' "${each[@]}")
+refused "a token in each" "$all" "$repo" "${PUSH[@]}"
+found=$(sed -n 's/^Fingerprint: \([0-9a-f]*\):.*/\1/p' "$OUT")
+if [ "$STATUS" != 0 ] && [ "$found" != "$(g "$repo" rev-list main)" ]; then bad "the commits are not in git's order"; fi
+sed 's/.* Fingerprint: //' <<<"$all" | put "$repo" .gitleaksignore
+past "$repo"
+accepted "with the exceptions as they are printed" "$repo" "${PUSH[@]}"
 finish
 
 # --- Which commits are read.
@@ -700,29 +680,32 @@ accepted "a token that another remote has" "$repo" push -q second main
 must "$repo" switch -q -c other
 with_token other.txt
 refused "a new one" "$(in_file "$COMMIT" other.txt 3)" "$repo" push -q second other
+must "$repo" push -q --no-verify second other
+remote=$WORK/remotes/known.git
+accepted "a token that only the second remote has, to the first" "$repo" push -q origin other
 finish
 
 start refs
 pair refs
 start_with
-places=()
+each=()
 for branch in one two; do
   must "$repo" switch -q -c "$branch" main
   with_token "$branch.txt"
-  places+=("$(in_file "$COMMIT" "$branch.txt" 3)")
+  each+=("$(in_file "$COMMIT" "$branch.txt" 3)")
 done
 must "$repo" switch -q main
-refused "all branches" "${places[0]}$NL${places[1]}" "$repo" push -q --all origin
-refused "one branch of two, by name" "${places[1]}" "$repo" push -q origin main two
+refused "all branches" "${each[0]}$NL${each[1]}" "$repo" push -q --all origin
+refused "one branch of two, by name" "${each[1]}" "$repo" push -q origin main two
 must "$repo" tag light one
 must "$repo" tag -a -m "docs: a tag" heavy two
 must "$repo" tag -a -m "docs: a tag of a tag" heavier heavy
 for tag in light heavy heavier; do
-  place=${places[1]}
-  if [ "$tag" = light ]; then place=${places[0]}; fi
+  place=${each[1]}
+  if [ "$tag" = light ]; then place=${each[0]}; fi
   refused "the tag $tag" "$place" "$repo" push -q origin "$tag"
 done
-refused "a commit by its name" "${places[0]}" "$repo" push -q origin "$(g "$repo" rev-parse one):refs/heads/one"
+refused "a commit by its name" "${each[0]}" "$repo" push -q origin "$(g "$repo" rev-parse one):refs/heads/one"
 # A tag may name a file: it has no commit to read.
 must "$repo" tag file main:README.md
 accepted "a tag of a file" "$repo" push -q origin file
@@ -730,127 +713,21 @@ accepted "a new branch on a commit that the remote has" "$repo" push -q origin m
 nothing_new "nothing new" "$repo" "${PUSH[@]}"
 accepted "a deletion" "$repo" push -q origin :third
 must "$repo" push -q --no-verify origin main:refs/heads/third
-refused "a deletion beside a token" "${places[0]}" "$repo" push -q origin :third one
+refused "a deletion beside a token" "${each[0]}" "$repo" push -q origin :third one
 must "$repo" worktree add -q "$WORK/repos/refs-linked" -b linked main
 token
 notes "$TOKEN" | put "$WORK/repos/refs-linked" linked.txt
 past "$WORK/repos/refs-linked"
 refused "from a linked worktree" "$(in_file "$(g "$repo" rev-parse linked)" linked.txt 3)" \
   "$WORK/repos/refs-linked" push -q origin linked
+for kind in heads tags; do
+  name=refs/$kind/$(g "$repo" rev-parse one)
+  must "$repo" update-ref "$name" main
+  refused "beside $name, which is another commit" "${each[0]}" "$repo" push -q origin one
+  must "$repo" update-ref -d "$name"
+done
 must "$WORK" clone -q --bare "$repo" "$WORK/repos/refs-bare.git"
-refused "from a bare repository" "${places[0]}" "$WORK/repos/refs-bare.git" push -q "$remote" one
-finish
-
-# --- What must not change the check. Each setting or variable, alone, with a token on a later line of a known file, in a
-# signed commit, and one in a commit without a parent.
-start settings
-printf '#!%s\necho nothing\n' "$(gc_index .bash)/bash" >"$WORK/nothing"
-# Signs with a word, and says two lines when git asks whether a signature is good.
-cat >"$WORK/sign" <<END
-#!$(gc_index .bash)/bash
-case " \$* " in
-  *" --verify "*) echo "gpg: Signature made today" >&2; echo "[GNUPG:] GOODSIG 0 Test Author" ;;
-  *) while read -r _; do :; done; echo "[GNUPG:] SIG_CREATED " >&2
-     printf '%s\n' "-----BEGIN PGP SIGNATURE-----" "" c2lnbmF0dXJl "-----END PGP SIGNATURE-----" ;;
-esac
-END
-chmod +x "$WORK/nothing" "$WORK/sign"
-pair settings
-ordinary() { for ((i = $1; i <= $2; i++)); do echo "Line $i, with nothing of interest in it."; done; }
-ordinary 1 40 | put "$repo" folder/known.txt
-past "$repo"
-publish main
-token
-{ echo "Another first line."; ordinary 2 19; echo "At https://packages.example/$TOKEN"; ordinary 21 40; } | put "$repo" folder/known.txt
-must "$repo" -c gpg.program="$WORK/sign" commit -q --no-verify -S -m "docs: signed"
-COMMIT=$(g "$repo" rev-parse HEAD)
-if ! g "$repo" cat-file commit HEAD | gc_grep "^gpgsig "; then could_not_run "the commit has no signature"; fi
-places=$(in_file "$COMMIT" folder/known.txt 20)
-must "$repo" switch -q --orphan fresh
-with_token notes.txt
-places+=$NL$(in_file "$COMMIT" notes.txt 3)
-must "$repo" config gpg.program "$WORK/sign"
-must "$repo" config diff.planted.command "$WORK/nothing"
-must "$repo" config diff.planted.textconv "$WORK/nothing"
-BOTH=(push -q origin main fresh)
-refused "no setting" "$places" "$repo" "${BOTH[@]}"
-for setting in color.ui=always color.diff=always format.pretty=oneline log.date=relative log.showRoot=false \
-  log.abbrevCommit=true diff.interHunkContext=50 diff.context=9 log.showSignature=true core.bigFileThreshold=10 \
-  diff.external="$WORK/nothing" diff.noprefix=true diff.mnemonicPrefix=true diff.srcPrefix=x/ diff.dstPrefix=x/ \
-  diff.renames=false diff.algorithm=patience diff.relative=true diff.orderFile="$WORK/nothing" diff.wordRegex=. \
-  core.quotePath=false core.abbrev=4 log.decorate=full log.follow=true log.diffMerges=off log.mailmap=false \
-  diff.statGraphWidth=1 core.commentChar=+ i18n.logOutputEncoding=ISO-8859-1 color.diff.new=red; do
-  must "$repo" config "${setting%%=*}" "${setting#*=}"
-  refused "$setting" "$places" "$repo" "${BOTH[@]}"
-  must "$repo" config --unset "${setting%%=*}"
-  refused "git -c $setting" "$places" "$repo" -c "$setting" "${BOTH[@]}"
-done
-# With one of these two, gitleaks would name no commit. The check would still find which one it is, by reading the
-# commits again by halves: the same answer, but in many more calls of git when the push is large.
-configuration=$(gc_index .broken.git)
-if [ -z "$configuration" ]; then
-  bad "fcaddet has no git-checks whose calls of git are counted"
-  CHECKS=1
-else
-  counting_home=$(new_home settings-calls "$configuration")
-  calls=""
-  for setting in git-checks-test.marker=nothing log.date=relative format.pretty=oneline; do
-    : >"$WORK/calls"
-    GC_ENV=(GIT_CHECKS_TEST_FAIL=0 GIT_CHECKS_TEST_CALLS="$WORK/calls")
-    must "$repo" config "${setting%%=*}" "${setting#*=}"
-    GC_HOME=$counting_home refused "$setting, calls counted" "$places" "$repo" "${BOTH[@]}"
-    must "$repo" config --unset "${setting%%=*}"
-    GC_ENV=()
-    count=$(wc -l <"$WORK/calls")
-    if [ "$count" -lt 5 ]; then bad "$setting: the check made $count calls of git, which is not believable"; fi
-    if [ "$count" != "${calls:=$count}" ]; then bad "$setting: the check makes $count calls of git, not $calls"; fi
-  done
-fi
-for attribute in -diff diff=planted; do
-  echo "* $attribute" >"$WORK/attributes"
-  must "$repo" config core.attributesFile "$WORK/attributes"
-  refused "$attribute in core.attributesFile" "$places" "$repo" "${BOTH[@]}"
-  must "$repo" config --unset core.attributesFile
-  cp "$WORK/attributes" "$repo/.git/info/attributes" || could_not_run "cannot write .git/info/attributes"
-  refused "$attribute in .git/info/attributes" "$places" "$repo" "${BOTH[@]}"
-  rm "$repo/.git/info/attributes"
-done
-for variable in GIT_DIFF_OPTS=-u9 GIT_EXTERNAL_DIFF="$WORK/nothing" GIT_LITERAL_PATHSPECS=1 \
-  GIT_PAGER="$WORK/nothing" GIT_REDIRECT_STDERR="$WORK/nothing" PYTHONHOME=/nowhere; do
-  GC_ENV=("$variable")
-  refused "${variable%%=*}" "$places" "$repo" "${BOTH[@]}"
-done
-# At such a push, git prints its own traces, or its last line in French, and it puts itself first on the PATH of the hook.
-# So the program is started without it.
-mkdir "$WORK/another"
-cp "$WORK/nothing" "$WORK/another/git" || could_not_run "cannot make another git"
-for variable in GIT_TRACE=1 GIT_TRACE_SETUP=1 GIT_TRACE2=1 GIT_TRACE2_EVENT=1 LC_ALL=fr_FR.UTF-8 LC_ALL=POSIX \
-  PATH="$WORK/another"; do
-  GC_ENV=("$variable")
-  by_hand refs/heads/main refs/heads/fresh
-  refusal "$variable" "$places"
-done
-GC_ENV=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.bigFileThreshold GIT_CONFIG_VALUE_0=10 GIT_CONFIG_KEY_1=color.ui
-  GIT_CONFIG_VALUE_1=always GIT_CONFIG_KEY_2=core.bigFileThreshold GIT_CONFIG_VALUE_2=10)
-refused "GIT_CONFIG_COUNT" "$places" "$repo" "${BOTH[@]}"
-GC_ENV=()
-# git replace shows another commit, and the remote receives the real one.
-must "$repo" replace "$COMMIT" "$(g "$repo" rev-parse origin/main)"
-refused "a replaced commit" "$places" "$repo" "${BOTH[@]}"
-must "$repo" replace -d "$COMMIT"
-must "$repo" replace "$COMMIT:notes.txt" "$(g "$repo" rev-parse origin/main:folder/known.txt)"
-refused "a replaced content" "$places" "$repo" "${BOTH[@]}"
-finish
-
-start large
-pair large
-random 20000000 | put "$repo" large.bin
-record
-before=$(now)
-accepted "20 MB" "$repo" "${PUSH[@]}"
-took=$(($(now) - before))
-echo "    a push of a binary file of 20 MB takes $took ms"
-if [ "$took" -gt 10000 ]; then bad "it takes $took ms, more than 10 seconds"; fi
+refused "from a bare repository" "${each[0]}" "$WORK/repos/refs-bare.git" push -q "$remote" one
 finish
 
 # The repository's own hook receives the list that git gives, also when the push is refused.
@@ -882,240 +759,6 @@ for where in .git/hooks own-hooks; do
 done
 finish
 
-# --- Whether all is read. The check compares how much gitleaks reads with how much git says the commits add. Each of
-# these kinds of change is a commit, and only the last one has a token: no kind may make the two differ.
-start counted
-pair counted
-text() { must "$repo" add -A; past "$repo" "docs: $1"; }
-printf 'a\nb\nc\n' | put "$repo" a.txt
-printf 'echo\n' | put "$repo" x.sh
-text "the first"
-printf 'a\nb\nc' | write "$repo" a.txt
-text "the last line break taken out"
-printf 'a\nb\nc\nd' | write "$repo" a.txt
-text "a line after it"
-printf 'a\nb\nc\nd\n' | write "$repo" a.txt
-text "a last line break added"
-printf 'one line' | write "$repo" n.txt
-text "a file without a line break"
-printf 'a\r\nb\r\n' | write "$repo" crlf.txt
-printf 'a\rb\rc' | write "$repo" cr.txt
-printf '\r\r\n\r' | write "$repo" cr-and-crlf.txt
-text "carriage returns"
-write "$repo" empty </dev/null
-printf '\n' | write "$repo" one-break
-printf '\n\n\n' | write "$repo" breaks
-text "nothing, and nothing but line breaks"
-chmod +x "$repo/x.sh"
-text "a change of mode alone"
-random 5000 | write "$repo" b.bin
-{ head -c 9000 /dev/zero | tr '\0' x; printf '\0y\n\0\0\n'; } | write "$repo" late-nul
-printf 'text\n' | iconv -t UTF-16 | write "$repo" utf-16 || could_not_run "iconv failed"
-printf '\351\377\n' | write "$repo" latin-1
-text "binary files, and one that git takes for a text"
-must "$repo" mv a.txt moved.txt
-text "a file moved"
-must "$repo" mv moved.txt again.txt
-printf 'a\nb\nc\nD\n' | write "$repo" again.txt
-text "a file moved and changed"
-printf 'example.org/x v1.0.0 h1:abc=\n' | write "$repo" go.sum
-text "go.sum, which the rules leave out"
-cat >"$repo/marks.txt" <<'END'
-++ b/x
--- a/x
-+++ c
---- d
-@@ -1 +1 @@
-diff --git a/x b/x
-commit 0123456789012345678901234567890123456789
-Author: Nobody <nobody@example.org>
-\ No newline at end of file
-> x
-< y
-5	0	z
-END
-text "lines that look like those of a patch"
-printf -- '-- a/x\n\\ No newline at end of file' | write "$repo" marks.txt
-text "such lines deleted, and one left without a line break"
-write "$repo" "a space" "x"
-write "$repo" 'a"quote' "y"
-printf 'z' | write "$repo" $'odd\377'
-printf 'x' | write "$repo" $'tab\t'
-text "odd names"
-ln -s a/b/c "$repo/link"
-text "a link"
-rm "$repo/link"
-printf 'a/b/c' | write "$repo" link
-text "a link becomes a file with its text"
-must "$repo" rm -q crlf.txt
-text "a file deleted"
-# Without context, as gitleaks asks for it, git may show the same change with other lines: here it takes another one of the
-# empty lines for the old one.
-many() { for ((i = 1; i <= 200; i++)); do echo "Line $i."; if [ $((i % 10)) = 0 ]; then echo; fi; done; }
-{ printf '\n\n'; many; } | write "$repo" many.txt
-text "a file with many empty lines"
-{ printf 'new %s\n' 0 1 2 3; echo; printf 'new %s\n' 5 6 7; many; } | write "$repo" many.txt
-text "a change that git shows in two ways"
-for context in 0 3; do
-  must "$repo" show --format= "-U$context" --output="$WORK/context-$context" HEAD
-  grep '^+' "$WORK/context-$context" | wc -l >"$WORK/lines-$context"
-done
-if cmp -s "$WORK/lines-0" "$WORK/lines-3"; then could_not_run "git shows this change in one way only"; fi
-past_empty() { must "$repo" commit -q --no-verify --allow-empty -m "docs: nothing"; }
-past_empty
-must "$repo" update-index --add --cacheinfo "160000,$(g "$repo" rev-parse HEAD),submodule"
-past "$repo" "docs: a submodule"
-with_token notes.txt
-refused "all kinds of change" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
-# With this file, git shows a binary file as a text.
-echo "*.none -diff" >"$repo/.git/info/attributes"
-refused "the same, with .git/info/attributes" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
-notes nothing | put "$repo" notes.txt
-must "$repo" commit -q --amend --no-verify -m "docs: clean"
-by_hand refs/heads/main
-if [ "$STATUS" != 0 ] || [ -s "$OUT" ]; then said; bad "without the token, with .git/info/attributes: status $STATUS"; fi
-rm "$repo/.git/info/attributes"
-accepted "without the token" "$repo" "${PUSH[@]}"
-finish
-
-# For each name, how the sentence says it and, when it is another, the fingerprint. The second holds the letters of the
-# name, and the exception is the one that is printed.
-start names
-declare -A shown=(
-  ['a space.txt']='a space.txt'
-  ['a b/a b.txt']='a b/a b.txt'
-  [' first.txt']=' first.txt'
-  ['a"quote.txt']='a"quote.txt'
-  ['back\slash.txt']='back\\slash.txt'
-  ['folder\/notes.txt']='folder\\/notes.txt'
-  ['-option.txt']='-option.txt'
-  ['b/notes.txt']='b/notes.txt'
-  [$'d\303\251p\303\264t/\303\251t\303\251.txt']='d\303\251p\303\264t/\303\251t\303\251.txt'
-  [$'line\nbreak.txt']='line\nbreak.txt'
-  [$'tab\tand \e[31mred.txt']='tab\tand \033[31mred.txt'
-  [$'not-utf-8-\377.txt']='not-utf-8-\377.txt'
-  [$'mark-\342\200\256.txt']='mark-\342\200\256.txt'
-)
-declare -A printed=(
-  [$'line\nbreak.txt']='line\nbreak.txt'
-  [$'tab\tand \e[31mred.txt']='tab\tand \x1b[31mred.txt'
-  [$'not-utf-8-\377.txt']=$'not-utf-8-\357\277\275.txt'
-  [$'mark-\342\200\256.txt']='mark-\u202e.txt'
-)
-pair names
-places=()
-for name in "${!shown[@]}"; do
-  with_token "$name"
-  places+=("$(in_file "$COMMIT" "${shown[$name]}" 3 github-pat "${printed[$name]:-$name}")")
-done
-random 900 | put "$repo" $'line\nbreak \377.p12'
-record
-places+=("$(container "$COMMIT" 'line\nbreak \377.p12' $'line\\nbreak \357\277\275.p12')")
-all=$(printf '%s\n' "${places[@]}")
-refused "a token in each" "$all" "$repo" "${PUSH[@]}"
-found=$(sed -n 's/^Fingerprint: \([0-9a-f]*\):.*/\1/p' "$OUT")
-if [ "$STATUS" != 0 ] && [ "$found" != "$(g "$repo" rev-list main)" ]; then bad "the commits are not in git's order"; fi
-sed 's/.* Fingerprint: //' <<<"$all" | put "$repo" .gitleaksignore
-past "$repo"
-accepted "with the exceptions as they are printed" "$repo" "${PUSH[@]}"
-finish
-
-# gitleaks drops a file whose name ends in a backslash, and says nothing.
-start unread
-pair unread
-start_with
-for number in 1 2 3; do put "$repo" "$number.txt" "Number $number."; past "$repo"; done
-token
-notes "$TOKEN" | put "$repo" 'end\'
-put "$repo" other.txt "Other."
-record
-DROPPED=$COMMIT
-cannot "the newest commit" "$(unread "$DROPPED" 'end\\')" "$repo" "${PUSH[@]}"
-for number in 4 5 6; do put "$repo" "$number.txt" "Number $number."; past "$repo"; done
-cannot "one in the middle" "$(unread "$DROPPED" 'end\\')" "$repo" "${PUSH[@]}"
-put "$repo" 'last\' "The last one."
-record
-cannot "a newer one beside it, which comes first" "$(unread "$COMMIT" 'last\\')" "$repo" "${PUSH[@]}"
-pair unread-two
-start_with
-for name in 'one\' 'two\'; do notes nothing | put "$repo" "$name"; done
-record
-cannot "two such files in one commit" "$(unread "$COMMIT" 'one\\')" "$repo" "${PUSH[@]}"
-pair unread-three
-three
-notes "$TOKEN" | put "$repo" 'end\'
-record "Merge one and two"
-cannot "in a merge of three" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
-pair unread-merge
-conflicting 'end\'
-typed nothing | put "$repo" 'end\'
-record "Merge other"
-cannot "in a merge with a conflict" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
-finish
-
-# gitleaks reads these commits whole, and does not know which commit it is in: in a merge, after the word "commit" in the
-# path or the subject that git names in its line about a conflict; and where it does not know the date.
-start odd-commits
-pair odd-conflict
-conflicting scripts/test-commit.sh
-typed nothing | put "$repo" scripts/test-commit.sh
-record "Merge other"
-accepted "a conflict in a file named after a commit" "$repo" "${PUSH[@]}"
-must "$repo" switch -q -c again other~1
-pair odd-conflict-token
-conflicting scripts/test-commit.sh
-token
-typed "$TOKEN" | put "$repo" scripts/test-commit.sh
-token
-notes "$TOKEN" | put "$repo" zz.txt
-record "Merge other"
-refused "the same, with a token in it and one after it" \
-  "$(in_file "$COMMIT" scripts/test-commit.sh 3 github-pat b/scripts/test-commit.sh)$NL$(in_file "$COMMIT" zz.txt 3)" \
-  "$repo" "${PUSH[@]}"
-pair odd-conflict-subject
-conflicting notes.txt "fix: the commit hooks"
-must "$repo" merge --abort
-must "$repo" rm -q notes.txt
-past "$repo"
-publish main
-status=0
-g "$repo" merge other >"$WORK/merge.log" 2>&1 || status=$?
-[ "$status" = 1 ] || could_not_run "the merge has no conflict (status $status)"
-must "$repo" rm -q notes.txt
-with_token zz.txt
-refused "a file deleted on one side, changed on the other by a commit that says commit" "$(in_file "$COMMIT" zz.txt 3)" \
-  "$repo" "${PUSH[@]}"
-pair odd-dates
-start_with
-places=()
-for date in "1297247749 +051800" "999999999999 +0000" "-5 +0000"; do
-  token
-  notes "$TOKEN" | put "$repo" "date-${#places[@]}.txt"
-  tree=$(g "$repo" write-tree)
-  parent=$(g "$repo" rev-parse HEAD)
-  printf 'tree %s\nparent %s\nauthor T <t@example.org> %s\ncommitter T <t@example.org> %s\n\ndocs: x\n' \
-    "$tree" "$parent" "$date" "$date" >"$WORK/commit"
-  COMMIT=$(g "$repo" hash-object -t commit -w --literally --stdin <"$WORK/commit")
-  must "$repo" update-ref refs/heads/main "$COMMIT"
-  places+=("$(in_file "$COMMIT" "date-${#places[@]}.txt" 3)")
-done
-refused "odd dates" "$(printf '%s\n' "${places[@]}")" "$repo" "${PUSH[@]}"
-finish
-
-# gitleaks looks at the address of origin, to make links, and logs an error for one that it cannot read.
-start odd-remote
-pair odd-remote
-for address in me@example.org:a/b.git https://example.org/%zz 'host:a b'; do
-  must "$repo" remote set-url origin "$address"
-  put "$repo" README.md "With $address."
-  record
-  accepted "$address" "$repo" push -q "$remote" main
-  must "$repo" update-ref refs/remotes/origin/main "$COMMIT"
-done
-with_token notes.txt
-refused "with a token" "$(in_file "$COMMIT" notes.txt 3)" "$repo" push -q "$remote" main
-finish
-
 # The content of a submodule is in its own repository, which has its own push.
 start submodule
 inner=$(new_repo submodule-inner)
@@ -1132,51 +775,6 @@ for setting in short log diff; do
   with_token notes.txt
   refused "diff.submodule=$setting, a token beside its end" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
 done
-finish
-
-# --- Many, and other kinds of repositories and pushes.
-# The names of the commits are, in all, longer than one argument of a command may be, 131,072 bytes: gitleaks takes all
-# the options of git log as one.
-start many-commits
-pair many-commits
-start_with
-[ "$(getconf PAGE_SIZE)" = 4096 ] || could_not_run "an argument may have another length on this machine"
-COUNT=3300
-[ $((COUNT * 41)) -gt 131072 ] || could_not_run "$COUNT names fit in one argument"
-token
-FIRST=$TOKEN
-token
-{
-  for ((i = 1; i <= COUNT; i++)); do
-    text="Line $i."
-    message="docs: $i"
-    if [ "$i" = 5 ]; then text="At https://packages.example/$FIRST"; fi
-    if [ "$i" = $((COUNT - 5)) ]; then message="docs: $TOKEN"; fi
-    printf 'commit refs/heads/main\nmark :%d\ncommitter Test Author <author@example.org> %d +0000\ndata %d\n%s\n' \
-      "$i" "$((1700000000 + i))" "${#message}" "$message"
-    if [ "$i" = 1 ]; then echo "from refs/heads/main^0"; fi
-    printf 'M 100644 inline file-%d\ndata %d\n%s\n' "$((i % 50))" "${#text}" "$text"
-  done
-} >"$WORK/import"
-g "$repo" fast-import --quiet --export-marks="$WORK/marks" <"$WORK/import" || could_not_run "git fast-import failed"
-marked() { sed -n "s/^:$1 //p" "$WORK/marks"; }
-places=$(in_file "$(marked 5)" file-5 1)$NL$(in_message "$(marked $((COUNT - 5)))" 1)
-before=$(now)
-refused "$COUNT commits" "$places" "$repo" "${PUSH[@]}"
-echo "    the check of $COUNT commits takes $(($(now) - before)) ms"
-finish
-
-start many-references
-pair many-references
-start_with
-with_token notes.txt
-must "$repo" update-ref refs/heads/with-token "$COMMIT"
-must "$repo" reset -q --hard HEAD~1
-for ((i = 1; i <= 400; i++)); do echo "create refs/heads/branch-$i HEAD"; done >"$WORK/references"
-g "$repo" update-ref --stdin <"$WORK/references" || could_not_run "git cannot make 400 branches"
-refused "400 branches, one with a token" "$(in_file "$COMMIT" notes.txt 3)" "$repo" push -q --all origin
-must "$repo" branch -q -D with-token
-accepted "400 branches" "$repo" push -q --all origin
 finish
 
 start clones
@@ -1197,10 +795,12 @@ for kind in shallow partial; do
   must "$repo" commit -q --amend --no-verify -m "docs: clean"
   accepted "$kind, clean" "$repo" push -q origin "from-$kind"
 done
-for option in --ref-format=reftable; do
-  pair "clones${option##*=}" "$option"
+for option in --ref-format=reftable --object-format=sha256; do
+  pair "clones-${option##*=}" "$option"
   with_token notes.txt
   refused "${option##*=}" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
+  publish main main:refs/heads/gone
+  accepted "${option##*=}, a deletion" "$repo" push -q origin :gone
 done
 finish
 
@@ -1282,89 +882,6 @@ else
 fi
 finish
 
-# --- A tool that fails. What each stand-in of scripts/test-git-checks.nix makes the check say, of a clean commit with one
-# file. In its place, COMMIT stands for "Commit" and the short name.
-declare -A REASONS=(
-  [missing]="gitleaks cannot be started"
-  [errorStatus]="gitleaks failed, with status 1"
-  [otherStatus]="gitleaks failed, with status 3"
-  [errorLine]="gitleaks reports an error"
-  [fatalLine]="gitleaks reports an error"
-  [noReport]="gitleaks gives no report that can be read"
-  [cutReport]="gitleaks gives no report that can be read"
-  [emptyReport]="gitleaks' status and its report do not say the same"
-  [silentFinding]="gitleaks' status and its report do not say the same"
-  [noCount]="gitleaks does not say how much it read"
-  [sawNothing]="COMMIT, gitleaks does not read all that it adds"
-  [skippedFile]="COMMIT, gitleaks does not read all that it adds"
-  [hiddenLines]="git does not show all the lines that the commits add"
-  [emptyLog]="COMMIT, gitleaks does not read all that it adds"
-  [otherNames]="git lists the commits in a form that the check does not know"
-  [otherFiles]="git lists the files of the commits in a form that the check does not know"
-  [cutContent]="git stopped in the middle of a commit"
-  [cutLog]="COMMIT, gitleaks does not read all that it adds"
-)
-start broken
-pair broken
-notes nothing | put "$repo" notes.txt
-record
-for variant in "${!REASONS[@]}"; do
-  configuration=$(gc_index ".broken.$variant")
-  if [ -z "$configuration" ]; then bad "$variant: fcaddet has no git-checks to break"; CHECKS=1; continue; fi
-  variant_home=$(new_home "broken-$variant" "$configuration")
-  name=$(short "$COMMIT")
-  GC_HOME=$variant_home cannot "$variant" "${REASONS[$variant]/COMMIT/Commit $name}" "$repo" "${PUSH[@]}"
-done
-accepted "with the real tools" "$repo" "${PUSH[@]}"
-finish
-
-# Each call of git that the check makes, one after the other, ends with a status that says it failed, after its work.
-# gitleaks makes two of them itself, as git -C, and says nothing of that status: the push then goes through, and rightly,
-# as the number of bytes shows that all was read. The case broken has a git that stops before the end, cutLog.
-start git-fails
-configuration=$(gc_index .broken.git)
-if [ -z "$configuration" ]; then
-  bad "fcaddet has no git-checks to break"
-  CHECKS=1
-else
-  git_home=$(new_home broken-git "$configuration")
-  pair git-fails
-  three
-  with_token typed.txt
-  put "$repo" .gitleaksignore "$COMMIT:typed.txt:github-pat:3"
-  record
-  for ((call = 1; call <= 40; call++)); do
-    : >"$WORK/calls"
-    GC_ENV=(GIT_CHECKS_TEST_FAIL="$call" GIT_CHECKS_TEST_CALLS="$WORK/calls")
-    GC_HOME=$git_home attempt "$repo" "${PUSH[@]}"
-    GC_ENV=()
-    if [ "$(wc -l <"$WORK/calls")" -lt "$call" ]; then break; fi
-    name=$(sed -n "${call}p" "$WORK/calls")
-    if [ "$name" = -C ]; then
-      if [ "$STATUS" != 0 ] || [ "$RECEIVED" = no ]; then said; bad "call $call, which gitleaks makes: the push is refused"; fi
-    else
-      cannot_said "call $call of git" "git $name failed, with status 128"
-    fi
-    undo
-  done
-  echo "    the hook made $((call - 1)) calls of git"
-  if [ "$call" -lt 8 ] || [ "$call" -gt 40 ]; then bad "the hook made $((call - 1)) calls of git, which is not believable"; fi
-  if [ "$STATUS" != 0 ] || [ "$RECEIVED" = no ]; then said; bad "with no failed call, the push does not go through"; fi
-  # Contents that are gone or damaged.
-  for damage in gone damaged; do
-    pair "git-fails-$damage"
-    notes nothing | put "$repo" notes.txt
-    record
-    name=$(g "$repo" rev-parse HEAD:notes.txt)
-    object=$repo/.git/objects/${name:0:2}/${name:2}
-    chmod u+w "$object" || could_not_run "the content is not where it should be"
-    if [ "$damage" = gone ]; then rm "$object"; else echo damaged >"$object"; fi
-    by_hand refs/heads/main
-    cannot_said "a content that is $damage" "gitleaks reports an error"
-  done
-fi
-finish
-
 # --- The command for a history: one line for each finding, with nothing taken out by .gitleaksignore.
 # read_history WHAT LINES ARGUMENT...: it prints exactly these LINES, in any order.
 read_history() {
@@ -1406,7 +923,6 @@ else
   cannot_history() {
     direct "$repo" history "${@:3}" </dev/null
     cannot_said "$1" "$2"
-    if [ "$STATUS" != 2 ]; then bad "$1: status $STATUS, not 2"; fi
   }
   cannot_history "no revision" "git-checks history was not told which commits to read"
   cannot_history "an argument with a space" "git-checks history takes no argument with a space" --all "--since=1 day ago"
@@ -1430,12 +946,5 @@ else
 fi
 finish
 
-# Every folder that the checks made is gone.
-start nothing-left
-CHECKS=1
-left=$(find "$WORK/hooks-tmp" -mindepth 1 | wc -l)
-if [ "$left" -gt 0 ]; then bad "the hook left $left files in its temporary folder"; fi
-if [ -z "$PROGRAM" ]; then bad "fcaddet declares no hook"; fi
-finish
-
+nothing_left
 gc_end "git refuses a secret at push, in the files and in the messages"

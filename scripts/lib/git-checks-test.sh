@@ -266,7 +266,7 @@ hook_setup() {
   PROGRAM=${PROGRAM%% *}
   [ -z "$PROGRAM" ] || [ -x "$PROGRAM" ] || could_not_run "the program of the hook is not there: $PROGRAM"
 }
-start() { CASE=$1 CHECKS=0 BAD=no VALUES=(); }
+start() { CASE=$1 CHECKS=0 BAD=no DIRECT=no VALUES=(); }
 bad() { BAD=yes; wrong "$CASE" "$1"; }
 finish() {
   [ "$CHECKS" -gt 0 ] || could_not_run "the case $CASE checks nothing"
@@ -317,6 +317,9 @@ cannot_said() {
   if [[ $(<"$OUT") == "COULD NOT RUN: "$2.$NL$FAULT ]]; then expected=yes; fi
   if [ "$STATUS" -eq 0 ]; then
     bad "$1: it is accepted"
+  elif [ "$DIRECT" = yes ] && [ "$STATUS" != 2 ]; then
+    said
+    bad "$1: the program ends with status $STATUS, not 2"
   elif [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then
     bad "$1: $GC_WHY"
   elif [ "$expected" = no ]; then
@@ -327,8 +330,9 @@ cannot_said() {
   fi
 }
 # direct FOLDER ARGUMENT...: the program of the hook, started in that folder with the standard input of direct and
-# GC_ENV. Sets STATUS and OUT.
+# GC_ENV. Sets STATUS and OUT, and DIRECT, as STATUS is then the program's own and not that of git: 1 when it refuses, 2
+# when it could not run.
 direct() {
-  CHECKS=$((CHECKS + 1)) STATUS=0
+  CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes
   env -i -C "$1" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "${GC_ENV[@]}" "$PROGRAM" "${@:2}" >"$OUT" 2>&1 || STATUS=$?
 }

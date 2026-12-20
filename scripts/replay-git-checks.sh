@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # Read again every commit that the user made since 1 January 2026, on any branch, in every repository below ROOT, as the
-# check at push does (git-checks history), to find its false alarms. Linked worktrees are left out: their commits are in
-# their repository.
+# check at push does (git-checks history), to find its false alarms. A repository is each folder that holds what git keeps
+# there, whatever its name is: also a bare one, and that of a submodule, even one taken out since. A linked worktree is
+# read with its repository, and named as not read when that one is not below ROOT.
 # It prints how much it read, and each possible secret by its repository, commit, path, rule and line, never its value:
 # that may be a real one, so do not look at it in a way that shows it.
 # PASS when nothing is found beyond the false alarms known (KNOWN below), FAIL when something is. COULD NOT RUN when
-# there is no repository or no such commit, when a repository cannot be read, or when a token planted in a new
+# there is no repository or no such commit, when a repository is not read, or when a token planted in a new
 # repository is not found first. git-checks itself compares, for all the commits, how much gitleaks reads with how much
 # git says they add: a difference is a repository that cannot be read.
-# It changes nothing in the repositories, not even a date, and fetches nothing. To show a merge, git writes objects, and
-# gives a new date to the file of one that it has already. So git never runs in a repository: it reads a copy of its git
-# folder, in a folder that only the user can open, and the copy is removed as soon as it is read. Where a part of it, such as
-# the objects, is in another repository, git would reach that one, so such a repository is not read.
+# It changes nothing in the repositories, and fetches nothing. Of the dates of a file, that of its content and that of its
+# other properties stay as they are; the date of the last read is not looked at, and may change, as with any copy. To show a
+# merge, git writes objects, and gives a new date to the file of one that it has already. So git never runs in a
+# repository: it reads a copy of its git folder, in a folder that only the user can open, and the copy is removed as soon as
+# it is read. Where a part of it, such as the objects, is in another repository, git would reach that one, so such a
+# repository is not read.
 # It uses the program and the git of this repository's working tree, with the user's own git configuration.
+# Tested by scripts/test-git-checks-replay.sh.
 # Usage: replay-git-checks.sh ROOT. It keeps several processors busy for a minute or so.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
@@ -40,46 +44,67 @@ PROGRAM=$WORK/checks/bin/git-checks
 for name in $(compgen -e GIT_ || true); do unset "$name"; done
 export GIT_NO_LAZY_FETCH=1
 
-# listing FOLDER: the name, kind, size, dates (of the content and of the rest) and mode of all that is in it.
+# listing FOLDER: the name, kind, size, dates (of the content and of the other properties) and mode of all that is in it.
 listing() { find "$1" -printf '%P %y %s %T@ %C@ %m %l\0' | sort -z; }
 
-# find_repositories ROOT: sets FOLDERS to the git folders of the repositories below it, a bare one only when its name ends
-# in .git, and NAMES to what each is called. Adds to UNREADABLE what cannot be read.
+# find_repositories ROOT: sets FOLDERS to the git folders of the repositories below it, and NAMES to what each is called: those
+# that a .git is or names, and each other folder that holds HEAD, objects and refs, whatever its name is. Adds to UNREADABLE
+# what cannot be read.
 find_repositories() {
-  local found path name folder line status=0
-  declare -A seen=()
+  local found path folder line status=0
+  local -A seen=() linked=()
   FOLDERS=() NAMES=()
-  find "$1" -name .git -prune -print0 -o -type d -name '*.git' -print0 >"$WORK/found" 2>"$WORK/find.log" || status=$?
+  find "$1" \( -name .git -o -name HEAD \) -print0 >"$WORK/found" 2>"$WORK/find.log" || status=$?
   if [ "$status" != 0 ]; then UNREADABLE+=("folders that find cannot read, $(wc -l <"$WORK/find.log") of them"); fi
   mapfile -d '' -t found <"$WORK/found"
   for path in "${found[@]}"; do
-    name=${path#"$1"}
-    name=${name#/}
+    if [ "${path##*/}" != .git ]; then continue; fi
     folder=$path
-    if [ "${path##*/}" != .git ]; then
-      # A folder may be called x.git and be no repository.
-      if [ ! -e "$path/HEAD" ] && [ ! -e "$path/objects" ]; then continue; fi
-    else
-      name=${name%.git}
-      name=${name%/}
-      if [ -f "$path" ]; then
-        # Of a submodule or a linked worktree: the file says where the folder is.
-        line=""
-        IFS= read -r line <"$path" || true
-        folder=${line#gitdir: }
-        if [ "${folder#/}" = "$folder" ]; then folder=${path%/.git}/$folder; fi
-        if [ -f "$folder/commondir" ]; then continue; fi
+    if [ -f "$path" ]; then
+      # Of a submodule or a linked worktree: the file says where the folder is.
+      line=""
+      IFS= read -r line <"$path" || true
+      folder=${line#gitdir: }
+      if [ "${folder#/}" = "$folder" ]; then folder=${path%/.git}/$folder; fi
+      if [ -f "$folder/commondir" ]; then
+        linked[$path]=$folder
+        continue
       fi
     fi
-    name=${name:-.}
-    if ! folder=$(cd "$folder" 2>/dev/null && pwd -P); then
-      UNREADABLE+=("$name: its git folder cannot be opened")
-      continue
-    fi
-    if [ -n "${seen[$folder]+set}" ]; then continue; fi
-    seen[$folder]=yes
-    FOLDERS+=("$folder") NAMES+=("$name")
+    add_repository "$(called "$1" "${path%.git}")" "$folder"
   done
+  # What is left has a git folder and nothing that names it: a bare repository, or a submodule that was taken out.
+  for path in "${found[@]}"; do
+    folder=${path%/HEAD}
+    if [ "$folder" != "$path" ] && [ -e "$folder/objects" ] && [ -e "$folder/refs" ]; then
+      add_repository "$(called "$1" "$folder")" "$folder"
+    fi
+  done
+  for path in "${!linked[@]}"; do
+    folder=${linked[$path]}
+    line=$(<"$folder/commondir")
+    if [ "${line#/}" = "$line" ]; then line=$folder/$line; fi
+    if ! folder=$(cd "$line" 2>/dev/null && pwd -P) || [ -z "${seen[$folder]+set}" ]; then
+      UNREADABLE+=("$(called "$1" "${path%.git}"): a linked worktree, whose repository is not below this folder")
+    fi
+  done
+}
+# called ROOT PATH: the name of what is at that path, below ROOT.
+called() {
+  local name=${2#"$1"}
+  name=${name#/}
+  name=${name%/}
+  echo "${name:-.}"
+}
+# add_repository NAME FOLDER: for find_repositories, the repository with that git folder, once.
+add_repository() {
+  local folder
+  if ! folder=$(cd "$2" 2>/dev/null && pwd -P); then
+    UNREADABLE+=("$1: its git folder cannot be opened")
+  elif [ -z "${seen[$folder]+set}" ]; then
+    seen[$folder]=yes
+    FOLDERS+=("$folder") NAMES+=("$1")
+  fi
 }
 # copy_folder FOLDER RESULT: copies a git folder to RESULT.copy, as it was at one moment, and its listing to
 # RESULT.before. Where the file system can, the copy shares the contents and costs nothing.
@@ -176,7 +201,7 @@ replay() {
   done
 }
 
-# First the same with made-up repositories, whose files must not change, not even their dates. They are made with no
+# First the same with made-up repositories, whose files must not change, nor the two dates of listing. They are made with no
 # configuration of the user, so that no hook stands in the way.
 # plant REPOSITORY AUTHOR ARGUMENT...: that git command there.
 plant() {
@@ -219,19 +244,31 @@ plant mine "$ME" switch -q main
 planted=$("$GIT" -C "$WORK/planted/mine" rev-parse HEAD) || could_not_run "the planted commit has no name"
 # theirs: one commit of the user, and a token of somebody else.
 plant_file theirs Somebody notes.txt "At $TOKEN"
-# holder: 2 commits. Its submodule is a clone of mine, so it has 8 commits and the same token.
-plant holder "$ME" -c protocol.file.allow=always submodule add -q "$WORK/planted/mine" module
-plant holder "$ME" commit -q -m "docs: a submodule"
+# holder: 3 commits. Its submodule is a clone of mine, so it has 8 commits and the same token. So has another one, which was
+# taken out: git keeps its git folder. The same again in bare, which has nothing but a git folder, of an ordinary name.
+for name in module removed; do
+  plant holder "$ME" -c protocol.file.allow=always submodule add -q "$WORK/planted/mine" "$name"
+done
+plant holder "$ME" commit -q -m "docs: two submodules"
+plant holder "$ME" rm -q removed
+plant holder "$ME" commit -q -m "docs: one taken out"
+plant mine "$ME" clone -q --bare . "$WORK/planted/bare"
+# far: a linked worktree of a repository that is elsewhere. other: no repository, though it looks like one.
+{ mkdir -p "$WORK/elsewhere" "$WORK/planted/other/objects" && echo "Text." >"$WORK/planted/other/HEAD"; } \
+  || could_not_run "cannot make a folder for the trial"
+plant ../elsewhere "$ME" init -q -b main
+plant_file ../elsewhere "$ME" first.txt "First."
+plant ../elsewhere "$ME" worktree add -q "$WORK/planted/far"
 listing "$WORK/planted" >"$WORK/planted-before" || could_not_run "cannot list the files of the trial"
 replay "$WORK/planted"
 listing "$WORK/planted" >"$WORK/planted-after" || could_not_run "cannot list the files of the trial"
-if [ "${#UNREADABLE[@]}" != 0 ]; then
-  could_not_run "a repository of the trial cannot be read: ${UNREADABLE[0]}"
-elif [ "$READ" != 4 ] || [ "$TOTAL" != 19 ]; then
-  could_not_run "the trial has 19 commits of the user in 4 repositories, but $TOTAL in $READ are read"
-elif [ "$(printf '%s\n' "${FOUND[@]}" | sort)" != "$(printf '%s\t%s\n' holder/module "$planted:notes.txt:github-pat:1" \
-  mine "$planted:notes.txt:github-pat:1")" ]; then
-  could_not_run "the planted token is not found in its two places, and only there: ${#FOUND[@]} found"
+if [ "$READ" != 6 ] || [ "$TOTAL" != 36 ]; then
+  could_not_run "the trial has 36 commits of the user in 6 repositories, but $TOTAL in $READ are read; not read: ${UNREADABLE[*]:-none}"
+elif [ "${UNREADABLE[*]}" != "far: a linked worktree, whose repository is not below this folder" ]; then
+  could_not_run "of the trial, only the repository of a linked worktree is elsewhere; not read: ${UNREADABLE[*]:-none}"
+elif [ "$(printf '%s\n' "${FOUND[@]}" | LC_ALL=C sort)" != "$(printf "%s\t$planted:notes.txt:github-pat:1\n" \
+  bare holder/.git/modules/removed holder/module mine)" ]; then
+  could_not_run "the planted token is not found in its four places, and only there: ${#FOUND[@]} found"
 elif ! cmp -s "$WORK/planted-before" "$WORK/planted-after"; then
   could_not_run "reading the repositories of the trial changes something in them"
 fi

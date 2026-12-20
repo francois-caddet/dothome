@@ -29,14 +29,14 @@
 #                         doublePatch    git diff prints its patch twice
 #                         cutContent     git cat-file gives its first answer without the last 5 bytes, and ends
 #                         oddMode        git diff-index gives each file a mode that git does not use
-#                         hiddenLines    git log leaves the added lines out of its patches, also for gitleaks, but not out
-#                                        of their number
+#                         hiddenLines    git log leaves each added line "hidden" out of its patches, also for gitleaks, but
+#                                        not out of their number
 #                         cutLog         git log stops 20 bytes before its end for gitleaks, with status 128
 #                         emptyLog       git log prints nothing, but for gitleaks
 #                         systemFile     git acts as if /etc/gitattributes, which only root can write, took every file
 #                                        for a binary one; not when GIT_ATTR_NOSYSTEM tells it to read none
 #                         otherNames     git rev-list gives more than the names of the commits
-#                         otherFiles     git log --name-only gives its answer without the first 4 bytes
+#                         otherFiles     git log --name-only gives its answer without the last byte
 #   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
 #                       one of ours; missesToken, where the rule for the token the build plants skips two of its files
@@ -122,15 +122,16 @@ let
       doublePatch = ''if [ "$1" = diff ]; then "$real" "$@"; fi'';
       cutContent = ''
         if [ "$1" = cat-file ]; then
-          read -r name
-          "$real" "$@" <<<"$name" | head -c -5
+          # Not without end, when the check ends the name with something else.
+          IFS= read -r -t 10 -d "" name
+          printf '%s\0' "$name" | "$real" "$@" | head -c -5
           exit 0
         fi
       '';
       oddMode = ''if [ "$1" = diff-index ]; then "$real" "$@" | sed -z 's/ 100644 / 100600 /'; exit 0; fi'';
       # gitleaks calls git -C.
       hiddenLines = ''
-        if [ "$1" = -C ] || [ "$1" = log ]; then "$real" "$@" | sed '/^+++/b; /^[+>]/d'; exit 0; fi
+        if [ "$1" = -C ] || [ "$1" = log ]; then "$real" "$@" | sed '/^[+>]hidden$/d'; exit 0; fi
       '';
       cutLog = ''if [ "$1" = -C ]; then "$real" "$@" | head -c -20; exit 128; fi'';
       emptyLog = ''if [ "$1" = log ]; then "$real" "$@" >/dev/null; exit; fi'';
@@ -141,7 +142,7 @@ let
       '';
       otherNames = ''if [ "$1" = rev-list ]; then "$real" "$@" | sed 's/^/commit /'; exit 0; fi'';
       otherFiles = ''
-        case " $* " in *" --name-only "*) "$real" "$@" | tail -c +5; exit 0 ;; esac
+        case " $* " in *" --name-only "*) "$real" "$@" | head -c -1; exit 0 ;; esac
       '';
     }
     // lib.mapAttrs gitleaksThat {

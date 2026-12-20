@@ -192,7 +192,7 @@ def changed_contents(parent: str) -> dict[str, tuple[str, str | None]]:
 
 def contents(kind: str, what: str, names: list[str]) -> Iterator[bytes | None]:
     """The content of each of these objects of git, blobs or commits, or None for a blob that is binary: one with a NUL
-    byte in its first 8,000, whatever an attribute says. what: the words for one of them."""
+    byte in its first 8,000, whatever an attribute says. A name may be COMMIT:PATH. what: the words for one of them."""
 
     def read(size: int) -> bytes:
         data = process.stdout.read(size)
@@ -200,9 +200,9 @@ def contents(kind: str, what: str, names: list[str]) -> Iterator[bytes | None]:
             could_not_run(f"git stopped in the middle of {what}")
         return data
 
-    with started_git("cat-file", "--batch", stdin=subprocess.PIPE) as process:
+    with started_git("cat-file", "--batch", "-z", stdin=subprocess.PIPE) as process:
         for name in names:
-            process.stdin.write(name.encode("ascii") + b"\n")
+            process.stdin.write(encoded(name) + b"\0")
             process.stdin.flush()
             # The answer is "NAME KIND SIZE", the content and a line break; or "NAME missing".
             answer = process.stdout.readline().split()
@@ -327,6 +327,14 @@ def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> t
     return report, run.stderr
 
 
+# gitleaks' rule for a file that usually holds a private key. It looks at the name alone.
+KEY_CONTAINER = "pkcs12-file"
+
+
+def is_key_container(path: str) -> bool:
+    return path.lower().endswith((".p12", ".pfx"))
+
+
 # In the last part of a path, in capitals or not, each of these makes gitleaks take the file for an archive, which it
 # skips without a word (mholt/archives 0.1.2, Identify, from the name alone): .lz and .mz at its end, the others, and
 # .lz4, anywhere. scan_folder notices a mark that is not here: gitleaks then reads fewer bytes than it was given.
@@ -346,7 +354,7 @@ def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> lis
     for a message. allow_comment: whether the comment gitleaks:allow counts."""
     if not files:
         return []
-    places = list(files)
+    keys = list(files)
     size = 0
     # gitleaks runs in a folder that holds nothing but the folder "scan", and that one only numbers: a .gitleaksignore of
     # the repository is not where it looks for one. Each file has a numbered folder to itself, so the number gives its
@@ -368,19 +376,19 @@ def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> lis
         options = [] if allow_comment else ["--ignore-gitleaks-allow"]
         report, log = run_gitleaks("dir", "scan", *options, folder=top, environment={})
     if scanned(log) != size:
-        if len(places) == 1:
-            could_not_run(f"{place(*places[0])}, gitleaks does not read it whole")
+        if len(keys) == 1:
+            could_not_run(f"{place(*keys[0])}, gitleaks does not read it whole")
         # Each half again, which ends the program at the first file that gitleaks does not read whole.
-        half = len(places) // 2
-        for part in (places[:half], places[half:]):
-            scan_folder({one: files[one] for one in part}, allow_comment)
+        half = len(keys) // 2
+        for part in (keys[:half], keys[half:]):
+            scan_folder({key: files[key] for key in part}, allow_comment)
         could_not_run(f"gitleaks read {scanned(log)} bytes of the {size} it was given")
     # A set: gitleaks gives a value twice when it finds it as it stands and again once decoded. So two secrets of one rule
     # on the same line count as one.
     return sorted(
         {
             Finding(
-                *places[int(found["File"].split("/")[1])],
+                *keys[int(found["File"].split("/")[1])],
                 first_line=max(found["StartLine"] - 1, 0),
                 last_line=max(found["EndLine"] - 1, 0),
                 rule=found["RuleID"],
@@ -392,11 +400,7 @@ def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> lis
 
 # --- The checks of a commit.
 
-# gitleaks' rule for a file that usually holds a private key. It looks at the name alone.
-KEY_CONTAINER = "pkcs12-file"
-
-
-def key_containers() -> list[Finding]:
+def staged_key_containers() -> list[Finding]:
     """Each .p12 or .pfx file that the commit adds, changes or moves, whatever it is: gitleaks would not see a binary one
     here. While a merge is being finished, only where every parent has another one, or none."""
     listed = (
@@ -406,7 +410,7 @@ def key_containers() -> list[Finding]:
     return [
         Finding(commit="", path=path, first_line=0, last_line=0, rule=KEY_CONTAINER)
         for path in in_every(listed)
-        if path.lower().endswith((".p12", ".pfx"))
+        if is_key_container(path)
     ]
 
 
@@ -420,7 +424,7 @@ def check_files():
         or not files[finding.path].changed.isdisjoint(range(finding.first_line, finding.last_line + 1))
     }
     # A set again: gitleaks has seen the names of the files with a text.
-    findings = sorted(touched.union(key_containers()))
+    findings = sorted(touched.union(staged_key_containers()))
     if not findings:
         return
     text = f"{refused('Commit', findings)}\n{places(findings)}"
@@ -469,8 +473,9 @@ def check_message(file: str):
 # --- The check of commits that exist.
 
 # How git log shows the commits, to gitleaks and to this program: those that are named and no other, each in full, in the
-# one form that gitleaks reads. Every option but the last holds against a setting of the user or of the repository; today
-# no setting makes git log start another program to show a patch, and --no-ext-diff says so again.
+# one form that gitleaks reads. Every option but the last holds against a setting of the user or of the repository. No
+# setting makes today's git log start a program of the user to show a difference, and --no-ext-diff says so again; for a
+# merge, see HISTORY_SETTINGS.
 LOG_OPTIONS = [
     "--no-color",
     "--no-textconv",
@@ -488,6 +493,16 @@ LOG_OPTIONS = [
 # branches or more git has nothing of the kind: it shows the merge against each parent in turn.
 MERGE_OF_TWO = "--remerge-diff"
 MERGE_OF_MORE = "--diff-merges=separate"
+# The settings that none of its options replaces. A text larger than the first one counts as binary. To show a merge, git
+# merges again, and merge.default may name a program of the user for it; a line merge=NAME in .git/info/attributes still
+# has git start the program of that name. With the last one, git does not warn of a branch or a tag whose name is the full
+# name of a commit: gitleaks would take the warning for an error.
+HISTORY_SETTINGS = {
+    "core.bigFileThreshold": "512m",
+    "core.attributesFile": "/dev/null",
+    "merge.default": "text",
+    "core.warnAmbiguousRefs": "false",
+}
 # The names of so many commits fit in one argument of gitleaks, which Linux limits to 131,072 bytes.
 COMMITS_AT_ONCE = 1000
 
@@ -502,19 +517,17 @@ class History:
     def __init__(self, folder: str):
         self.folder = folder
         # What an option of git log cannot say. gitleaks finds git on PATH. GIT_ATTR_SOURCE is needed beside the empty
-        # folder, as attr.tree may name a commit with a .gitattributes. GIT_ATTR_NOSYSTEM is for /etc/gitattributes. A
-        # setting of `git -c` would win over the two here.
+        # folder, as attr.tree may name a commit with a .gitattributes. GIT_ATTR_NOSYSTEM is for /etc/gitattributes.
         self.environment = GIT_ENVIRONMENT | {
             "PATH": os.path.dirname(GIT),
             "GIT_DIR": os.fsdecode(git("rev-parse", "--absolute-git-dir").removesuffix(b"\n")),
             "GIT_ATTR_SOURCE": empty_tree(),
             "GIT_ATTR_NOSYSTEM": "1",
-            "GIT_CONFIG_COUNT": "2",
-            "GIT_CONFIG_KEY_0": "core.bigFileThreshold",
-            "GIT_CONFIG_VALUE_0": "512m",
-            "GIT_CONFIG_KEY_1": "core.attributesFile",
-            "GIT_CONFIG_VALUE_1": "/dev/null",
+            "GIT_CONFIG_COUNT": str(len(HISTORY_SETTINGS)),
         }
+        for number, (name, value) in enumerate(HISTORY_SETTINGS.items()):
+            self.environment |= {f"GIT_CONFIG_KEY_{number}": name, f"GIT_CONFIG_VALUE_{number}": value}
+        # The settings of `git -c` would win over these.
         self.environment.pop("GIT_CONFIG_PARAMETERS", None)
         # The one place of attributes that is left. --text is not for every repository: with it, a binary file of 100 MB
         # takes minutes.
@@ -564,30 +577,42 @@ class History:
             could_not_run("git does not show all the lines that the commits add")
         return size
 
-    def changed(self, commits: list[str], merges: str) -> Counter[tuple[str, str]]:
-        """Each commit with each path that it adds, changes or moves a file to, and how many times git lists the two."""
+    def listed(self, commits: list[str], merges: str, *options: str) -> Iterator[tuple[str, Iterator[bytes]]]:
+        """Each commit, with the fields that git log prints of its files with these options. A merge of three branches or
+        more comes once for each of its parents."""
         with self.started(
-            "log",
-            "--format=%x00%x00%H",
-            "--no-renames",
-            "--name-only",
-            "--diff-filter=d",
-            "-z",
-            *self.options,
-            merges,
-            *commits,
+            "log", "--format=%x00%x00%H", "-z", *options, *self.options, merges, *commits
         ) as process:
             listed = process.stdout.read()
-        found = Counter()
         record = re.compile(rb"\0\0([0-9a-f]+)\0(?:\n((?:[^\0]+\0)*))?")
         position = 0
         while position < len(listed):
             commit = record.match(listed, position)
             if not commit:
                 could_not_run("git lists the files of the commits in a form that the check does not know")
-            name = commit[1].decode("ascii")
-            found.update((name, decoded(path)) for path in (commit[2] or b"").split(b"\0")[:-1])
+            yield commit[1].decode("ascii"), iter((commit[2] or b"").split(b"\0")[:-1])
             position = commit.end()
+
+    def changed(self, commits: list[str], merges: str) -> Counter[tuple[str, str]]:
+        """Each commit with each path that it adds, changes or moves a file to, and how many times git lists the two."""
+        listed = self.listed(commits, merges, "--no-renames", "--name-only", "--diff-filter=d")
+        return Counter((commit, decoded(path)) for commit, paths in listed for path in paths)
+
+    def not_shown(self, commits: list[str], merges: str) -> Counter[tuple[str, str]]:
+        """Each commit with each path where git shows no line, as the content is binary there or was so before, and how many
+        times. The content before may be that of another path, which git takes for the same file, moved."""
+        found = Counter()
+        if "--text" in self.options:  # git then shows the lines of every file
+            return found
+        # What was a link or a submodule before is shown as a new file.
+        for commit, fields in self.listed(commits, merges, "--numstat", "--diff-filter=dt"):
+            for field in fields:
+                # "ADDED DELETED PATH", with tabs, and a dash for each number; a moved file has its two paths after that.
+                added, _, path = field.split(b"\t", 2)
+                if not path:
+                    _, path = next(fields), next(fields)
+                if added == b"-":
+                    found[commit, decoded(path)] += 1
         return found
 
     def scan(self, commits: list[str], merges: str, paths: Iterable[tuple[str, str]]) -> list[dict]:
@@ -642,12 +667,12 @@ def scan_commits(revisions: list[str], exceptions: set[str]) -> list[Finding]:
         history = History(folder)
         commits = history.commits(*revisions)
         for batch in batched(commits, COMMITS_AT_ONCE):
-            parents = history.commits("--no-walk", "--parents", *batch)
-            more = [commit for commit in batch if len(parents[commit]) > 2]
-            others = [commit for commit in batch if len(parents[commit]) <= 2]
+            parents_of = history.commits("--no-walk", "--parents", *batch)
+            more = [commit for commit in batch if len(parents_of[commit]) > 2]
+            others = [commit for commit in batch if len(parents_of[commit]) <= 2]
             for part, merges in ((others, MERGE_OF_TWO), (more, MERGE_OF_MORE)):
                 if part:
-                    findings |= scan_content(history, part, merges, parents)
+                    findings |= scan_content(history, part, merges, parents_of)
     findings = {finding for finding in findings if finding.fingerprint not in exceptions}
     for batch in batched(commits, COMMITS_AT_ONCE):
         # What git log prints of a message stops at a NUL byte. In the commit itself, the message follows the first empty
@@ -659,23 +684,47 @@ def scan_commits(revisions: list[str], exceptions: set[str]) -> list[Finding]:
     return sorted(findings, key=lambda finding: (order[finding.commit], finding))
 
 
-def scan_content(history: History, commits: list[str], merges: str, parents: dict[str, list[str]]) -> set[Finding]:
+def scan_not_shown(history: History, commits: list[str], merges: str) -> Counter[tuple[str, str, str, int]]:
+    """What gitleaks finds in the texts whose lines git does not show, because the content before was binary. Each is read
+    whole. Gives the commit, the path as gitleaks gives it, the rule and the line, and how many times git lists the file."""
+    files = history.not_shown(commits, merges)
+    if not files:
+        return Counter()
+    texts = contents("blob", "a file of a commit", [f"{commit}:{path}" for commit, path in files])
+    found = scan_folder(
+        {file: text for file, text in zip(files, texts, strict=True) if text is not None}, allow_comment=True
+    )
+    return Counter(
+        {
+            (one.commit, as_gitleaks_gives(one.path), one.rule, one.first_line): files[one.commit, one.path]
+            for one in found
+        }
+    )
+
+
+def scan_content(
+    history: History, commits: list[str], merges: str, parents_of: dict[str, list[str]]
+) -> set[Finding]:
     """The possible secrets in what these commits add, whatever the exceptions."""
     changed = history.changed(commits, merges)
     # gitleaks gives a value twice when it finds it as it stands and again once decoded; the tags tell the two apart.
-    reported = Counter(
-        (found["Commit"], found["File"], found["RuleID"], found["StartLine"], *found["Tags"])
+    shown = Counter(
+        ((found["Commit"], found["File"], found["RuleID"], found["StartLine"]), tuple(found["Tags"]))
         for found in history.scan(commits, merges, changed)
     )
+    reported = Counter()
+    for (key, _), times in shown.items():
+        reported[key] = max(reported[key], times)
+    reported += scan_not_shown(history, commits, merges)
 
     def own(commit: str, times: int) -> bool:
         """Whether the merge itself brings what is seen so many times. A merge of three branches or more is shown against
         each of its parents: what it brings is seen each time, what a parent already has is not seen against that one."""
-        return merges != MERGE_OF_MORE or times >= len(parents[commit])
+        return merges != MERGE_OF_MORE or times >= len(parents_of[commit])
 
     real = {(commit, as_gitleaks_gives(path)): path for commit, path in changed}
     findings = set()
-    for (commit, file, rule, line, *_), times in reported.items():
+    for (commit, file, rule, line), times in reported.items():
         # The names are looked at below, for binary files too.
         if rule == KEY_CONTAINER or not own(commit, times):
             continue
@@ -683,7 +732,7 @@ def scan_content(history: History, commits: list[str], merges: str, parents: dic
         path = real.get((commit, file)) or real.get((commit, file.removeprefix("b/")), file)
         findings.add(Finding(commit, path, line, line, rule, fingerprint(commit, file, rule, line)))
     for (commit, path), times in changed.items():
-        if path.lower().endswith((".p12", ".pfx")) and own(commit, times):
+        if is_key_container(path) and own(commit, times):
             printed = fingerprint(commit, as_gitleaks_gives(path), KEY_CONTAINER, 0)
             findings.add(Finding(commit, path, 0, 0, KEY_CONTAINER, printed))
     return findings
@@ -720,16 +769,24 @@ def check_push():
     commits = pushed()
     if not commits:
         return
-    findings = scan_commits([*commits, "--not", "--remotes"], recorded_exceptions())
+    # In this order, no commit comes before one that was made on it, whatever the dates say.
+    findings = scan_commits(["--topo-order", *commits, "--not", "--remotes"], recorded_exceptions())
     if not findings:
         return
+    # So a rebase that starts at the last one meets them all.
+    oldest = findings[-1].commit
+    # It prints nothing, with status 1, when the commit has no parent.
+    if git("rev-parse", "--verify", "--quiet", f"{oldest}^", accepted=(0, 1)):
+        start = f"{short(oldest)}^"
+    else:
+        start = "--root"
     content = any(finding.path for finding in findings)
     message = any(not finding.path for finding in findings)
     advice = "Take a real secret out of the commit" if content else "Reword the message"
     if content and message:
         advice += ", and reword the message"
     advice += (
-        ": with git commit --amend if it is the last commit, with git rebase -i if it is an older one."
+        f": with git commit --amend if it is the last commit, with git rebase -i {start} if it is an older one."
     )
     if content:
         advice += (
