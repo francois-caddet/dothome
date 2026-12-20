@@ -21,6 +21,7 @@
 #                         skippedFile    it says that it read fewer bytes
 #                         skippedTogether  the same, but only when it is given more than one file
 #                         noCount        it does not say how much it read
+#                         sawNothing     for a history, it says that it read nothing, 0 commits, and found nothing
 #                         git            one call of git ends with status 128 after its work: the one whose number is
 #                                        in GIT_CHECKS_TEST_FAIL; the file GIT_CHECKS_TEST_CALLS gets the name of the
 #                                        command, one line for each call
@@ -28,6 +29,14 @@
 #                         doublePatch    git diff prints its patch twice
 #                         cutContent     git cat-file gives its first answer without the last 5 bytes, and ends
 #                         oddMode        git diff-index gives each file a mode that git does not use
+#                         hiddenLines    git log leaves the added lines out of its patches, also for gitleaks, but not out
+#                                        of their number
+#                         cutLog         git log stops 20 bytes before its end for gitleaks, with status 128
+#                         emptyLog       git log prints nothing, but for gitleaks
+#                         systemFile     git acts as if /etc/gitattributes, which only root can write, took every file
+#                                        for a binary one; not when GIT_ATTR_NOSYSTEM tells it to read none
+#                         otherNames     git rev-list gives more than the names of the commits
+#                         otherFiles     git log --name-only gives its answer without the first 4 bytes
 #   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
 #                       one of ours; missesToken, where the rule for the token the build plants skips two of its files
@@ -74,7 +83,7 @@ let
         variant: body:
         with_ variant {
           gitleaks = pkgs.writeShellScriptBin "gitleaks" ''
-            PATH=${tools}
+            PATH=${tools}:$PATH
             folder=$(mktemp -d -p .)
             status=0
             ${lib.getExe gitleaks} "$@" >"$folder/report" 2>"$folder/log" || status=$?
@@ -119,6 +128,21 @@ let
         fi
       '';
       oddMode = ''if [ "$1" = diff-index ]; then "$real" "$@" | sed -z 's/ 100644 / 100600 /'; exit 0; fi'';
+      # gitleaks calls git -C.
+      hiddenLines = ''
+        if [ "$1" = -C ] || [ "$1" = log ]; then "$real" "$@" | sed '/^+++/b; /^[+>]/d'; exit 0; fi
+      '';
+      cutLog = ''if [ "$1" = -C ]; then "$real" "$@" | head -c -20; exit 128; fi'';
+      emptyLog = ''if [ "$1" = log ]; then "$real" "$@" >/dev/null; exit; fi'';
+      systemFile = ''
+        if [ "$GIT_ATTR_NOSYSTEM" != 1 ]; then
+          set -- -c core.attributesFile=${pkgs.writeText "attributes" "* -diff\n"} "$@"
+        fi
+      '';
+      otherNames = ''if [ "$1" = rev-list ]; then "$real" "$@" | sed 's/^/commit /'; exit 0; fi'';
+      otherFiles = ''
+        case " $* " in *" --name-only "*) "$real" "$@" | tail -c +5; exit 0 ;; esac
+      '';
     }
     // lib.mapAttrs gitleaksThat {
       errorStatus = ''echo "8:00PM ERR planted" >>"$folder/log"; status=1'';
@@ -141,6 +165,13 @@ let
       '';
       skippedFile = ''sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"'';
       noCount = ''sed -i /scanned/d "$folder/log"'';
+      sawNothing = ''
+        if [ "$1" = git ]; then
+          sed -i 's/ [0-9]* commits scanned/ 0 commits scanned/; s/scanned ~.* bytes ([^)]*)/scanned ~0 bytes (0)/' "$folder/log"
+          echo "[]" >"$folder/report"
+          status=0
+        fi
+      '';
     };
 
   defaults = "${pkgs.gitleaks.src}/config/gitleaks.toml";

@@ -91,6 +91,7 @@ accepted ear-start-alike 'by_ear "$WORK/text" "$N:rule:1" "$N:rule:12"' 'printf 
 accepted ear-given-twice 'by_ear "$WORK/text" "$N:rule:1" "$N:rule:1"' 'echo "Fingerprint: $N:rule:1"'
 accepted ear-shown-twice 'by_ear "$WORK/text" "$N:rule:1"' 'printf "$N:rule:%s\n" 1 1'
 accepted ear-macos 'by_ear "$WORK/text" "$M:rule:1"' 'echo "Fingerprint: $M:rule:1"'
+accepted ear-not-utf-8 'by_ear "$WORK/text" "$(printf "x\357\277\275:rule:1")"' 'printf "Fingerprint: x\357\277\275:rule:1\n"'
 refused ear-accent-elsewhere "it holds a control character or a character outside ASCII" \
   'by_ear "$WORK/text" "$N:rule:1"' 'printf "%s\nFingerprint: %s:rule:1\n" "$N" "$N"'
 

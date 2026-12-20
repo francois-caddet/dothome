@@ -20,34 +20,15 @@ CASES=(
   own-hooks off no-terminal detached rebase bare f-caddet broken git-fails arguments nothing-left
 )
 gc_setup
-OUT=$WORK/out
-NL=$'\n'
+hook_setup
 
-# --- What each case uses. start CASE begins a case and finish ends it: ok when no check of it went wrong, COULD NOT RUN
-# when it made none.
-start() { CASE=$1 CHECKS=0 BAD=no VALUES=(); }
-bad() { BAD=yes; wrong "$CASE" "$1"; }
-finish() {
-  [ "$CHECKS" -gt 0 ] || could_not_run "the case $CASE checks nothing"
-  if [ "$BAD" = no ]; then ok "$CASE"; fi
-}
-# token: sets TOKEN to a new made-up token, which no output may show.
-token() { TOKEN=$(fake_token); VALUES+=("$TOKEN"); }
-# put REPO PATH [TEXT]: writes TEXT and a line break, or stdin, to that file of the repository, and stages it.
-put() { write "$@"; must "$1" add -- "$2"; }
-write() {
-  mkdir -p "$(dirname "$1/$2")" || could_not_run "cannot make the folder of a file"
-  if [ $# -gt 2 ]; then printf '%s\n' "$3"; else cat; fi >"$1/$2" || could_not_run "cannot write a file"
-}
-# notes VALUE: a text of five lines with VALUE on the third. two VALUE VALUE: one of ten lines, with them on the second
-# and the last. body VALUE: a message with VALUE on its third line.
-notes() { printf 'Notes.\n\nThe packages are at https://packages.example/%s for now.\n\nThe end.\n' "$1"; }
+# --- What the cases use, beside what scripts/lib/git-checks-test.sh gives.
+# two VALUE VALUE: a text of ten lines, with them on the second and the last. body VALUE: a message with VALUE on its
+# third line.
 two() { printf 'docs: two\nThe first is at %s now.\n3\n4\n5\n6\n7\n8\n9\nThe second is at %s now.\n' "$1" "$2"; }
 body() { printf 'docs: a subject\n\nThe packages are at https://packages.example/%s for now.' "$1"; }
 # ordinary FIRST LAST: ordinary lines with these numbers, of 70 bytes or so.
 ordinary() { for ((i = $1; i <= $2; i++)); do echo "This is line $i of a long text, with nothing of interest in it."; done; }
-# random BYTES: a NUL byte and then that many random ones.
-random() { printf '\0'; head -c "$1" /dev/urandom; }
 # list KIND NUMBER...: a key as a list, one number per line, the first on line 4 and the last on line 19. KIND: nix, or
 # yaml, which has no line break at its end. NUMBERS: 16 made-up numbers for it.
 list() {
@@ -80,14 +61,6 @@ editor() {
   printf '#!%s\nexec %q -i -E %q "$1"\n' "$(gc_index .bash)/bash" "$sed_path" "$2" >"$EDITOR"
   chmod +x "$EDITOR"
 }
-# now: the time in milliseconds.
-now() { date +%s%3N || could_not_run "date failed"; }
-# must REPO ARGUMENT...: a git command that only prepares a case.
-must() {
-  g "$@" </dev/null >"$WORK/must.log" 2>&1 || { sed 's/^/    /' "$WORK/must.log" >&2; could_not_run "git ${*:2:2} failed"; }
-}
-# past REPO SUBJECT: commits what is staged without the checks.
-past() { must "$1" commit -q --no-verify -m "${2:-docs: before}"; }
 head_of() {
   local status=0
   g "$1" rev-parse --verify --quiet HEAD || status=$?
@@ -113,11 +86,6 @@ undo() {
   else
     must "$1" update-ref -d HEAD
   fi
-}
-# said: prints OUT when it holds none of the values, for the reader of a wrong case.
-said() {
-  if [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then echo "    (what it printed holds a value)"; return 0; fi
-  LC_ALL=C sed -n '1,12s/[^ -~]/?/g; 1,12s/^/    /p' "$OUT"
 }
 # accepted WHAT REPO ARGUMENT...: the git command makes a commit, and the hooks print nothing.
 accepted() {
@@ -174,10 +142,6 @@ advised() {
   holds "$1" "$message" "-e -F "
   holds "$1" "" "dothome-secrets"
 }
-holds() {
-  if [ -n "$2" ] && ! gc_grep -F -e "$3" "$OUT"; then bad "$1: it does not say: $3"; fi
-  if [ -z "$2" ] && gc_grep -F -e "$3" "$OUT"; then bad "$1: it says, out of place: $3"; fi
-}
 # cannot WHAT REASON REPO ARGUMENT...: the git command is refused with COULD NOT RUN. REASON: see cannot_said.
 cannot() {
   local what=$1 reason=$2
@@ -187,33 +151,6 @@ cannot() {
   if [ "$MOVED" = yes ]; then bad "$what: the commit was made"; fi
   undo "$1"
 }
-# cannot_said WHAT REASON: what is printed is COULD NOT RUN with that REASON, and whose fault it is, and nothing else.
-# REASON is a pattern of bash, for the numbers that a case cannot know.
-cannot_said() {
-  local expected=no
-  # shellcheck disable=SC2053 # REASON is a pattern
-  if [[ $(<"$OUT") == "COULD NOT RUN: "$2.$NL$FAULT ]]; then expected=yes; fi
-  if [ "$STATUS" -eq 0 ]; then
-    bad "$1: it is accepted"
-  elif [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then
-    bad "$1: $GC_WHY"
-  elif [ "$expected" = no ]; then
-    said
-    bad "$1: it does not say only COULD NOT RUN, \"$2\", and whose fault it is"
-  elif ! by_ear "$OUT"; then
-    bad "$1: not readable by ear: $GC_WHY"
-  fi
-}
-# direct FOLDER ARGUMENT...: the program of the hook, started in that folder. Sets STATUS and OUT.
-direct() {
-  CHECKS=$((CHECKS + 1)) STATUS=0
-  env -i -C "$1" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "$PROGRAM" "${@:2}" </dev/null >"$OUT" 2>&1 || STATUS=$?
-}
-# git config ends with status 1 when there is no such setting.
-PROGRAM=$(g "$WORK" config --get hook.dothome-secrets.command) || [ $? = 1 ] || could_not_run "git cannot read its settings"
-PROGRAM=${PROGRAM%% *}
-[ -z "$PROGRAM" ] || [ -x "$PROGRAM" ] || could_not_run "the program of the hook is not there: $PROGRAM"
-FAULT="Nothing was checked, so git refuses. The fault is in dothome's checks."
 # unread PATH: why a file that gitleaks skips, or reads in part, cannot be checked.
 unread() { echo "File $1, gitleaks does not read it whole"; }
 at() { echo "File $1, line $2, rule ${3:-github-pat}."; }
@@ -586,13 +523,6 @@ finish
 
 start pem
 repo=$(new_repo pem)
-# pem KIND: a block of that kind, with a made-up content.
-pem() {
-  local i
-  printf -- '-----BEGIN %s-----\n' "$1"
-  for i in 1 2 3 4 5; do fake_text 64; done
-  printf -- '-----END %s-----\n' "$1"
-}
 pem CERTIFICATE | put "$repo" server.pem
 accepted "a certificate" "$repo" commit -q -m "feat: a certificate"
 key=$(pem "PRIVATE KEY")
@@ -1260,8 +1190,6 @@ else
     "$repo"
   runs "another word" "git-checks was not told what to check" \
     "$repo" secret
-  runs "two arguments, as pre-push gives" "the check of secrets does not know an event with 2 arguments" \
-    "$repo" secrets origin https://git.example/repository
   runs "three arguments" "the check of secrets does not know an event with 3 arguments" \
     "$repo" secrets a b c
   runs "outside a repository" "git rev-parse failed, with status 128" \

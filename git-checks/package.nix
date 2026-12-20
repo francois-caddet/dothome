@@ -1,7 +1,8 @@
 # The program git-checks, which the hooks of git-checks.nix run. Every tool that it starts is written into it by its full
 # path: git, gitleaks with dothome's configuration (gitleaks-config.nix), and Python, which imports nothing from the
 # repository or from the user's own folders (-I). The build fails when a placeholder is not replaced.
-# Tested by scripts/test-git-checks-commit.sh, which takes gitleaks and its configuration from here.
+# Tested by scripts/test-git-checks-commit.sh and scripts/test-git-checks-push.sh, which take gitleaks and its
+# configuration from here.
 {
   runCommand,
   callPackage,

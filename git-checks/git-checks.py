@@ -3,11 +3,17 @@
 
     git-checks secrets [ARGUMENT...]
 
-refuses a commit that holds a secret. Git does not tell a hook which event started it, but the number of arguments does:
-none at pre-commit, when the staged files are checked; one at commit-msg, the file of the message.
+refuses a commit or a push that holds a secret. Git does not tell a hook which event started it, but the number of
+arguments does: none at pre-commit, when the staged files are checked; one at commit-msg, the file of the message; two
+at pre-push, when each commit that the push would publish is checked, its content and its message.
+
+    git-checks history REVISION...
+
+reads commits in the same way, those that these arguments of git log choose, and prints one line for each possible
+secret: the fingerprint, or COMMIT:message:RULE:LINE. No .gitleaksignore counts.
 
 It ends with status 0, and prints nothing, when the check found nothing; 1 when it refuses; 2, COULD NOT RUN, when it
-could not check, for any reason. Git refuses the commit on both 1 and 2.
+could not check, for any reason. Git refuses the commit or the push on both 1 and 2.
 
 What it prints is read by ear: short plain sentences in ASCII. It never holds a secret, a text of the file or of the
 message, or what a tool printed.
@@ -25,9 +31,12 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache, cached_property
+from itertools import batched
 
 GIT = "@git@"
 GITLEAKS = "@gitleaks@"
@@ -95,17 +104,42 @@ def for_the_shell(path: str) -> str:
 # --- git.
 
 
-def git(*arguments: str, accepted: tuple[int, ...] = (0,)) -> bytes:
-    """What a git command prints. A status that is not accepted is COULD NOT RUN."""
+@contextmanager
+def started_git(
+    *arguments: str,
+    accepted: tuple[int, ...] = (0,),
+    environment: dict[str, str] = GIT_ENVIRONMENT,
+    folder: str | None = None,
+    stdin: int = subprocess.DEVNULL,
+) -> Iterator[subprocess.Popen]:
+    """A git command, whose output is for the caller to read. When it ends with a status that is not accepted: COULD NOT
+    RUN."""
     try:
-        run = subprocess.run(
-            [GIT, *arguments], env=GIT_ENVIRONMENT, stdin=subprocess.DEVNULL, capture_output=True
+        process = subprocess.Popen(
+            [GIT, *arguments],
+            cwd=folder,
+            env=environment,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
     except OSError:
         could_not_run("git cannot be started")
-    if run.returncode not in accepted:
-        could_not_run(f"git {arguments[0]} failed, with status {run.returncode}")
-    return run.stdout
+    with process:
+        yield process
+    if process.returncode not in accepted:
+        could_not_run(f"git {arguments[0]} failed, with status {process.returncode}")
+
+
+def git(*arguments: str, **options) -> bytes:
+    """All that a git command prints. The options are those of started_git."""
+    with started_git(*arguments, **options) as process:
+        return process.stdout.read()
+
+
+def empty_tree() -> str:
+    """The name of a commit's content without a file. It is not the same in a SHA-256 repository."""
+    return git("hash-object", "-t", "tree", "/dev/null").decode("ascii").strip()
 
 
 @cache
@@ -115,8 +149,7 @@ def parents() -> list[str]:
     # It prints nothing, with status 1, when HEAD names no commit yet.
     head = git("rev-parse", "--verify", "--quiet", "HEAD^{commit}", accepted=(0, 1))
     if not head:
-        # Its name is not the same in a SHA-256 repository.
-        head = git("hash-object", "-t", "tree", "/dev/null")
+        head = empty_tree().encode("ascii") + b"\n"
     merged = git("rev-parse", "--git-path", "MERGE_HEAD").removesuffix(b"\n")
     try:
         with open(merged, "rb") as file:
@@ -138,7 +171,7 @@ def changed_contents(parent: str) -> dict[str, tuple[str, str | None]]:
     """For each path where the index has a regular file with another content than that parent: the name of the new
     content, and of the old one, which is None when the whole content is new at this path. A moved file has the content
     of the path it comes from as its old one, so moving it changes nothing."""
-    contents = {}
+    changed = {}
     fields = iter(staged(parent, "--raw", "--find-renames"))
     for field in fields:
         _, mode, old, new, status = field.decode("ascii").split(" ")
@@ -151,53 +184,40 @@ def changed_contents(parent: str) -> dict[str, tuple[str, str | None]]:
             could_not_run(f"git lists a staged file with the mode {mode}, which the check does not know")
         # T: a link or a submodule becomes a file. The text of the link may even be the content of the file.
         if status in ("A", "T"):
-            contents[path] = new, None
+            changed[path] = new, None
         elif old != new:
-            contents[path] = new, old
-    return contents
+            changed[path] = new, old
+    return changed
 
 
-def text_contents(names: list[str]) -> list[bytes | None]:
-    """Each content, or None for a binary one: one with a NUL byte in its first 8,000, whatever an attribute says."""
-    contents = []
+def contents(kind: str, what: str, names: list[str]) -> Iterator[bytes | None]:
+    """The content of each of these objects of git, blobs or commits, or None for a blob that is binary: one with a NUL
+    byte in its first 8,000, whatever an attribute says. what: the words for one of them."""
 
     def read(size: int) -> bytes:
         data = process.stdout.read(size)
         if len(data) != size:
-            could_not_run("git stopped in the middle of a staged file")
+            could_not_run(f"git stopped in the middle of {what}")
         return data
 
-    try:
-        process = subprocess.Popen(
-            [GIT, "cat-file", "--batch"],
-            env=GIT_ENVIRONMENT,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
-    except OSError:
-        could_not_run("git cannot be started")
-    with process:
+    with started_git("cat-file", "--batch", stdin=subprocess.PIPE) as process:
         for name in names:
             process.stdin.write(name.encode("ascii") + b"\n")
             process.stdin.flush()
-            # The answer is "NAME blob SIZE", the content and a line break; or "NAME missing".
+            # The answer is "NAME KIND SIZE", the content and a line break; or "NAME missing".
             answer = process.stdout.readline().split()
-            if len(answer) != 3 or answer[1] != b"blob":
-                could_not_run("git cannot read the content of a staged file")
+            if len(answer) != 3 or answer[1] != kind.encode("ascii"):
+                could_not_run(f"git cannot read the content of {what}")
             size = int(answer[2])
             content = read(min(size, 8000))
-            if b"\0" in content:
+            if kind == "blob" and b"\0" in content:
                 # A binary file may be larger than the memory: it goes by in parts.
                 for start in range(len(content), size, 1_000_000):
                     read(min(size - start, 1_000_000))
-                contents.append(None)
+                yield None
             else:
-                contents.append(content + read(size - len(content)))
+                yield content + read(size - len(content))
             read(1)
-    if process.returncode != 0:
-        could_not_run(f"git cat-file failed, with status {process.returncode}")
-    return contents
 
 
 HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
@@ -260,9 +280,10 @@ def staged_files() -> list[StagedFile]:
     against = [changed_contents(parent) for parent in parents()]
     paths = in_every(against)
     names = [against[0][path][0] for path in paths]
+    texts = contents("blob", "a staged file", names)
     return [
-        StagedFile(path, content, name, [contents[path][1] for contents in against])
-        for path, name, content in zip(paths, names, text_contents(names), strict=True)
+        StagedFile(path, content, name, [changed[path][1] for changed in against])
+        for path, name, content in zip(paths, names, texts, strict=True)
         if content is not None
     ]
 
@@ -279,7 +300,31 @@ class Finding:
     first_line: int  # 0 when the name of the file alone gives the finding
     last_line: int
     rule: str
-    fingerprint: str = ""  # what .gitleaksignore takes; empty before the commit exists
+    fingerprint: str = ""  # what .gitleaksignore takes; empty for a message and before the commit exists
+
+
+def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> tuple[list[dict], bytes]:
+    """Runs gitleaks in that folder. Gives its report and the lines it logs, once nothing in its answer speaks of a
+    failure. How much it read is for the caller to check."""
+    command = [GITLEAKS, *arguments, "--config", GITLEAKS_RULES, f"--exit-code={FOUND}", "--redact=100"]
+    command += ["--report-format=json", "--report-path=-", "--no-banner", "--no-color"]
+    try:
+        run = subprocess.run(
+            command, cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True
+        )
+    except OSError:
+        could_not_run("gitleaks cannot be started")
+    if run.returncode not in (0, FOUND):
+        could_not_run(f"gitleaks failed, with status {run.returncode}")
+    if re.search(rb" (?:ERR|FTL) ", run.stderr):
+        could_not_run("gitleaks reports an error")
+    try:
+        report = json.loads(run.stdout)
+    except ValueError:
+        could_not_run("gitleaks gives no report that can be read")
+    if bool(report) != (run.returncode == FOUND):
+        could_not_run("gitleaks' status and its report do not say the same")
+    return report, run.stderr
 
 
 # In the last part of a path, in capitals or not, each of these makes gitleaks take the file for an archive, which it
@@ -288,18 +333,26 @@ class Finding:
 ARCHIVE_MARK = re.compile(rb"\.(?=7z|br|bz2|gz|lz|mz|rar|s2|sz|tar|xz|zip|zst|zz)", re.IGNORECASE)
 
 
-def scan_folder(files: dict[str, bytes], allow_comment: bool) -> list[Finding]:
-    """What gitleaks finds in these texts, given by path, which is empty for a message. allow_comment: whether the comment
-    gitleaks:allow counts."""
+def scanned(log: bytes) -> int:
+    """How many bytes gitleaks says it read."""
+    size = re.search(rb" scanned ~(\d+) bytes ", log)
+    if not size:
+        could_not_run("gitleaks does not say how much it read")
+    return int(size[1])
+
+
+def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> list[Finding]:
+    """What gitleaks finds in these texts, each given by its commit, empty before the commit exists, and its path, empty
+    for a message. allow_comment: whether the comment gitleaks:allow counts."""
     if not files:
         return []
-    paths = list(files)
+    places = list(files)
     size = 0
     # gitleaks runs in a folder that holds nothing but the folder "scan", and that one only numbers: a .gitleaksignore of
     # the repository is not where it looks for one. Each file has a numbered folder to itself, so the number gives its
     # path back, whatever happens to the name, and no two files meet.
     with tempfile.TemporaryDirectory(prefix="git-checks-") as top:
-        for number, (path, content) in enumerate(files.items()):
+        for number, ((_, path), content) in enumerate(files.items()):
             folder, _, name = encoded(path or "message").rpartition(b"/")
             folder = os.path.join(os.fsencode(top), b"scan", b"%d" % number, folder)
             os.makedirs(folder)
@@ -312,42 +365,22 @@ def scan_folder(files: dict[str, bytes], allow_comment: bool) -> list[Finding]:
             # rules.toml tells gitleaks not to read go.sum.
             if name != b"go.sum":
                 size += len(text)
-        command = [GITLEAKS, "dir", "scan", "--config", GITLEAKS_RULES, f"--exit-code={FOUND}"]
-        command += ["--redact=100", "--report-format=json", "--report-path=-", "--no-banner", "--no-color"]
-        if not allow_comment:
-            command.append("--ignore-gitleaks-allow")
-        try:
-            run = subprocess.run(command, cwd=top, env={}, stdin=subprocess.DEVNULL, capture_output=True)
-        except OSError:
-            could_not_run("gitleaks cannot be started")
-    if run.returncode not in (0, FOUND):
-        could_not_run(f"gitleaks failed, with status {run.returncode}")
-    if re.search(rb" (?:ERR|FTL) ", run.stderr):
-        could_not_run("gitleaks reports an error")
-    scanned = re.search(rb" scanned ~(\d+) bytes ", run.stderr)
-    if not scanned:
-        could_not_run("gitleaks does not say how much it read")
-    if int(scanned[1]) != size:
-        if len(paths) == 1:
-            could_not_run(f"{place(paths[0])}, gitleaks does not read it whole")
+        options = [] if allow_comment else ["--ignore-gitleaks-allow"]
+        report, log = run_gitleaks("dir", "scan", *options, folder=top, environment={})
+    if scanned(log) != size:
+        if len(places) == 1:
+            could_not_run(f"{place(*places[0])}, gitleaks does not read it whole")
         # Each half again, which ends the program at the first file that gitleaks does not read whole.
-        half = len(paths) // 2
-        for part in (paths[:half], paths[half:]):
-            scan_folder({path: files[path] for path in part}, allow_comment)
-        could_not_run(f"gitleaks read {int(scanned[1])} bytes of the {size} it was given")
-    try:
-        report = json.loads(run.stdout)
-    except ValueError:
-        could_not_run("gitleaks gives no report that can be read")
-    if bool(report) != (run.returncode == FOUND):
-        could_not_run("gitleaks' status and its report do not say the same")
+        half = len(places) // 2
+        for part in (places[:half], places[half:]):
+            scan_folder({one: files[one] for one in part}, allow_comment)
+        could_not_run(f"gitleaks read {scanned(log)} bytes of the {size} it was given")
     # A set: gitleaks gives a value twice when it finds it as it stands and again once decoded. So two secrets of one rule
     # on the same line count as one.
     return sorted(
         {
             Finding(
-                commit="",
-                path=paths[int(found["File"].split("/")[1])],
+                *places[int(found["File"].split("/")[1])],
                 first_line=max(found["StartLine"] - 1, 0),
                 last_line=max(found["EndLine"] - 1, 0),
                 rule=found["RuleID"],
@@ -379,7 +412,7 @@ def key_containers() -> list[Finding]:
 
 def check_files():
     files = {file.path: file for file in staged_files()}
-    found = scan_folder({path: file.content for path, file in files.items()}, allow_comment=True)
+    found = scan_folder({("", path): file.content for path, file in files.items()}, allow_comment=True)
     touched = {
         finding
         for finding in found
@@ -390,7 +423,7 @@ def check_files():
     findings = sorted(touched.union(key_containers()))
     if not findings:
         return
-    text = places(findings)
+    text = f"{refused('Commit', findings)}\n{places(findings)}"
     if any(finding.rule != KEY_CONTAINER for finding in findings):
         text += (
             "\nTake the secret out. If it is not a secret, put the comment gitleaks:allow on that line, or on the first "
@@ -414,7 +447,7 @@ def check_message(file: str):
     with open(file, "rb") as message:
         lines = message.read().split(b"\n")
     cut = next((number for number, line in enumerate(lines) if line.endswith(CUT)), None)
-    findings = scan_folder({"": b"\n".join(lines[:cut])}, allow_comment=False)
+    findings = scan_folder({("", ""): b"\n".join(lines[:cut])}, allow_comment=False)
     if not findings:
         return
     command = f"-e -F {for_the_shell(decoded(os.fsencode(os.path.abspath(file))))}"
@@ -430,19 +463,323 @@ def check_message(file: str):
             "Reword the message. Git kept it. Run the same git commit again, with its own options, and with this in "
             f"place of the message:\n{command}"
         )
-    refuse(f"{places(findings)}\n{advice}")
+    refuse(f"{refused('Commit', findings)}\n{places(findings)}\n{advice}")
 
 
-def place(path: str) -> str:
+# --- The check of commits that exist.
+
+# How git log shows the commits, to gitleaks and to this program: those that are named and no other, each in full, in the
+# one form that gitleaks reads. Every option but the last holds against a setting of the user or of the repository; today
+# no setting makes git log start another program to show a patch, and --no-ext-diff says so again.
+LOG_OPTIONS = [
+    "--no-color",
+    "--no-textconv",
+    "--no-ext-diff",
+    "--default-prefix",
+    "--root",
+    "--date=default",
+    "--no-show-signature",
+    "--no-abbrev-commit",
+    "--inter-hunk-context=0",
+    "--submodule=short",
+    "--no-walk",
+]
+# How it shows a merge: what the merge itself changes, against the merge that git makes by itself. For a merge of three
+# branches or more git has nothing of the kind: it shows the merge against each parent in turn.
+MERGE_OF_TWO = "--remerge-diff"
+MERGE_OF_MORE = "--diff-merges=separate"
+# The names of so many commits fit in one argument of gitleaks, which Linux limits to 131,072 bytes.
+COMMITS_AT_ONCE = 1000
+
+COMMIT_NAME = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+FORM_OF_COMMITS = "git lists the commits in a form that the check does not know"
+
+
+class History:
+    """The commits of the repository, as git and gitleaks show them from a folder that is empty: there they find no
+    .gitattributes, no .gitleaksignore and no .gitleaks.toml of the repository."""
+
+    def __init__(self, folder: str):
+        self.folder = folder
+        # What an option of git log cannot say. gitleaks finds git on PATH. GIT_ATTR_SOURCE is needed beside the empty
+        # folder, as attr.tree may name a commit with a .gitattributes. GIT_ATTR_NOSYSTEM is for /etc/gitattributes. A
+        # setting of `git -c` would win over the two here.
+        self.environment = GIT_ENVIRONMENT | {
+            "PATH": os.path.dirname(GIT),
+            "GIT_DIR": os.fsdecode(git("rev-parse", "--absolute-git-dir").removesuffix(b"\n")),
+            "GIT_ATTR_SOURCE": empty_tree(),
+            "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "core.bigFileThreshold",
+            "GIT_CONFIG_VALUE_0": "512m",
+            "GIT_CONFIG_KEY_1": "core.attributesFile",
+            "GIT_CONFIG_VALUE_1": "/dev/null",
+        }
+        self.environment.pop("GIT_CONFIG_PARAMETERS", None)
+        # The one place of attributes that is left. --text is not for every repository: with it, a binary file of 100 MB
+        # takes minutes.
+        attributes = git("rev-parse", "--git-path", "info/attributes").removesuffix(b"\n")
+        self.options = LOG_OPTIONS + (["--text"] if os.path.exists(attributes) else [])
+
+    def started(self, *arguments: str):
+        return started_git(*arguments, environment=self.environment, folder=self.folder)
+
+    def commits(self, *revisions: str) -> dict[str, list[str]]:
+        """The commits that git rev-list gives, in its order, each with the other names on its line."""
+        with self.started("rev-list", *revisions) as process:
+            lines = [line.split(" ") for line in process.stdout.read().decode("ascii", "replace").splitlines()]
+        if not all(COMMIT_NAME.fullmatch(name) for line in lines for name in line):
+            could_not_run(FORM_OF_COMMITS)
+        return {commit: others for commit, *others in lines}
+
+    def added(self, commits: list[str], merges: str) -> int:
+        """How many bytes these commits add in lines of text, as gitleaks counts them."""
+        size = lines = announced = 0
+        in_line = False
+        with self.started(
+            "log",
+            "--patch",
+            "--numstat",
+            # As gitleaks asks for it. With some context, git may show the same change with other lines.
+            "--unified=0",
+            "--format=",
+            # With > in place of +, an added line looks like no other.
+            "--output-indicator-new=>",
+            *self.options,
+            merges,
+            *commits,
+        ) as process:
+            for line in process.stdout:
+                if line.startswith(b">"):
+                    lines += 1
+                    size += len(line) - 1
+                elif in_line and line.startswith(b"\\"):
+                    # "\ No newline at end of file": the line break before it is git's.
+                    size -= 1
+                elif number := re.match(rb"(\d+)\t", line):
+                    announced += int(number[1])
+                in_line = line.startswith(b">")
+        # A file that changes its kind is shown as deleted and new, and may be announced with fewer lines.
+        if lines < announced:
+            could_not_run("git does not show all the lines that the commits add")
+        return size
+
+    def changed(self, commits: list[str], merges: str) -> Counter[tuple[str, str]]:
+        """Each commit with each path that it adds, changes or moves a file to, and how many times git lists the two."""
+        with self.started(
+            "log",
+            "--format=%x00%x00%H",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=d",
+            "-z",
+            *self.options,
+            merges,
+            *commits,
+        ) as process:
+            listed = process.stdout.read()
+        found = Counter()
+        record = re.compile(rb"\0\0([0-9a-f]+)\0(?:\n((?:[^\0]+\0)*))?")
+        position = 0
+        while position < len(listed):
+            commit = record.match(listed, position)
+            if not commit:
+                could_not_run("git lists the files of the commits in a form that the check does not know")
+            name = commit[1].decode("ascii")
+            found.update((name, decoded(path)) for path in (commit[2] or b"").split(b"\0")[:-1])
+            position = commit.end()
+        return found
+
+    def scan(self, commits: list[str], merges: str, paths: Iterable[tuple[str, str]]) -> list[dict]:
+        """What gitleaks reports in these commits, each with its name, once it has read all that they add."""
+        options = ["--pretty=medium", *self.options, merges, *commits]
+        # Without --platform=none, gitleaks logs an error for an address of the remote that it cannot read.
+        report, log = run_gitleaks(
+            "git",
+            ".",
+            "--platform=none",
+            f"--log-opts={' '.join(options)}",
+            folder=self.folder,
+            environment=self.environment,
+        )
+        whole = scanned(log) == self.added(commits, merges)
+        if len(commits) == 1:
+            commit = commits[0]
+            if not whole:
+                # The one case known: gitleaks drops a file whose name ends in a backslash, and says nothing.
+                dropped = sorted(path for name, path in paths if name == commit and path.endswith("\\"))
+                if dropped:
+                    could_not_run(f"{place(commit, dropped[0])}, gitleaks does not read it whole")
+                could_not_run(f"Commit {short(commit)}, gitleaks does not read all that it adds")
+            return [found | {"Commit": commit} for found in report]
+        # gitleaks loses the name of the commit after the word "commit" in what git says of a conflict, and after a date
+        # that it cannot read.
+        if whole and all(found["Commit"] for found in report):
+            return report
+        half = len(commits) // 2
+        return [found for part in (commits[:half], commits[half:]) for found in self.scan(part, merges, paths)]
+
+
+def as_gitleaks_gives(path: str) -> str:
+    """The path with U+FFFD for each byte that is not UTF-8."""
+    return re.sub("[\udc80-\udcff]", "\ufffd", path)
+
+
+def fingerprint(commit: str, path: str, rule: str, line: int) -> str:
+    """As gitleaks gives it, with its accents, but for the characters that do not print: a line break in the name of a file
+    becomes \\n. .gitleaksignore takes what is printed."""
+    printed = "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii") for char in path
+    )
+    return f"{commit}:{printed}:{rule}:{line}"
+
+
+def scan_commits(revisions: list[str], exceptions: set[str]) -> list[Finding]:
+    """The possible secrets in the content and in the messages of the commits that git rev-list gives for these arguments,
+    in its order. The exceptions are fingerprints."""
+    findings = set()
+    with tempfile.TemporaryDirectory(prefix="git-checks-") as folder:
+        history = History(folder)
+        commits = history.commits(*revisions)
+        for batch in batched(commits, COMMITS_AT_ONCE):
+            parents = history.commits("--no-walk", "--parents", *batch)
+            more = [commit for commit in batch if len(parents[commit]) > 2]
+            others = [commit for commit in batch if len(parents[commit]) <= 2]
+            for part, merges in ((others, MERGE_OF_TWO), (more, MERGE_OF_MORE)):
+                if part:
+                    findings |= scan_content(history, part, merges, parents)
+    findings = {finding for finding in findings if finding.fingerprint not in exceptions}
+    for batch in batched(commits, COMMITS_AT_ONCE):
+        # What git log prints of a message stops at a NUL byte. In the commit itself, the message follows the first empty
+        # line.
+        texts = contents("commit", "a commit", list(batch))
+        messages = {(commit, ""): text.partition(b"\n\n")[2] for commit, text in zip(batch, texts, strict=True)}
+        findings |= set(scan_folder(messages, allow_comment=False))
+    order = {commit: number for number, commit in enumerate(commits)}
+    return sorted(findings, key=lambda finding: (order[finding.commit], finding))
+
+
+def scan_content(history: History, commits: list[str], merges: str, parents: dict[str, list[str]]) -> set[Finding]:
+    """The possible secrets in what these commits add, whatever the exceptions."""
+    changed = history.changed(commits, merges)
+    # gitleaks gives a value twice when it finds it as it stands and again once decoded; the tags tell the two apart.
+    reported = Counter(
+        (found["Commit"], found["File"], found["RuleID"], found["StartLine"], *found["Tags"])
+        for found in history.scan(commits, merges, changed)
+    )
+
+    def own(commit: str, times: int) -> bool:
+        """Whether the merge itself brings what is seen so many times. A merge of three branches or more is shown against
+        each of its parents: what it brings is seen each time, what a parent already has is not seen against that one."""
+        return merges != MERGE_OF_MORE or times >= len(parents[commit])
+
+    real = {(commit, as_gitleaks_gives(path)): path for commit, path in changed}
+    findings = set()
+    for (commit, file, rule, line, *_), times in reported.items():
+        # The names are looked at below, for binary files too.
+        if rule == KEY_CONTAINER or not own(commit, times):
+            continue
+        # For a file that had a conflict, gitleaks puts b/ in front of its path.
+        path = real.get((commit, file)) or real.get((commit, file.removeprefix("b/")), file)
+        findings.add(Finding(commit, path, line, line, rule, fingerprint(commit, file, rule, line)))
+    for (commit, path), times in changed.items():
+        if path.lower().endswith((".p12", ".pfx")) and own(commit, times):
+            printed = fingerprint(commit, as_gitleaks_gives(path), KEY_CONTAINER, 0)
+            findings.add(Finding(commit, path, 0, 0, KEY_CONTAINER, printed))
+    return findings
+
+
+def pushed() -> list[str]:
+    """What git is about to push, as it says on the standard input: a line for each reference, with its name here, the
+    commit, its name there, and the commit that the remote has. A name here may hold spaces."""
+    if sys.stdin is None:
+        could_not_run("git gives no list of what is pushed")
+    commits = []
+    listed = sys.stdin.buffer.read()
+    for line in listed.removesuffix(b"\n").split(b"\n") if listed else []:
+        fields = line.decode("ascii", "replace").rsplit(" ", 3)
+        if len(fields) != 4 or not COMMIT_NAME.fullmatch(fields[1]) or not COMMIT_NAME.fullmatch(fields[3]):
+            could_not_run("git lists what is pushed in a form that the check does not know")
+        # A name of zeros: the reference is deleted there.
+        if fields[1].strip("0"):
+            commits.append(fields[1])
+    return commits
+
+
+def recorded_exceptions() -> set[str]:
+    """The lines of .gitleaksignore in the last commit. They are fingerprints, which name a commit; an entry without one is
+    equal to none, so it does not count."""
+    # It prints nothing, with status 1, without a last commit or without the file in it.
+    name = git("rev-parse", "--verify", "--quiet", "HEAD:.gitleaksignore", accepted=(0, 1))
+    if not name:
+        return set()
+    return {line.strip() for line in decoded(git("cat-file", "-p", name.decode("ascii").strip())).split("\n")}
+
+
+def check_push():
+    commits = pushed()
+    if not commits:
+        return
+    findings = scan_commits([*commits, "--not", "--remotes"], recorded_exceptions())
+    if not findings:
+        return
+    content = any(finding.path for finding in findings)
+    message = any(not finding.path for finding in findings)
+    advice = "Take a real secret out of the commit" if content else "Reword the message"
+    if content and message:
+        advice += ", and reword the message"
+    advice += (
+        ": with git commit --amend if it is the last commit, with git rebase -i if it is an older one."
+    )
+    if content:
+        advice += (
+            " If it is not a secret, put its fingerprint on a line of the file .gitleaksignore, at the top of the "
+            "repository, and commit that file."
+        )
+    refuse(f"{refused('Push', findings)}\n{places(findings)}\n{advice} Then push again.")
+
+
+def print_history(revisions: list[str]):
+    if not revisions:
+        could_not_run("git-checks history was not told which commits to read")
+    # Such as two arguments between one pair of quotes.
+    if any(" " in revision for revision in revisions):
+        could_not_run("git-checks history takes no argument with a space")
+    # Without this, nobody would hear that a wrong name of an author, or the option --quiet, leaves nothing to read.
+    if not git("rev-list", "--max-count=1", *revisions, "--"):
+        could_not_run("no commit fits what git-checks history was given")
+    findings = scan_commits(revisions, set())
+    for finding in findings:
+        print(finding.fingerprint or fingerprint(finding.commit, "message", finding.rule, finding.first_line))
+    sys.exit(1 if findings else 0)
+
+
+# --- How a finding is said.
+
+
+@cache
+def short(commit: str) -> str:
+    return git("rev-parse", "--short=7", commit).decode("ascii").strip()
+
+
+def place(commit: str, path: str) -> str:
+    if commit:
+        return f"Commit {short(commit)}, " + (f"file {escaped(path)}" if path else "its message")
     return f"File {escaped(path)}" if path else "The message"
 
 
-def places(findings: list[Finding]) -> str:
+def refused(what: str, findings: list[Finding]) -> str:
     count = len(findings)
-    lines = [f"Commit refused: {count} possible secret{'' if count == 1 else 's'}."]
+    return f"{what} refused: {count} possible secret{'' if count == 1 else 's'}."
+
+
+def places(findings: list[Finding]) -> str:
+    lines = []
     for finding in findings:
         line = f", line {finding.first_line}" if finding.first_line else ""
-        lines.append(f"{place(finding.path)}{line}, rule {finding.rule}.")
+        lines.append(f"{place(finding.commit, finding.path)}{line}, rule {finding.rule}.")
+        if finding.fingerprint:
+            lines.append(f"Fingerprint: {finding.fingerprint}")
     return "\n".join(lines)
 
 
@@ -455,8 +792,12 @@ def main(arguments: list[str]):
             check_files()
         case ["secrets", message]:
             check_message(message)
+        case ["secrets", _, _]:  # the name of the remote and its address
+            check_push()
         case ["secrets", *others]:
             could_not_run(f"the check of secrets does not know an event with {len(others)} arguments")
+        case ["history", *revisions]:
+            print_history(revisions)
         case _:
             could_not_run("git-checks was not told what to check")
 

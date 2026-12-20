@@ -110,10 +110,11 @@ g() {
   env -i HOME="$GC_HOME" PATH="$_gc_bash" GIT_CONFIG_NOSYSTEM=1 TMPDIR="$WORK/hooks-tmp" "${GC_ENV[@]}" \
     "$GC_GIT" -C "$repo" "$@"
 }
-# new_repo NAME: makes an empty repository, on the branch main. Prints its path.
+# new_repo NAME [OPTION...]: makes an empty repository, on the branch main, with these options of git init. Prints its path.
 new_repo() {
   local repo=$WORK/repos/$1
-  { mkdir -p "$WORK/repos" && mkdir "$repo" && g "$repo" init -q -b main; } || could_not_run "cannot make the repository $1"
+  { mkdir -p "$WORK/repos" && mkdir "$repo" && g "$repo" init -q -b main "${@:2}"; } \
+    || could_not_run "cannot make the repository $1"
   echo "$repo"
 }
 
@@ -154,7 +155,7 @@ fake_token() {
 # by_ear FILE [FINGERPRINT]...: the text is readable by ear: it is not empty, it holds only printable ASCII and line
 # breaks, and no punctuation mark three times in a row. Each FINGERPRINT must end a line of the text, alone there or
 # after a space. Its letters may be outside ASCII, nothing else of it: a file name may have an accent, which macOS writes
-# as a mark of its own after the letter (U+0300 to U+036F).
+# as a mark of its own after the letter (U+0300 to U+036F). gitleaks gives a byte that is not UTF-8 as U+FFFD.
 by_ear() {
   local file=$1 text="" line before start fingerprint letters
   local -A shown=()
@@ -177,7 +178,7 @@ by_ear() {
       esac
     done
     # The marks first, as bytes: sed knows no range of them as characters.
-    letters=$(LC_ALL=C sed -E $'s/\314[\200-\277]|\315[\200-\257]/x/g' <<<"${line#"$before"}" \
+    letters=$(LC_ALL=C sed -E $'s/\314[\200-\277]|\315[\200-\257]|\357\277\275/x/g' <<<"${line#"$before"}" \
       | LC_ALL=C.UTF-8 sed 's/[[:alpha:]]/x/g') || could_not_run "by_ear: sed failed"
     text+=$before$letters$'\n'
   done <"$WORK/by-ear"
@@ -250,4 +251,84 @@ _gc_try_text_checks() {
     printf 'It is %s.\n' "$bad" >"$file"
     if no_value "$file" "no such value" "$value" "$list"; then could_not_run "no_value misses a value or a part of one"; fi
   done
+}
+
+# --- What the tests of the hooks share. One calls hook_setup after gc_setup. start CASE begins a case and finish ends it:
+# ok when no check of it went wrong, COULD NOT RUN when it made none. bad REASON: a check of it went wrong.
+NL=$'\n'
+FAULT="Nothing was checked, so git refuses. The fault is in dothome's checks."
+# hook_setup sets PROGRAM, the program that fcaddet's hook runs, empty without one, and OUT, the file that holds what the
+# last command of a check printed.
+hook_setup() {
+  OUT=$WORK/out
+  # git config ends with status 1 when there is no such setting.
+  PROGRAM=$(g "$WORK" config --get hook.dothome-secrets.command) || [ $? = 1 ] || could_not_run "git cannot read its settings"
+  PROGRAM=${PROGRAM%% *}
+  [ -z "$PROGRAM" ] || [ -x "$PROGRAM" ] || could_not_run "the program of the hook is not there: $PROGRAM"
+}
+start() { CASE=$1 CHECKS=0 BAD=no VALUES=(); }
+bad() { BAD=yes; wrong "$CASE" "$1"; }
+finish() {
+  [ "$CHECKS" -gt 0 ] || could_not_run "the case $CASE checks nothing"
+  if [ "$BAD" = no ]; then ok "$CASE"; fi
+}
+# token: sets TOKEN to a new made-up token, which no output may show.
+token() { TOKEN=$(fake_token); VALUES+=("$TOKEN"); }
+# put REPO PATH [TEXT]: writes TEXT and a line break, or stdin, to that file of the repository, and stages it.
+put() { write "$@"; must "$1" add -- "$2"; }
+write() {
+  mkdir -p "$(dirname "$1/$2")" || could_not_run "cannot make the folder of a file"
+  if [ $# -gt 2 ]; then printf '%s\n' "$3"; else cat; fi >"$1/$2" || could_not_run "cannot write a file"
+}
+# notes VALUE: a text of five lines with VALUE on the third.
+notes() { printf 'Notes.\n\nThe packages are at https://packages.example/%s for now.\n\nThe end.\n' "$1"; }
+# random BYTES: a NUL byte and then that many random ones.
+random() { printf '\0'; head -c "$1" /dev/urandom; }
+# pem KIND: a block of that kind, with a made-up content.
+pem() {
+  local i
+  printf -- '-----BEGIN %s-----\n' "$1"
+  for i in 1 2 3 4 5; do fake_text 64; done
+  printf -- '-----END %s-----\n' "$1"
+}
+# now: the time in milliseconds.
+now() { date +%s%3N || could_not_run "date failed"; }
+# must REPO ARGUMENT...: a git command that only prepares a case.
+must() {
+  g "$@" </dev/null >"$WORK/must.log" 2>&1 || { sed 's/^/    /' "$WORK/must.log" >&2; could_not_run "git ${*:2:2} failed"; }
+}
+# past REPO SUBJECT: commits what is staged without the checks.
+past() { must "$1" commit -q --no-verify -m "${2:-docs: before}"; }
+# said: prints OUT when it holds none of the values, for the reader of a wrong case.
+said() {
+  if [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then echo "    (what it printed holds a value)"; return 0; fi
+  LC_ALL=C sed -n '1,12s/[^ -~]/?/g; 1,12s/^/    /p' "$OUT"
+}
+# holds WHAT WANTED TEXT: OUT holds that TEXT, or does not when WANTED is empty.
+holds() {
+  if [ -n "$2" ] && ! gc_grep -F -e "$3" "$OUT"; then bad "$1: it does not say: $3"; fi
+  if [ -z "$2" ] && gc_grep -F -e "$3" "$OUT"; then bad "$1: it says, out of place: $3"; fi
+}
+# cannot_said WHAT REASON: what is printed is COULD NOT RUN with that REASON, and whose fault it is, and nothing else.
+# REASON is a pattern of bash, for the numbers that a case cannot know.
+cannot_said() {
+  local expected=no
+  # shellcheck disable=SC2053 # REASON is a pattern
+  if [[ $(<"$OUT") == "COULD NOT RUN: "$2.$NL$FAULT ]]; then expected=yes; fi
+  if [ "$STATUS" -eq 0 ]; then
+    bad "$1: it is accepted"
+  elif [ "${#VALUES[@]}" -gt 0 ] && ! no_value "$OUT" "${VALUES[@]}"; then
+    bad "$1: $GC_WHY"
+  elif [ "$expected" = no ]; then
+    said
+    bad "$1: it does not say only COULD NOT RUN, \"$2\", and whose fault it is"
+  elif ! by_ear "$OUT"; then
+    bad "$1: not readable by ear: $GC_WHY"
+  fi
+}
+# direct FOLDER ARGUMENT...: the program of the hook, started in that folder with the standard input of direct and
+# GC_ENV. Sets STATUS and OUT.
+direct() {
+  CHECKS=$((CHECKS + 1)) STATUS=0
+  env -i -C "$1" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "${GC_ENV[@]}" "$PROGRAM" "${@:2}" >"$OUT" 2>&1 || STATUS=$?
 }
