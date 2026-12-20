@@ -17,6 +17,8 @@
 #   repository asks for them; a repository's own hook runs in .git/hooks and in its own core.hooksPath.
 #
 # Not seen: a setting that depends on the repository, such as an includeIf on a folder; a shell function that replaces git.
+# Started, as at each commit of yours: the hooks of your own configuration for other events, such as post-commit, a filter
+# of a global attributes file, and core.alternateRefsCommand.
 #
 # Harmless by construction. The repositories are in a temporary folder, empty of templates, and git itself must say that
 # they are there before anything is written in them. The remote of each has a name of its own, a folder of the same
@@ -53,14 +55,31 @@ command -v mktemp >/dev/null 2>&1 || could_not_run "no mktemp on PATH"
 TRACES_OFF=(GIT_TRACE=0 GIT_TRACE_PACK_ACCESS=0 GIT_TRACE_PACKET=0 GIT_TRACE_PACKFILE=0 GIT_TRACE_PERFORMANCE=0
   GIT_TRACE_REFS=0 GIT_TRACE_SETUP=0 GIT_TRACE_SHALLOW=0 GIT_TRACE_CURL=0 GIT_TRACE_FSMONITOR=0 GIT_TRACE2=0
   GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0)
-# Before anything else: a variable that leads git to another repository would make every command of the cases work in it.
-# The variables of settings, GIT_CONFIG_COUNT and the like, are part of what is checked.
-local_vars=$(env "${TRACES_OFF[@]}" "$GIT" rev-parse --local-env-vars) || could_not_run "git rev-parse --local-env-vars failed"
+# Before anything else, the variables of the environment that start with GIT_. Those that git rev-parse --local-env-vars
+# names lead git to another repository, or to another file of settings (GIT_CONFIG itself too): COULD NOT RUN, except the
+# settings (GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT, which are part of what is checked) and GIT_NO_REPLACE_OBJECTS,
+# which leads nowhere. And only the names that follow pass, each in the manual of git (git, git-config, git-init) or in
+# git-prompt.sh: any other, such as GIT_REFERENCE_BACKEND or GIT_NAMESPACE, may lead git elsewhere, and this script does
+# not know.
+local_vars=$(env LANGUAGE=en "${TRACES_OFF[@]}" "$GIT" rev-parse --local-env-vars) \
+  || could_not_run "git cannot read your configuration, or cannot run: see the line above (git rev-parse --local-env-vars failed)"
 for var in $local_vars; do
-  case $var in GIT_CONFIG*) continue ;; esac
+  case $var in GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT | GIT_NO_REPLACE_OBJECTS) continue ;; esac
   if [ "${!var+set}" = set ]; then
     could_not_run "$var is set in this shell, and leads git to another repository. Open a new shell, and run this again"
   fi
+done
+for var in $(compgen -e); do
+  case $var in
+    GIT_CONFIG_COUNT | GIT_CONFIG_KEY_[0-9]* | GIT_CONFIG_VALUE_[0-9]* | GIT_CONFIG_PARAMETERS) ;;
+    GIT_CONFIG_GLOBAL | GIT_CONFIG_SYSTEM | GIT_CONFIG_NOSYSTEM) ;;
+    GIT_ALLOW_PROTOCOL | GIT_TERMINAL_PROMPT | GIT_EDITOR | GIT_SEQUENCE_EDITOR | GIT_ASKPASS | GIT_PAGER | GIT_TRACE*) ;;
+    GIT_AUTHOR_NAME | GIT_AUTHOR_EMAIL | GIT_AUTHOR_DATE | GIT_COMMITTER_NAME | GIT_COMMITTER_EMAIL | GIT_COMMITTER_DATE) ;;
+    GIT_SSH | GIT_SSH_COMMAND | GIT_SSH_VARIANT | GIT_EXTERNAL_DIFF | GIT_TEMPLATE_DIR | GIT_NO_REPLACE_OBJECTS | GIT_PS1_*) ;;
+    GIT_*)
+      could_not_run "$var is set in this shell, and this script does not know whether it leads git elsewhere. Open a new shell, and run this again"
+      ;;
+  esac
 done
 make_workdir
 mkdir "$WORK/tmp" "$WORK/repos" || could_not_run "cannot make the temporary folders"
@@ -85,7 +104,7 @@ gc_adopt "$GIT" "$HOME" "$PATH"
 # core.hooksPath and nothing that the hooks read.
 CASE_SETTINGS=(-c commit.gpgSign=false -c tag.gpgSign=false -c push.gpgSign=false -c core.fsmonitor=false -c gc.auto=0
   -c maintenance.auto=false -c credential.helper= -c core.askPass=true -c core.editor=true -c core.pager=cat
-  -c init.templateDir= -c push.default=simple -c push.autoSetupRemote=false -c push.followTags=false
+  -c init.templateDir= -c core.excludesFile= -c push.default=simple -c push.autoSetupRemote=false -c push.followTags=false
   -c "user.name=$GC_NAME" -c "user.email=$GC_EMAIL")
 # g REPO ARGUMENT...: git in REPO, a folder of the temporary folder, with the user's environment and these settings. It
 # replaces the helper's g, which empties the environment. No step depends on a cd.
@@ -96,7 +115,7 @@ g() {
     "$WORK" | "$WORK"/*) ;;
     *) could_not_run "a git command was asked for a folder outside the temporary folder: $repo" ;;
   esac
-  env TMPDIR="$WORK/hooks-tmp" GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true \
+  env LANGUAGE=en TMPDIR="$WORK/hooks-tmp" GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true \
     GIT_ASKPASS=true GIT_PAGER=cat "${TRACES_OFF[@]}" "$GC_GIT" --no-pager -C "$repo" "${CASE_SETTINGS[@]}" "$@"
 }
 # real ARGUMENT...: what you would run yourself, with your own environment, in a folder that is no repository of yours.
@@ -111,6 +130,12 @@ real_failed_text() { LC_ALL=C sed -n '1,6s/[^ -~]/?/g; 1,6s/^/    /p' "$ERR" >&2
 real_failed() {
   real_failed_text
   could_not_run "$1 failed (status $STATUS)"
+}
+# not_so CASE REASON: the case is not so. The fault first, then what should be: "WRONG: REASON. It should be: CASE."
+not_so() {
+  local reason=${2%.}
+  wrong "$1" "$2" >/dev/null
+  echo "WRONG: $reason. It should be: $1."
 }
 # lg REPO ARGUMENT...: g, with its status in STATUS and what it printed, errors too, in OUT.
 lg() { STATUS=0; g "$@" </dev/null >"$OUT" 2>&1 || STATUS=$?; }
@@ -154,7 +179,7 @@ newrepo() {
 }
 
 # --- the git
-version=$(env "${TRACES_OFF[@]}" "$GIT" --version) || could_not_run "git --version failed"
+version=$(env LANGUAGE=en "${TRACES_OFF[@]}" "$GIT" --version) || could_not_run "git --version failed"
 number=${version#git version }
 if [[ $number =~ ^([0-9]+)\.([0-9]+) ]]; then
   major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
@@ -206,18 +231,18 @@ check_hook commit-msg dothome-secrets
 check_hook commit-msg dothome-commits
 check_hook pre-push dothome-secrets
 if [ -n "$off" ]; then
-  wrong "$C_LISTED" "git does not run ${off#; }. Look at hook.NAME.enabled and hook.EVENT.enabled in ~/.gitconfig, in /etc/gitconfig, in the installed file, and in the variables GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG_COUNT of this shell"
+  not_so "$C_LISTED" "git does not run ${off#; }. Look at hook.NAME.enabled and hook.EVENT.enabled in ~/.gitconfig, in /etc/gitconfig, in the installed file, and in the variables GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG_COUNT of this shell"
 elif [ -z "$missing" ]; then
   ok "$C_LISTED"
 else
-  wrong "$C_LISTED" "git does not list ${missing#; }. The switch may not have been made yet, or this shell was opened before it"
+  not_so "$C_LISTED" "git does not list ${missing#; }. The switch may not have been made yet, or this shell was opened before it"
 fi
 if [ "${#listed[@]}" -eq 0 ]; then
-  wrong "$C_GLOBAL" "git lists none of the hooks, so none is global"
+  not_so "$C_GLOBAL" "git lists none of the hooks, so none is global"
 elif [ -z "$notglobal" ]; then
   ok "$C_GLOBAL"
 else
-  wrong "$C_GLOBAL" "${notglobal#; }, not global, so they would not be in every repository"
+  not_so "$C_GLOBAL" "${notglobal#; }, not global, so they would not be in every repository"
 fi
 
 # --- your own configuration, read for one key
@@ -225,7 +250,7 @@ real "$GIT" config --get core.hooksPath
 if [ "$STATUS" -eq 1 ]; then
   ok "$C_HOOKSPATH"
 elif [ "$STATUS" -eq 0 ]; then
-  wrong "$C_HOOKSPATH" "your configuration sets core.hooksPath, so git no longer runs the hooks in a repository's own .git/hooks. Take it out of the configuration"
+  not_so "$C_HOOKSPATH" "your configuration sets core.hooksPath, so git no longer runs the hooks in a repository's own .git/hooks. Take it out of the configuration"
 else
   real_failed "git config for core.hooksPath"
 fi
@@ -233,7 +258,7 @@ real "$GIT" config --type=bool --get merge.log
 if [ "$STATUS" -eq 0 ] && [ "$(<"$OUT")" = true ]; then
   ok "$C_MERGELOG"
 elif [ "$STATUS" -le 1 ]; then
-  wrong "$C_MERGELOG" "merge.log is not on in your configuration, so a merge message does not list the merged commits"
+  not_so "$C_MERGELOG" "merge.log is not on in your configuration, so a merge message does not list the merged commits"
 else
   real_failed "git config for merge.log"
 fi
@@ -244,7 +269,7 @@ if [ -e /etc/NIXOS ]; then
   if [ "$(<"$OUT")" = "chore(flake): update inputs" ]; then
     ok "$C_NIX"
   else
-    wrong "$C_NIX" "nix does not say \"chore(flake): update inputs\" for commit-lock-file-summary, so nix flake update --commit-lock-file makes a commit that a repository asking for Conventional Commits refuses. The switch may not have been made yet"
+    not_so "$C_NIX" "nix does not say \"chore(flake): update inputs\" for commit-lock-file-summary, so nix flake update --commit-lock-file makes a commit that a repository asking for Conventional Commits refuses. The switch may not have been made yet"
   fi
 fi
 
@@ -259,19 +284,19 @@ repo=$REPO
 seed "$repo"
 lg "$repo" commit -q -m "docs: ask for the checks"
 if [ "$STATUS" -ne 0 ]; then
-  wrong "$C_CLEAN" "a clean commit is refused or fails"
+  not_so "$C_CLEAN" "a clean commit is refused or fails"
   said
 else
   lg "$repo" push -q "$REMOTE" main
   if [ "$STATUS" -ne 0 ]; then
-    wrong "$C_CLEAN" "a clean push is refused or fails"
+    not_so "$C_CLEAN" "a clean push is refused or fails"
     said
   else
     rev "$repo" rev-parse --verify HEAD
     head_after=$REV
     remote_head clean
     if [ "$REV" != "$head_after" ]; then
-      wrong "$C_CLEAN" "the clean push was accepted, but the throwaway remote does not hold the commit"
+      not_so "$C_CLEAN" "the clean push was accepted, but the throwaway remote does not hold the commit"
     else
       ok "$C_CLEAN"
     fi
@@ -297,20 +322,20 @@ status_commit=$STATUS
 # A commit that was accepted is taken back, so that the next case starts from the same place.
 if [ "$status_commit" -eq 0 ]; then must "$repo" reset -q --soft HEAD^; fi
 if [ "$status_commit" -eq 0 ]; then
-  wrong "$C_TOKEN_COMMIT" "a commit that holds a made-up token was accepted"
+  not_so "$C_TOKEN_COMMIT" "a commit that holds a made-up token was accepted"
   said
 elif ! no_value "$OUT" "$TOKEN"; then
-  wrong "$C_TOKEN_COMMIT" "the refusal shows the token"
+  not_so "$C_TOKEN_COMMIT" "the refusal shows the token"
 elif gc_grep -F -e "COULD NOT RUN" "$OUT"; then
-  wrong "$C_TOKEN_COMMIT" "the check could not run, so git refused for that and not for the token"
+  not_so "$C_TOKEN_COMMIT" "the check could not run, so git refused for that and not for the token"
   said
 elif ! gc_grep -F -e "Commit refused:" "$OUT" || ! gc_grep -F -e "possible secret" "$OUT"; then
-  wrong "$C_TOKEN_COMMIT" "git refused, but not with the refusal of dothome's secrets check"
+  not_so "$C_TOKEN_COMMIT" "git refused, but not with the refusal of dothome's secrets check"
   said
 else
   rev "$repo" rev-parse --verify HEAD
   if [ "$REV" != "$before" ]; then
-    wrong "$C_TOKEN_COMMIT" "git refused, but a commit was made"
+    not_so "$C_TOKEN_COMMIT" "git refused, but a commit was made"
   else
     ok "$C_TOKEN_COMMIT"
   fi
@@ -322,20 +347,20 @@ remote_head asks
 remote_before=$REV
 lg "$repo" push -q "$REMOTE" main
 if [ "$STATUS" -eq 0 ]; then
-  wrong "$C_TOKEN_PUSH" "a push of a commit with a made-up token was accepted"
+  not_so "$C_TOKEN_PUSH" "a push of a commit with a made-up token was accepted"
   said
 elif ! no_value "$OUT" "$TOKEN"; then
-  wrong "$C_TOKEN_PUSH" "the refusal shows the token"
+  not_so "$C_TOKEN_PUSH" "the refusal shows the token"
 elif gc_grep -F -e "COULD NOT RUN" "$OUT"; then
-  wrong "$C_TOKEN_PUSH" "the check could not run, so git refused for that and not for the token"
+  not_so "$C_TOKEN_PUSH" "the check could not run, so git refused for that and not for the token"
   said
 elif ! gc_grep -F -e "Push refused: 1 possible secret." "$OUT"; then
-  wrong "$C_TOKEN_PUSH" "git refused, but not with the refusal of dothome's secrets check"
+  not_so "$C_TOKEN_PUSH" "git refused, but not with the refusal of dothome's secrets check"
   said
 else
   remote_head asks
   if [ "$REV" != "$remote_before" ]; then
-    wrong "$C_TOKEN_PUSH" "git refused, but the throwaway remote changed"
+    not_so "$C_TOKEN_PUSH" "git refused, but the throwaway remote changed"
   else
     ok "$C_TOKEN_PUSH"
   fi
@@ -348,10 +373,10 @@ must "$repo" add -- loose.nix
 lg "$repo" commit -q -m "feat: add a file"
 accepted=$STATUS
 if [ "$STATUS" -eq 0 ]; then
-  wrong "$C_FORMAT" "a commit of a Nix file that nixfmt would change was accepted"
+  not_so "$C_FORMAT" "a commit of a Nix file that nixfmt would change was accepted"
   said
 elif ! gc_grep -F -e "Commit refused: File loose.nix is not formatted." "$OUT"; then
-  wrong "$C_FORMAT" "git refused, but not for the formatting of the file"
+  not_so "$C_FORMAT" "git refused, but not for the formatting of the file"
   said
 else
   ok "$C_FORMAT"
@@ -363,10 +388,10 @@ printf 'A change.\n' >"$repo/notes.txt" || could_not_run "cannot write a file"
 must "$repo" add -- notes.txt
 lg "$repo" commit -q -m "fixed some things"
 if [ "$STATUS" -eq 0 ]; then
-  wrong "$C_MESSAGE" "a message outside Conventional Commits was accepted"
+  not_so "$C_MESSAGE" "a message outside Conventional Commits was accepted"
   said
 elif ! gc_grep -F -e "The first line must be a type" "$OUT"; then
-  wrong "$C_MESSAGE" "git refused, but not for the form of the message"
+  not_so "$C_MESSAGE" "git refused, but not for the form of the message"
   said
 else
   ok "$C_MESSAGE"
@@ -383,10 +408,10 @@ mark_ran() {
   must "$2" add -- own.txt
   lg "$2" commit -q -m "docs: a change"
   if [ "$STATUS" -ne 0 ]; then
-    wrong "$1" "a clean commit is refused or fails in a repository with its own hook"
+    not_so "$1" "a clean commit is refused or fails in a repository with its own hook"
     said
   elif [ ! -e "$3" ]; then
-    wrong "$1" "the hook of the repository did not run"
+    not_so "$1" "the hook of the repository did not run"
   else
     ok "$1"
   fi
@@ -402,7 +427,7 @@ newrepo own-path
 repo=$REPO
 mkdir "$repo/hooks" || could_not_run "cannot make a folder"
 own_hook "$repo/hooks/pre-commit" "$WORK/ran-path"
-must "$repo" config core.hooksPath "$repo/hooks"
+must "$repo" config --file "$repo/.git/config" core.hooksPath "$repo/hooks"
 printf 'one\n' >"$repo/own.txt" || could_not_run "cannot write a file"
 mark_ran "$C_OWN_PATH" "$repo" "$WORK/ran-path"
 
