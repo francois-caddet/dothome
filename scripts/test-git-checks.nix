@@ -2,6 +2,9 @@
 # reads dothome's working tree (no ?rev=), and the home configurations as flake.nix declares them, never a copy.
 #   config.NAME         the ~/.config/git/config that homeConfigurations.NAME installs, null when it installs none
 #   withSetting         the same file for fcaddet with one git setting added, git-checks-test.marker
+#   nixSettings         the ~/.config/nix/nix.conf of fcaddet with the module for the NixOS machine, homeModules.fcaddetNixOS,
+#                       null when it installs none. home-manager's own NixOS module gives it the nix of the system; here
+#                       it is the one of nixpkgs
 #   git                 the git that fcaddet installs, null when it installs none
 #   checks              the package of the hooks that fcaddet declares, null when it declares none
 #   gitleaks, rules     the gitleaks that this package runs, and the configuration it gives it, null without it
@@ -75,6 +78,16 @@ let
   withSetting = gitConfigOf (fcaddetWith {
     programs.git.settings.git-checks-test.marker = "read";
   });
+  nixSettings =
+    let
+      home = homes.fcaddet.extendModules {
+        modules = [
+          dothome.homeModules.fcaddetNixOS
+          { nix.package = pkgs.nix; }
+        ];
+      };
+    in
+    home.config.xdg.configFile."nix/nix.conf".source or null;
   git =
     if homes.fcaddet.config.programs.git.enable then
       homes.fcaddet.config.programs.git.package
@@ -331,6 +344,7 @@ in
     lib.attrValues config
     ++ [
       withSetting
+      nixSettings
       git
       gitleaks
       rules
@@ -345,6 +359,7 @@ in
     {
       config = lib.mapAttrs (_: pathOf) config;
       withSetting = pathOf withSetting;
+      nixSettings = pathOf nixSettings;
       git = if git == null then null else lib.getExe git;
       gitleaks = if gitleaks == null then null else lib.getExe gitleaks;
       rules = pathOf rules;

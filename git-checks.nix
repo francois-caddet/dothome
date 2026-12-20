@@ -15,7 +15,9 @@
 # - formatting: every Nix file is as nixfmt writes it.
 # - commits: every message follows Conventional Commits. The types are build, chore, ci, docs, feat, fix, perf,
 #   refactor, revert, style and test. The scope is free. The first lines that git itself writes are accepted too: those
-#   of a merge and of a revert, and fixup!, squash! and amend!, which are for git rebase --autosquash.
+#   of a merge and of a revert, and fixup!, squash! and amend!, which are for git rebase --autosquash. On the NixOS
+#   machine, nix flake update --commit-lock-file commits with the message "chore(flake): update inputs", which nixos.nix
+#   sets; to give another one for one run, add --commit-lock-file-summary "TEXT".
 # Empty lines, and lines that start with #, do not count. Any other word is refused, so that a typing mistake turns no
 # check off. The file counts as it is staged. Nothing in it changes the check of secrets.
 #

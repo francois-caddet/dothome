@@ -60,6 +60,13 @@ in
   programs.notmuch.enable = true;
   programs.lieer.enable = true;
 
+  # The first line of the message of `nix flake update --commit-lock-file`, in place of "flake.lock: Update", which
+  # git-checks.nix refuses. home-manager's NixOS module gives nix.package, the nix of the system. With checkConfig the
+  # build would refuse this setting, as it does not turn flakes on; without it, it still refuses a name that nix does
+  # not know.
+  nix.settings.commit-lock-file-summary = "chore(flake): update inputs";
+  nix.checkConfig = false;
+
   # Installed packages
   home.packages = with pkgs; [
     authenticator
