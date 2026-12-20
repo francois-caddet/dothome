@@ -95,6 +95,12 @@ gc_setup() {
   GC_HOME="" GC_ENV=()
   if [ -n "$GC_CONFIG" ]; then GC_HOME=$(new_home declared "$GC_CONFIG"); fi
 }
+# gc_adopt GIT HOME PATH: for a script that needs no test set (scripts/check-git-checks-live.sh): g then runs that git, with
+# that HOME, and PATH as its PATH. Call it after make_workdir.
+gc_adopt() {
+  GC_GIT=$1 GC_HOME=$2 _gc_bash=$3 GC_ENV=()
+  mkdir "$WORK/hooks-tmp" || could_not_run "cannot make the temporary folder of the hooks"
+}
 # new_home NAME CONFIGURATION: makes a HOME with that git configuration file and a .gitconfig, which holds a name and an
 # address, as the user's does. Prints its path.
 new_home() {
@@ -298,7 +304,14 @@ pem() {
 now() { date +%s%3N || could_not_run "date failed"; }
 # must REPO ARGUMENT...: a git command that only prepares a case.
 must() {
-  g "$@" </dev/null >"$WORK/must.log" 2>&1 || { sed 's/^/    /' "$WORK/must.log" >&2; could_not_run "git ${*:2:2} failed"; }
+  g "$@" </dev/null >"$WORK/must.log" 2>&1 || {
+    if [ -n "${VALUES+set}" ] && ! no_value "$WORK/must.log" "${VALUES[@]}"; then
+      echo "    (what git printed holds a made-up value, so it is not shown)" >&2
+    else
+      sed 's/^/    /' "$WORK/must.log" >&2
+    fi
+    could_not_run "git ${*:2:2} failed"
+  }
 }
 # past REPO SUBJECT: commits what is staged without the checks.
 past() { must "$1" commit -q --no-verify -m "${2:-docs: before}"; }
