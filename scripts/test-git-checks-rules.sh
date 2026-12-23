@@ -23,6 +23,7 @@ CASES=(
   wpa-passphrase-hostapd wpa-password wpa-passwd
   github-token github-token-in-lock github-token-beside-go-sum
   allow-above
+  key-whole key-patch-removed key-comment-dashes key-no-end key-lone-line
   build-no-list build-empty-list build-same-name build-misses-token build-no-key-rule build-other-key-pattern
   package-committed-key package-committed-type package-committed-text
   package-convco-key package-convco-type package-convco-text
@@ -32,7 +33,7 @@ CASES=(
   none-url-interpolated none-url-postgres none-url-password none-url-oauth-basic none-url-ssh none-url-port
   none-url-too-short none-url-repeated none-psk-file none-psk-substituted none-psk-interpolated none-psk-variable
   none-psk-unquoted none-psk-in-text none-psk-words-after none-psk-beside-text none-psk-parameter none-psk-prompt
-  none-psk-lengths none-psk-repeated
+  none-psk-lengths none-psk-repeated none-key-example none-key-examples none-key-lone-line
 )
 gc_setup
 { [ -x "$GC_GITLEAKS" ] && [ -s "$GC_RULES" ]; } \
@@ -69,6 +70,21 @@ found() {
     ok "$1"
   else
     wrong "$1" "$2 does not find one secret at each of these lines: $3; found: ${FOUND:-nothing}"
+  fi
+}
+# keys CASE PLACES FILE: in the text on stdin, the two rules of private keys find exactly PLACES, "RULE:LINE" each, in the
+# order of the lines and joined with spaces: a block that both rules find, or the wrong one, is wrong.
+keys() {
+  local places
+  scan "$1" "$3"
+  places=$(jq -r 'map(select(.RuleID == "private-key" or .RuleID == "private-key-no-end") | [.StartLine, .RuleID])
+    | sort | map("\(.[1]):\(.[0])") | join(" ")' "$WORK/report.json") || could_not_run "cannot read gitleaks' report on $1"
+  if [ "$READ" = no ]; then
+    wrong "$1" "gitleaks does not read $3"
+  elif [ "$places" = "$2" ]; then
+    ok "$1"
+  else
+    wrong "$1" "the rules of private keys do not find exactly $2; found: ${FOUND:-nothing}"
   fi
 }
 # none CASE FILE: in the text on stdin, read whole, no rule finds anything.
@@ -438,6 +454,28 @@ Notes.
 
 The token is $token for now.
 END
+# Private keys: gitleaks' rule private-key, replaced by two in git-checks/gitleaks-config.nix. private-key takes a block
+# up to its last line, five dashes or more in front of it, as in a patch that removes a key or a comment of SQL.
+# private-key-no-end takes a block without its last line up to the next first line, which the key below keeps.
+key=$(pem "RSA PRIVATE KEY")
+keys key-whole private-key:3 server.pem <<<"$(printf 'Notes.\n\n%s\n' "$key")"
+keys key-patch-removed private-key:6 key.patch <<END
+diff --git a/server.pem b/server.pem
+deleted file mode 100644
+--- a/server.pem
++++ /dev/null
+@@ -1,7 +0,0 @@
+$(sed 's/^/-/' <<<"$key")
+END
+keys key-comment-dashes private-key:2 key.sql <<END
+select 1;
+$(sed 's/^/--/' <<<"$key")
+END
+cut=$(pem "PRIVATE KEY" | sed '$d')
+keys key-no-end "private-key-no-end:1 private-key:7" server.txt <<<"$(printf '%s\n%s\n' "$cut" "$key")"
+# A first line alone, 82 characters of text, then a key.
+lone() { printf 'Notes.\n-----BEGIN PRIVATE KEY-----\n%s\n%s\n%s\n' "$(fake_text 40)" "$(fake_text 40)" "$1"; }
+keys key-lone-line "private-key-no-end:2 private-key:5" notes.txt <<<"$(lone "$key")"
 found allow-above key-as-number-list 3 radio.nix <<END
 {
   # gitleaks:allow
@@ -462,7 +500,7 @@ not_built build-empty-list badDefaults.emptyList "no list of the file names neve
 not_built build-misses-token badDefaults.missesToken "misses a token in 2 of 3 files"
 not_built build-same-name badDefaults.sameName "two rules have the same name"
 not_built build-no-key-rule badDefaults.noKeyRule "gitleaks' defaults have no rule private-key"
-not_built build-other-key-pattern badDefaults.otherKeyPattern "gitleaks' rule private-key has another pattern than the one this one narrows"
+not_built build-other-key-pattern badDefaults.otherKeyPattern "gitleaks' rule private-key has another pattern than the one replaced here"
 for tool in committed convco; do
   for fault in key type text; do
     not_built "package-$tool-$fault" "badPackage.$tool${fault^}" "git-checks: $tool does not read"
@@ -685,6 +723,14 @@ END
 none none-psk-repeated wifi.conf <<END
 psk="$(fake_shape 00001122)"
 psk=$(fake_shape 00001122 0123456789)
+END
+# An example of a key, two with a line between, which gitleaks' own pattern took for one key, and a first line alone.
+none none-key-example notes.txt <<<"$(example_key)"
+none none-key-examples notes.txt <<<"$(printf '%s\nBelow, another one.\n%s\n' "$(example_key)" "$(example_key)")"
+none none-key-lone-line notes.txt <<END
+Notes.
+-----BEGIN PRIVATE KEY-----
+The text of a key follows its first line, and it ends with the last line.
 END
 
 gc_end "gitleaks' configuration finds every planted secret and gives no false alarm"

@@ -520,9 +520,10 @@ VALUES+=("$(sed -n 2p <<<"$key")" "$(sed -n 6p <<<"$key")")
 refused "a private key after it" "$(at server.pem 8 private-key)" "$repo" commit -q -m "feat: a key"
 finish
 
-# --- Blocks of a private key. gitleaks' rule private-key, narrowed in git-checks/gitleaks-config.nix: each block stands
-# alone, so an example with fewer than 64 characters inside it takes nothing below it. gitleaks' own examples of the rule
-# give the same answers as with its own pattern.
+# --- Blocks of a private key. gitleaks' rule private-key, replaced by two in git-checks/gitleaks-config.nix: private-key
+# from a first line to the next last line, and private-key-no-end from a first line to the next first line. An example
+# with fewer than 64 characters inside it takes nothing below it, nor does a first line alone. gitleaks' own examples of
+# the rule give the same answers as with its own pattern.
 start key-blocks
 # blocks FIRST SECOND: a text with these two blocks, the second at line 7 when the first has three lines.
 blocks() { printf 'Notes.\n\n%s\n\n%s\n\nThe end.\n' "$1" "$2"; }
@@ -569,6 +570,60 @@ refused "the keys of gitleaks' own test" "$(printf '%s\n' "${places[@]}")" "$rep
 repo=$(new_repo key-gitleaks-none)
 for i in "${!others[@]}"; do put "$repo" "text-$i.txt" "${others[i]}"; done
 accepted "the texts without a key of gitleaks' own test" "$repo" commit -q -m "docs: texts"
+# Five dashes or more in front of the last line: a patch that removes a key, and a key in comments of SQL.
+repo=$(new_repo key-patch)
+{ printf 'diff --git a/server.pem b/server.pem\ndeleted file mode 100644\n--- a/server.pem\n+++ /dev/null\n'
+  printf '@@ -1,7 +0,0 @@\n'; sed 's/^/-/' <<<"$key"; } | put "$repo" key.patch
+refused "a key in a patch that removes it" "$(at key.patch 6 private-key)" "$repo" commit -q -m "feat: a patch"
+repo=$(new_repo key-sql)
+{ echo 'select 1;'; sed 's/^/--/' <<<"$key"; } | put "$repo" key.sql
+refused "a key in comments of SQL" "$(at key.sql 2 private-key)" "$repo" commit -q -m "feat: a key"
+# A key without its last line, then another block: each is named.
+repo=$(new_repo key-cut)
+cut=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$cut")")
+{ sed '$d' <<<"$cut"; echo "$other"; } | put "$repo" server.txt
+refused "a key without its last line, and one under it" \
+  "$(at server.txt 1 private-key-no-end)$NL$(at server.txt 7 private-key)" "$repo" commit -q -m "feat: keys"
+# lone ABOVE LINES KEY: ABOVE, then a first line of a key alone, LINES lines of 40 characters, and KEY.
+lone() {
+  local i
+  printf 'Notes.\n%s-----BEGIN PRIVATE KEY-----\n' "$1"
+  for ((i = 0; i < $2; i++)); do echo "Some text of forty characters, no dashes"; done
+  echo "$3"
+}
+changed=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$changed")")
+# Below 41 or 82 characters of text, the body of a key changes. The same with an example above.
+for lines in 1 2 example; do
+  above="" count=$lines
+  if [ "$lines" = example ]; then above="$(example_key)$NL" count=2; fi
+  repo=$(new_repo "key-lone-$lines")
+  lone "$above" "$count" "$key" | put "$repo" server.txt
+  past "$repo"
+  lone "$above" "$count" "$changed" | put "$repo" server.txt
+  place=$((3 + count))
+  if [ -n "$above" ]; then place=$((place + 3)); fi
+  refused "a key under a first line alone ($lines), its body changed" "$(at server.txt "$place" private-key)" \
+    "$repo" commit -q -m "feat: another key"
+done
+# Below a first line alone, each branch fills in one example, and the merge keeps both keys.
+repo=$(new_repo key-merge-lone)
+lone "" 2 "$(example_key)" | put "$repo" server.txt
+past "$repo"
+must "$repo" branch other
+lone "" 2 "$key" | put "$repo" server.txt
+past "$repo" "feat: a key"
+must "$repo" switch -q other
+lone "" 2 "$changed" | put "$repo" server.txt
+past "$repo" "feat: another key"
+must "$repo" switch -q main
+status=0
+g "$repo" merge -q --no-edit other >"$WORK/merge.log" 2>&1 || status=$?
+[ "$status" = 1 ] || could_not_run "the merge of the two keys has no conflict (status $status)"
+lone "" 2 "$key$NL$changed" | put "$repo" server.txt
+refused "two keys of two branches below a first line alone, both kept by their merge" "$(at server.txt 12 private-key)" \
+  "$repo" commit -q -m "Merge the other branch"
 finish
 
 # The repository's own files about gitleaks change nothing, nor does the configuration in the environment.

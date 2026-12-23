@@ -405,6 +405,21 @@ refused "a file moved from such a name" "$(in_file "$COMMIT" moved.txt 21)" "$re
 ordinary 1 21 | put "$repo" moved.txt
 must "$repo" commit -q --amend --no-verify -m "docs: moved"
 accepted "the same without a secret" "$repo" "${PUSH[@]}"
+# A key wholly new below a first line of a key alone, with gitleaks:allow between them, in such a name: the rule
+# private-key takes the key from its own first line, where the comment is not, so the whole reading alone finds it.
+pair marked-lone
+start_with
+alone=$(printf -- '-----BEGIN PRIVATE KEY-----\n%s\n# gitleaks:allow\n%s' "$(ordinary 1 1)" "$(ordinary 2 2)")
+[[ ${alone#*$NL} != *-----* ]] || could_not_run "the lines below a first line alone have five dashes"
+printf 'Notes.\n%s\n' "$alone" | put "$repo" 'lone\'
+past "$repo"
+publish main
+key=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$key")")
+printf 'Notes.\n%s\n%s\n' "$alone" "$key" | put "$repo" 'lone\'
+record
+refused "a key below a first line alone and a gitleaks:allow, in such a name" \
+  "$(in_file "$COMMIT" 'lone\\' 6 private-key 'lone\')" "$repo" "${PUSH[@]}"
 # When such a file adds no byte and comes first in its commit, gitleaks gives the next files of that commit the name of the
 # commit before it in what git log shows, here the newer one.
 pair marked-first

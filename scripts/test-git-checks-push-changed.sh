@@ -352,7 +352,7 @@ for end in "The end." ""; do
   printf 'Notes.\n%s\n%s\n%s%s' "$first_line" "$BODY" "$key" "${end:+$NL$end$NL}" | put "$repo" server.txt
   record
   excepted "a key without its last line, and a whole one under it${end:+, and more}" "$(in_file "$COMMIT" server.txt 8 private-key)" \
-    "$COMMIT:server.txt:private-key:8" "$(in_file "$COMMIT" server.txt 2 private-key)"
+    "$COMMIT:server.txt:private-key:8" "$(in_file "$COMMIT" server.txt 2 private-key-no-end)"
 done
 pair two-ways-inside
 inside() { printf 'key_one = [\n%s,\n# It was key_two = [ %s ]\n%s ];\n' "$(commas "${@:2:8}")" "$1" "$(commas "${@:10}")"; }
@@ -689,6 +689,65 @@ if g "$repo" merge -q --no-edit other >/dev/null 2>&1; then could_not_run "the m
 { example_key; echo "A note."; in_block "$first"; in_block "$second"; } | put "$repo" server.txt
 record "merge: both keys"
 refused "two keys of two branches, both kept by their merge" \
+  "$(in_file "$ONE" server.txt 5 private-key)$NL$(in_file "$TWO" server.txt 5 private-key)" "$repo" "${PUSH[@]}"
+# Five dashes or more in front of the last line: a patch that removes a key, and a key in comments of SQL.
+pair key-patch
+{ printf 'diff --git a/server.pem b/server.pem\ndeleted file mode 100644\n--- a/server.pem\n+++ /dev/null\n'
+  printf '@@ -1,7 +0,0 @@\n'; sed 's/^/-/' <<<"$key"; } | put "$repo" key.patch
+{ echo 'select 1;'; sed 's/^/--/' <<<"$key"; } | put "$repo" key.sql
+record
+refused "a key in a patch that removes it, and in comments of SQL" \
+  "$(in_file "$COMMIT" key.patch 6 private-key)$NL$(in_file "$COMMIT" key.sql 2 private-key)" "$repo" "${PUSH[@]}"
+# A key without its last line, then another block: each is named.
+pair key-cut
+cut=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$cut")")
+{ sed '$d' <<<"$cut"; echo "$other"; } | put "$repo" server.txt
+record
+refused "a key without its last line, and one under it" \
+  "$(in_file "$COMMIT" server.txt 1 private-key-no-end)$NL$(in_file "$COMMIT" server.txt 7 private-key)" "$repo" "${PUSH[@]}"
+# lone ABOVE LINES KEY: ABOVE, then a first line of a key alone, LINES lines of 40 characters, and KEY.
+lone() {
+  local i
+  printf 'Notes.\n%s-----BEGIN PRIVATE KEY-----\n' "$1"
+  for ((i = 0; i < $2; i++)); do echo "Some text of forty characters, no dashes"; done
+  echo "$3"
+}
+changed=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$changed")")
+# Below 41 or 82 characters of text, the body of a key changes. The same with an example above.
+for lines in 1 2 example; do
+  above="" count=$lines
+  if [ "$lines" = example ]; then above="$(example_key)$NL" count=2; fi
+  pair "key-lone-$lines"
+  lone "$above" "$count" "$key" | put "$repo" server.txt
+  past "$repo"
+  publish main
+  lone "$above" "$count" "$changed" | put "$repo" server.txt
+  record
+  place=$((3 + count))
+  if [ -n "$above" ]; then place=$((place + 3)); fi
+  refused "a key under a first line alone ($lines), its body changed" "$(in_file "$COMMIT" server.txt "$place" private-key)" \
+    "$repo" "${PUSH[@]}"
+done
+# Below a first line alone, each branch fills in one example, and the merge keeps both keys.
+pair key-merge-lone
+lone "" 2 "$(example_key)" | put "$repo" server.txt
+past "$repo"
+publish main
+must "$repo" branch other
+lone "" 2 "$(in_block "$first")" | put "$repo" server.txt
+record "feat: a key"
+ONE=$COMMIT
+must "$repo" checkout -q other
+lone "" 2 "$(in_block "$second")" | put "$repo" server.txt
+record "feat: another key"
+TWO=$COMMIT
+must "$repo" checkout -q main
+if g "$repo" merge -q --no-edit other >/dev/null 2>&1; then could_not_run "the merge of the two keys has no conflict"; fi
+lone "" 2 "$(in_block "$first")$NL$(in_block "$second")" | put "$repo" server.txt
+record "merge: both keys"
+refused "two keys of two branches below a first line alone, both kept by their merge" \
   "$(in_file "$ONE" server.txt 5 private-key)$NL$(in_file "$TWO" server.txt 5 private-key)" "$repo" "${PUSH[@]}"
 finish
 
