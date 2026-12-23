@@ -1,4 +1,16 @@
 #!/usr/bin/env bash
+# First of all, before anything is made: xtrace and verbose off. SHELLOPTS in the environment, or a BASH_ENV, may have
+# turned them on, and bash would then print each command, the made-up token with them. Then bash 4.4 or later, tested
+# with BASH_VERSION alone, which even a bash without arrays, or another shell, can read without an error.
+set +xv
+case ${BASH_VERSION:-} in
+  '' | [0-3].* | 4.[0-3].*)
+    this_shell=${BASH_VERSION:+bash $BASH_VERSION}
+    this_shell=${this_shell:-a shell that is not bash}
+    echo "COULD NOT RUN: this script needs bash 4.4 or later, and it runs in $this_shell" >&2
+    exit 2
+    ;;
+esac
 # The check to run after the switch: do git's hooks really work on this computer, in the shell that you use?
 # Usage: check-git-checks-live.sh (no argument). Run it in a new shell, outside a project's development shell: a git from
 # there may be older, and then it runs no hook.
@@ -59,27 +71,59 @@ TRACES_OFF=(GIT_TRACE=0 GIT_TRACE_PACK_ACCESS=0 GIT_TRACE_PACKET=0 GIT_TRACE_PAC
   GIT_TRACE_REFS=0 GIT_TRACE_SETUP=0 GIT_TRACE_SHALLOW=0 GIT_TRACE_CURL=0 GIT_TRACE_FSMONITOR=0 GIT_TRACE2=0
   GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0)
 for var in "${!GIT_TRACE@}"; do TRACES_OFF+=("$var=0"); done
-# Before anything else, the variables of the environment that start with GIT_, from bash's own list of names,
-# "${!GIT_@}": no command makes it, so none can fail unseen there (compgen, which the plain bash of nixpkgs does not
-# have, did). Only those that reach git count, set and exported. Those that git rev-parse --local-env-vars names lead
-# git to another repository, or to another file of settings (GIT_CONFIG itself too), except the settings
-# (GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT, which are part of what is checked) and GIT_NO_REPLACE_OBJECTS, which
-# leads nowhere. Of the others, only the names that follow pass, each in the manual of git (git, git-config, git-init)
-# or in git-prompt.sh: any other, such as GIT_REFERENCE_BACKEND or GIT_NAMESPACE, may lead git elsewhere, and this
-# script does not know. Each of them is COULD NOT RUN, all named at once, with the command that runs this without them.
+# Before anything else, the variables of the environment that start with GIT_. Only those that reach git count, set and
+# exported. Those that git rev-parse --local-env-vars names lead git to another repository, or to another file of
+# settings (GIT_CONFIG itself too), except the settings (GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT, which are part of
+# what is checked) and GIT_NO_REPLACE_OBJECTS, which leads nowhere. Of the others, only the names that follow pass, each
+# in the manual of git (git, git-config, git-init) or in git-prompt.sh: any other, such as GIT_REFERENCE_BACKEND or
+# GIT_NAMESPACE, may lead git elsewhere, and this script does not know. Each of them is COULD NOT RUN, all named at
+# once, with the command that runs this without them.
 local_vars=$(env LANGUAGE=en "${TRACES_OFF[@]}" "$GIT" rev-parse --local-env-vars) \
   || could_not_run "git cannot read your configuration, or cannot run: see the line above (git rev-parse --local-env-vars failed)"
 # not_exported NAME: bash says that NAME is unset, or set but not exported, so that git does not get it. A failure of
 # the test is never a yes: a bash without ${NAME@a} (new in bash 4.4) stops the script there, in COULD NOT RUN, and any
 # other failure makes the variable count.
 not_exported() { [ "${!1+set}" != set ] || [[ ${!1@a} != *x* ]]; }
+# list_git_vars: puts in git_vars the names of the variables that start with GIT_ and that git gets, set and exported,
+# from bash's own list of names, "${!GIT_@}": no command makes it, so none can fail unseen there (compgen, which the
+# plain bash of nixpkgs does not have, did).
+list_git_vars() {
+  git_vars=()
+  local var
+  for var in "${!GIT_@}"; do
+    if ! not_exported "$var"; then git_vars+=("$var"); fi
+  done
+}
+# The list is trusted only once it has been seen to work in this bash: in a subshell, with one variable set and exported
+# for the test and one set without export, it must name the first and not the second.
+probe_status=0
+(
+  GIT_LIVE_CHECK_PROBE_EXPORTED=1 GIT_LIVE_CHECK_PROBE_UNEXPORTED=1
+  export GIT_LIVE_CHECK_PROBE_EXPORTED
+  export -n GIT_LIVE_CHECK_PROBE_UNEXPORTED
+  list_git_vars
+  case " ${git_vars[*]} " in *" GIT_LIVE_CHECK_PROBE_EXPORTED "*) ;; *) exit 3 ;; esac
+  case " ${git_vars[*]} " in *" GIT_LIVE_CHECK_PROBE_UNEXPORTED "*) exit 4 ;; esac
+) || probe_status=$?
+case $probe_status in
+  0) ;;
+  3)
+    could_not_run "the list of git variables does not work in this bash: it did not name" \
+      "GIT_LIVE_CHECK_PROBE_EXPORTED, which this script set and exported to test it"
+    ;;
+  4)
+    could_not_run "the list of git variables does not work in this bash: it named" \
+      "GIT_LIVE_CHECK_PROBE_UNEXPORTED, which this script set without export to test it"
+    ;;
+  *) could_not_run "the test of the list of git variables failed (status $probe_status)" ;;
+esac
+list_git_vars
 elsewhere=() unknown=()
 for var in $local_vars; do
   case $var in GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT | GIT_NO_REPLACE_OBJECTS) continue ;; esac
   if ! not_exported "$var"; then elsewhere+=("$var"); fi
 done
-for var in "${!GIT_@}"; do
-  if not_exported "$var"; then continue; fi
+for var in "${git_vars[@]}"; do
   # Those of git rev-parse --local-env-vars are seen above.
   case $'\n'$local_vars$'\n' in *$'\n'"$var"$'\n'*) continue ;; esac
   case $var in
