@@ -458,13 +458,17 @@ def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> t
     if re.search(rb" (?:ERR|FTL) ", run.stderr):
         # In a history, gitleaks takes each line that git writes on its error output for an error, and then logs one of its
         # own; the git that it runs speaks English and leaves out only lines that start with "warning: ". The other lines
-        # of a warning come to it. Such a warning is written again at each command, as by git log -1, which speaks the
-        # user's language: in another one than English its lines differ, and only "gitleaks reports an error" is said.
+        # of a warning come to it. Such a warning is written again at each command, as by git log -1, which speaks English
+        # here too, so that its lines are the same whatever the user's language.
         lines = re.findall(rb" (?:ERR|FTL) (.*)", run.stderr)
         said = [re.fullmatch(rb"\[git\] ?(.*)", line) for line in lines if line != b'error="stderr is not empty"']
         if said and all(said):
             alone = subprocess.run(
-                [GIT, "log", "-1"], cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True
+                [GIT, "log", "-1"],
+                cwd=folder,
+                env=environment | {"LC_ALL": "C"},
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
             )
             if {line[1] for line in said} <= set(alone.stderr.splitlines()):
                 could_not_run("git gives a warning, which `git log -1` shows, and gitleaks takes it for an error")

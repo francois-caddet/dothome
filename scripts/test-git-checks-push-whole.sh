@@ -768,6 +768,16 @@ GC_HOME=$two_home g "$repo" log -1 >/dev/null 2>"$WORK/warning" || could_not_run
   || could_not_run "git gives no warning of two lines for that setting"
 GC_HOME=$two_home by_hand refs/heads/main
 cannot_said "a warning of two lines" "git gives a warning, which \`git log -1\` shows, and gitleaks takes it for an error"
+# The same in French: the git log -1 that the check compares with speaks English too.
+for setting in LC_ALL=fr_FR.UTF-8 LC_MESSAGES=fr_FR.UTF-8 "LANG=en_US.UTF-8 LANGUAGE=fr"; do
+  read -ra GC_ENV <<<"$setting"
+  GC_HOME=$two_home g "$repo" log -1 >/dev/null 2>"$WORK/warning" || could_not_run "git log fails with that setting, under $setting"
+  [[ $(<"$WORK/warning") == avertissement*$NL* ]] || could_not_run "git gives no warning of two lines in French, under $setting"
+  GC_HOME=$two_home by_hand refs/heads/main
+  cannot_said "a warning of two lines, under $setting" \
+    "git gives a warning, which \`git log -1\` shows, and gitleaks takes it for an error"
+done
+GC_ENV=()
 pair old-setting-damaged
 notes nothing | put "$repo" notes.txt
 record
