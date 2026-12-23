@@ -56,26 +56,33 @@ runCommand "gitleaks.toml"
     # gitleaks' pattern runs from a BEGIN line over at least 64 characters of anything to the first KEY and dashes, so an
     # example with fewer inside runs on into the next block, to its first or its last line. Two rules take its place (the
     # design, "The rule replaced is gitleaks' own private-key"). Both need 64 characters that are not dashes, never five
-    # dashes in a row, so a block never runs into the next one, and both take five dashes or more before the line that
-    # ends it, as in a removed line of a patch or a comment of SQL:
-    # 1. private-key, its name kept, up to the next END line: a whole key;
-    # 2. private-key-no-end, up to the next BEGIN line: a key without its last line, followed by another block.
-    # A BEGIN line alone so takes nothing from the key below it. Their keywords and all else are those of gitleaks.
+    # dashes in a row, so a block never runs past the first line of the next one, and both take five dashes or more before
+    # the line that ends them, as in a removed line of a patch or a comment of SQL:
+    # 1. private-key, its name kept, up to the next END line, and no further on that line: a whole key. A last line
+    #    without its line break, with the first line of another key behind it as cat puts two files together, so leaves
+    #    that first line to the key below.
+    # 2. private-key-no-end, up to the five dashes and the B of the next first line of any kind (a key, a certificate, a
+    #    signature): a key without its last line, followed by another block. Its own "-----B" may be missing, as the
+    #    finding above may have taken it, so the block below is found from its own first line too. Without them the rule
+    #    also starts at a first line with fewer dashes, or at any text with "egin" before "private key-----", when 64
+    #    characters, five dashes and a B follow; gitleaks tries it only on a text that holds "-----begin", its keyword.
+    # A BEGIN line alone, or a key without its last line, so takes nothing from the block below it. Their keywords and all
+    # else are those of gitleaks.
     KEY, NO_END = "private-key", "private-key-no-end"
     THEIRS = r"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----"
-    BODY = r"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:-{0,4}[^-]){64,}?-{5,}"
-    LAST = r"[ A-Z0-9_-]{0,100}KEY(?: BLOCK)?-----"
+    FIRST = r"EGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----"
+    BODY = r"(?:-{0,4}[^-]){64,}?-{5,}"
     keys = [number for number, rule in enumerate(defaults["rules"]) if rule.get("id") == KEY]
     if not keys:
         stop(f"gitleaks' defaults have no rule {KEY}, whose place two rules take here")
     theirs = defaults["rules"][keys[0]]
     if theirs["regex"] != THEIRS:
         stop(f"gitleaks' rule {KEY} has another pattern than the one replaced here: see the design")
-    whole = theirs | {"regex": BODY + "END" + LAST}
+    whole = theirs | {"regex": r"(?i)-----B" + FIRST + BODY + r"END[ A-Z0-9_-]{0,100}?KEY(?: BLOCK)?-----"}
     cut = theirs | {
         "id": NO_END,
         "description": "Identified the start of a private key without its last line, followed by another block.",
-        "regex": BODY + "BEGIN" + LAST,
+        "regex": r"(?i)(?:-----B)?" + FIRST + BODY + "B",
     }
     defaults["rules"][keys[0] : keys[0] + 1] = [whole, cut]
 

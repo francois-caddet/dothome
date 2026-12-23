@@ -23,7 +23,8 @@ CASES=(
   wpa-passphrase-hostapd wpa-password wpa-passwd
   github-token github-token-in-lock github-token-beside-go-sum
   allow-above
-  key-whole key-patch-removed key-comment-dashes key-no-end key-lone-line
+  key-whole key-patch-removed key-comment-dashes key-no-end key-lone-line key-no-end-certificate key-no-end-signature
+  key-no-end-two key-lone-no-end key-joined
   build-no-list build-empty-list build-same-name build-misses-token build-no-key-rule build-other-key-pattern
   package-committed-key package-committed-type package-committed-text
   package-convco-key package-convco-type package-convco-text
@@ -456,7 +457,8 @@ The token is $token for now.
 END
 # Private keys: gitleaks' rule private-key, replaced by two in git-checks/gitleaks-config.nix. private-key takes a block
 # up to its last line, five dashes or more in front of it, as in a patch that removes a key or a comment of SQL.
-# private-key-no-end takes a block without its last line up to the next first line, which the key below keeps.
+# private-key-no-end takes a block without its last line up to the next first line of any kind, which the block below
+# keeps.
 key=$(pem "RSA PRIVATE KEY")
 keys key-whole private-key:3 server.pem <<<"$(printf 'Notes.\n\n%s\n' "$key")"
 keys key-patch-removed private-key:6 key.patch <<END
@@ -476,6 +478,16 @@ keys key-no-end "private-key-no-end:1 private-key:7" server.txt <<<"$(printf '%s
 # A first line alone, 82 characters of text, then a key.
 lone() { printf 'Notes.\n-----BEGIN PRIVATE KEY-----\n%s\n%s\n%s\n' "$(fake_text 40)" "$(fake_text 40)" "$1"; }
 keys key-lone-line "private-key-no-end:2 private-key:5" notes.txt <<<"$(lone "$key")"
+# A key without its last line, then the first line of a block of any kind, which that block keeps: a certificate, a
+# signature, another key without its last line, also below a first line alone.
+keys key-no-end-certificate private-key-no-end:1 server.pem <<<"$(printf '%s\n%s\n' "$cut" "$(pem CERTIFICATE)")"
+keys key-no-end-signature private-key-no-end:1 notes.txt <<<"$(printf '%s\n%s\n' "$cut" "$(pem "PGP SIGNATURE")")"
+keys key-no-end-two "private-key-no-end:1 private-key-no-end:7 private-key:13" server.txt \
+  <<<"$(printf '%s\n%s\n%s\n' "$cut" "$cut" "$key")"
+keys key-lone-no-end "private-key-no-end:2 private-key-no-end:5 private-key:11" notes.txt <<<"$(lone "$cut$NL$key")"
+# A last line with no line break after it, and the first line of the next key on the same line, as cat puts two files
+# together: private-key ends at the first, and the second keeps its first line.
+keys key-joined "private-key:1 private-key:7" server.pem <<<"$(printf '%s%s\n' "$key" "$key")"
 found allow-above key-as-number-list 3 radio.nix <<END
 {
   # gitleaks:allow

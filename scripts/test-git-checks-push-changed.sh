@@ -749,6 +749,38 @@ lone "" 2 "$(in_block "$first")$NL$(in_block "$second")" | put "$repo" server.tx
 record "merge: both keys"
 refused "two keys of two branches below a first line alone, both kept by their merge" \
   "$(in_file "$ONE" server.txt 5 private-key)$NL$(in_file "$TWO" server.txt 5 private-key)" "$repo" "${PUSH[@]}"
+# A key without its last line ends at the first line of the next block of any kind, which that block keeps: below it a
+# certificate, or another key without its last line, also below a first line alone. Each key is then named from its own
+# first line, and a later change of its body is refused there.
+certificate=$(pem CERTIFICATE)
+third=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$third")")
+# no_end KEY: that key without its last line.
+no_end() { sed '$d' <<<"$1"; }
+pair key-cut-certificate
+{ no_end "$cut"; echo "$certificate"; } | put "$repo" server.txt
+record
+refused "a key without its last line, and a certificate under it" "$(in_file "$COMMIT" server.txt 1 private-key-no-end)" \
+  "$repo" "${PUSH[@]}"
+# later NAME PLACE RULE BEFORE AFTER: BEFORE pushed, then AFTER, which changes the body of one key, is refused at PLACE.
+later() {
+  pair "$1"
+  echo "$4" | put "$repo" server.txt
+  past "$repo"
+  publish main
+  echo "$5" | put "$repo" server.txt
+  record
+  refused "$1, the body of a key changed" "$(in_file "$COMMIT" server.txt "$2" "$3")" "$repo" "${PUSH[@]}"
+}
+later key-cut-certificate-key 1 private-key-no-end "$(no_end "$cut"; echo "$certificate"; echo Notes.; echo "$other")" \
+  "$(no_end "$changed"; echo "$certificate"; echo Notes.; echo "$other")"
+later key-cut-two 7 private-key-no-end "$(no_end "$cut"; no_end "$changed"; echo "$other")" \
+  "$(no_end "$cut"; no_end "$third"; echo "$other")"
+later key-lone-cut 5 private-key-no-end "$(lone "" 2 "$(no_end "$changed")"; echo "$other")" \
+  "$(lone "" 2 "$(no_end "$third")"; echo "$other")"
+# A last line with no line break after it, the first line of the next key on the same line, as cat puts two files
+# together: private-key ends at the first, and the second keeps its first line.
+later key-joined 7 private-key "$(printf '%s' "$key"; echo "$changed")" "$(printf '%s' "$key"; echo "$third")"
 finish
 
 # The check reads the texts of a large push in parts. The stand-in lets gitleaks read no folder of more than 40 MB.

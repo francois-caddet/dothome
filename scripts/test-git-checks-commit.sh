@@ -521,9 +521,9 @@ refused "a private key after it" "$(at server.pem 8 private-key)" "$repo" commit
 finish
 
 # --- Blocks of a private key. gitleaks' rule private-key, replaced by two in git-checks/gitleaks-config.nix: private-key
-# from a first line to the next last line, and private-key-no-end from a first line to the next first line. An example
-# with fewer than 64 characters inside it takes nothing below it, nor does a first line alone. gitleaks' own examples of
-# the rule give the same answers as with its own pattern.
+# from a first line to the next last line, and private-key-no-end from a first line to the next first line of any kind.
+# An example with fewer than 64 characters inside it takes nothing below it, nor does a first line alone. gitleaks' own
+# examples of the rule give the same answers as with its own pattern.
 start key-blocks
 # blocks FIRST SECOND: a text with these two blocks, the second at line 7 when the first has three lines.
 blocks() { printf 'Notes.\n\n%s\n\n%s\n\nThe end.\n' "$1" "$2"; }
@@ -632,6 +632,35 @@ g "$repo" merge -q --no-edit other >"$WORK/merge.log" 2>&1 || status=$?
 lone "" 2 "$key$NL$changed" | put "$repo" server.txt
 refused "two keys of two branches below a first line alone, both kept by their merge" "$(at server.txt 12 private-key)" \
   "$repo" commit -q -m "Merge the other branch"
+# A key without its last line ends at the first line of the next block of any kind, which that block keeps: below it a
+# certificate, or another key without its last line, also below a first line alone. Each key is then named from its own
+# first line, and a later change of its body is refused there.
+certificate=$(pem CERTIFICATE)
+third=$(pem "PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$third")")
+# no_end KEY: that key without its last line.
+no_end() { sed '$d' <<<"$1"; }
+repo=$(new_repo key-cut-certificate)
+{ no_end "$cut"; echo "$certificate"; } | put "$repo" server.txt
+refused "a key without its last line, and a certificate under it" "$(at server.txt 1 private-key-no-end)" \
+  "$repo" commit -q -m "feat: a key"
+# later NAME PLACE RULE BEFORE AFTER: BEFORE committed, then AFTER, which changes the body of one key, is refused at PLACE.
+later() {
+  repo=$(new_repo "$1")
+  echo "$4" | put "$repo" server.txt
+  past "$repo"
+  echo "$5" | put "$repo" server.txt
+  refused "$1, the body of a key changed" "$(at server.txt "$2" "$3")" "$repo" commit -q -m "feat: another key"
+}
+later key-cut-certificate-key 1 private-key-no-end "$(no_end "$cut"; echo "$certificate"; echo Notes.; echo "$other")" \
+  "$(no_end "$changed"; echo "$certificate"; echo Notes.; echo "$other")"
+later key-cut-two 7 private-key-no-end "$(no_end "$cut"; no_end "$changed"; echo "$other")" \
+  "$(no_end "$cut"; no_end "$third"; echo "$other")"
+later key-lone-cut 5 private-key-no-end "$(lone "" 2 "$(no_end "$changed")"; echo "$other")" \
+  "$(lone "" 2 "$(no_end "$third")"; echo "$other")"
+# A last line with no line break after it, the first line of the next key on the same line, as cat puts two files
+# together: private-key ends at the first, and the second keeps its first line.
+later key-joined 7 private-key "$(printf '%s' "$key"; echo "$changed")" "$(printf '%s' "$key"; echo "$third")"
 finish
 
 # The repository's own files about gitleaks change nothing, nor does the configuration in the environment.
