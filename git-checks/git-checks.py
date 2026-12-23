@@ -457,8 +457,9 @@ def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> t
         failed("gitleaks", run.returncode)
     if re.search(rb" (?:ERR|FTL) ", run.stderr):
         # In a history, gitleaks takes each line that git writes on its error output for an error, and then logs one of its
-        # own; the git that it runs leaves out only lines that start with "warning: ". The other lines of a warning come to
-        # it, as do those in another language. Such a warning is written again at each command, as by git log -1.
+        # own; the git that it runs speaks English and leaves out only lines that start with "warning: ". The other lines
+        # of a warning come to it. Such a warning is written again at each command, as by git log -1, which speaks the
+        # user's language: in another one than English its lines differ, and only "gitleaks reports an error" is said.
         lines = re.findall(rb" (?:ERR|FTL) (.*)", run.stderr)
         said = [re.fullmatch(rb"\[git\] ?(.*)", line) for line in lines if line != b'error="stderr is not empty"']
         if said and all(said):

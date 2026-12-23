@@ -729,6 +729,34 @@ refused "in the repository's configuration, a secret" "$(in_file "$COMMIT" notes
 notes nothing | put "$repo" notes.txt
 must "$repo" commit -q --amend --no-verify -m "docs: notes"
 warned "in the repository's configuration, no secret" "$repo" "${PUSH[@]}"
+# The same under a French setting of LC_ALL, LC_MESSAGES or LANGUAGE, where git warns in French: the git that gitleaks runs
+# speaks English, so its warning is left out too. The check runs by hand, as git push speaks French as well. A name and a
+# text with bytes that are not ASCII are read as without the setting: the token is named at its line.
+for setting in LC_ALL=fr_FR.UTF-8 LC_MESSAGES=fr_FR.UTF-8 "LANG=en_US.UTF-8 LANGUAGE=fr"; do
+  read -ra GC_ENV <<<"$setting"
+  what="under $setting"
+  pair "old-setting-${GC_ENV[-1]%%=*}"
+  start_with
+  GC_HOME=$old_home g "$repo" log -1 >/dev/null 2>"$WORK/warning" || could_not_run "git log fails with the old setting, $what"
+  french=$(<"$WORK/warning")
+  [[ $french == avertissement* && $french != *$NL* ]] || could_not_run "git gives no warning of one line in French, $what"
+  token
+  printf 'Notes, d\303\251j\303\240 vues.\n\nLe jeton : %s.\n' "$TOKEN" | put "$repo" $'d\303\251p\303\264t.txt'
+  record
+  GC_HOME=$old_home by_hand refs/heads/main
+  refusal "$what, a secret" "$(in_file "$COMMIT" 'd\303\251p\303\264t.txt' 3 github-pat $'d\303\251p\303\264t.txt')"
+  printf 'Notes, d\303\251j\303\240 vues.\n' | put "$repo" $'d\303\251p\303\264t.txt'
+  must "$repo" commit -q --amend --no-verify -m "docs: notes"
+  GC_HOME=$old_home by_hand refs/heads/main
+  if [ "$STATUS" -ne 0 ]; then
+    said
+    bad "$what, no secret: the check refuses (status $STATUS)"
+  elif gc_grep -v -x -F -e "$french" "$OUT"; then
+    said
+    bad "$what, no secret: something else than git's warning was printed"
+  fi
+done
+GC_ENV=()
 pair old-setting-two-lines
 two_home=$(new_home two-lines "$GC_CONFIG")
 printf '[diff]\n\tdirstat = nothing-known\n' >>"$two_home/.gitconfig" || could_not_run "cannot write the setting"
