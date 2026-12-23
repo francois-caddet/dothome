@@ -607,6 +607,14 @@ for lines in 1 2 example; do
   refused "a key under a first line alone ($lines), its body changed" "$(at server.txt "$place" private-key)" \
     "$repo" commit -q -m "feat: another key"
 done
+# A key wholly new below a first line alone and a gitleaks:allow: private-key takes the key from its own first line,
+# where the comment is not.
+repo=$(new_repo key-lone-allow)
+lone "" 2 "# gitleaks:allow" | put "$repo" server.txt
+past "$repo"
+lone "" 2 "# gitleaks:allow$NL$key" | put "$repo" server.txt
+refused "a key below a first line alone and a gitleaks:allow" "$(at server.txt 6 private-key)" \
+  "$repo" commit -q -m "feat: a key"
 # Below a first line alone, each branch fills in one example, and the merge keeps both keys.
 repo=$(new_repo key-merge-lone)
 lone "" 2 "$(example_key)" | put "$repo" server.txt
