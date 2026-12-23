@@ -332,15 +332,16 @@ key_examples() {
   ' "$source" || could_not_run "awk cannot read the examples of gitleaks"
 }
 # stopped_while_removing WHAT REPO ARGUMENT...: the program with these arguments, where it reads MANY texts, stopped while it
-# removes its temporary folder: it must say so, and leave nothing. many_files REPO: puts so many small files there.
+# removes its temporary folder, and stopped again by another signal while it removes the rest a second time (two of the
+# same count as one): it must say only the first, and leave nothing. many_files REPO: puts so many small files there.
 MANY=10000
 many_files() { seq 1 "$MANY" | split -l 1 -a 3 - "$1/file-" || could_not_run "cannot make $MANY files"; }
 stopped_while_removing() {
-  local what=$1 repo=$2 pid left=0 full=no attempt
+  local what=$1 repo=$2 pid left=0 second=0 full=no attempt
   shift 2
   event_of "$@"
   for attempt in 1 2 3; do
-    CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes
+    CHECKS=$((CHECKS + 1)) STATUS=0 DIRECT=yes left=0 second=0
     env -i -C "$repo" HOME="$GC_HOME" TMPDIR="$WORK/hooks-tmp" "$PROGRAM" "$@" </dev/null >"$OUT" 2>&1 &
     pid=$!
     # Once all the texts are there, until one of them is gone. A folder may go while find looks at it.
@@ -351,15 +352,23 @@ stopped_while_removing() {
       left=$(_texts)
       kill -s TERM "$pid"
       kill -s CONT "$pid"
+      # The first try stops at once; once texts go again, the second one runs, and it must not stop.
+      while kill -0 "$pid" 2>/dev/null && [ "$(_texts 2>/dev/null)" -ge "$left" ]; do :; done
+      if kill -s STOP "$pid" 2>/dev/null; then
+        second=$(_texts)
+        kill -s INT "$pid"
+        kill -s CONT "$pid"
+      fi
     fi
     wait "$pid" || STATUS=$?
-    if [ "$left" -gt 0 ]; then break; fi
+    if [ "$left" -gt 0 ] && [ "$second" -gt 0 ]; then break; fi
   done
   if [ "$full" = no ]; then
     bad "$what: the check does not write the $MANY texts"
     return
   fi
   [ "$left" -gt 0 ] || could_not_run "$what: the check cannot be stopped before its folder is gone"
+  [ "$second" -gt 0 ] || could_not_run "$what: the check cannot be stopped again before the rest of its folder is gone"
   cannot_said "$what" "the check was stopped by SIGTERM"
   left=$(find "$WORK/hooks-tmp" -mindepth 1 | wc -l)
   if [ "$left" -gt 0 ]; then bad "$what: the check left $left files"; rm -rf "${WORK:?}/hooks-tmp/"*; fi
