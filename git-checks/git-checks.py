@@ -81,7 +81,6 @@ def refuse(text: str):
 
 # Where the fault is when a check could not run. Most of the time it is here.
 OURS = "The fault is in dothome's checks."
-NOT_READ = "This can happen with a text that has no fault."
 NOT_UTF_8 = "Save the file in UTF-8, then stage it again."
 STOPPED = "It was stopped from outside: run the same command again."
 DAMAGED = "The repository may be damaged, which git fsck shows."
@@ -117,7 +116,6 @@ def going_on(cause: str, can_commit: bool) -> str:
             # Nothing looks for secrets after the push: --no-verify is not named.
             step = {
                 OURS: " They must be repaired before the push.",
-                NOT_READ: " The top of git-checks.nix, in dothome, says what to do.",
             }.get(cause, "")
             return f"Nothing was checked, so git refuses. {cause}{step}"
         case _:  # started by hand
@@ -502,56 +500,97 @@ def own_folder() -> Iterator[str]:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> list[Finding]:
-    """What gitleaks finds in these texts, each given by its commit, empty before the commit exists, and its path, empty
-    for a message. allow_comment: whether the comment gitleaks:allow counts."""
-    if not files:
-        return []
+# gitleaks skips a text in which a library, h2non/filetype 1.1.3, finds the mark of another kind of file, in what it reads
+# first. Of these marks, all but four stand at its first byte, where scan_folder puts a line break: "ustar" of a tar archive
+# at byte 257, "DICM" of a DICOM image at 128, "CD001" of a disc image at 32769, from 0; and that of a font, which needs NUL
+# bytes. With each empty line more in front, the text moves by one byte, and none of the three can stand at two places so
+# close: so of the first four, three can take one each, and the fourth is read. With NUL bytes, which only a message made by
+# hand may have, the font's mark could take every one.
+TRIES = 4
+
+
+def read_folder(
+    files: dict[tuple[str, str], bytes], in_front: dict[tuple[str, str], int], allow_comment: bool
+) -> tuple[list[Finding], int, int]:
+    """What gitleaks finds in these texts, with so many empty lines in front of each, how many bytes it says it read, and
+    how many it was given."""
     keys = list(files)
     size = 0
     # gitleaks runs in a folder that holds nothing but the folder "scan", and that one only numbers: a .gitleaksignore of
     # the repository is not where it looks for one. Each file has a numbered folder to itself, so the number gives its
     # path back, whatever happens to the name, and no two files meet.
     with own_folder() as top:
-        for number, ((_, path), content) in enumerate(files.items()):
+        for number, (key, content) in enumerate(files.items()):
             # git does not add a path that starts with a slash or holds "..", but a commit made by hand may have one. Nothing
-            # of it may lead out of the numbered folder.
-            parts = [b"_" if part in (b"", b".", b"..") else part for part in encoded(path or "message").split(b"/")]
+            # of it may lead out of the numbered folder. rules.toml tells gitleaks not to read go.sum, and it then leaves out
+            # a folder of that name too.
+            parts = [
+                b"_" if part in (b"", b".", b"..") else part for part in encoded(key[1] or "message").split(b"/")
+            ]
             name = parts.pop()
+            parts = [b"go_sum" if part == b"go.sum" else part for part in parts]
             folder = os.path.join(os.fsencode(top), b"scan", b"%d" % number, *parts)
             os.makedirs(folder)
-            # The first empty line keeps gitleaks from taking a text for a program, by its first letters, and skipping
+            # The empty lines keep gitleaks from taking a text for another kind of file, by its first letters, and skipping
             # it. Without a line break at the end, it gives a list that ends there its first line as its last.
-            text = b"\n" + content + (b"" if content.endswith(b"\n") else b"\n")
+            text = b"\n" * in_front[key] + content + (b"" if content.endswith(b"\n") else b"\n")
             # The mark goes, the rest of the name stays: some rules look at its end.
             with open(os.path.join(folder, ARCHIVE_MARK.sub(b"_", name)), "wb") as file:
                 file.write(text)
-            # rules.toml tells gitleaks not to read go.sum.
             if name != b"go.sum":
                 size += len(text)
         options = [] if allow_comment else ["--ignore-gitleaks-allow"]
         report, log = run_gitleaks("dir", "scan", *options, folder=top, environment={})
-    if scanned(log) != size:
-        if len(keys) == 1:
-            could_not_run(f"{place(*keys[0])}, gitleaks does not read it whole", NOT_READ)
-        # Each half again, which ends the program at the first file that gitleaks does not read whole.
-        half = len(keys) // 2
-        for part in (keys[:half], keys[half:]):
-            scan_folder({key: files[key] for key in part}, allow_comment)
-        could_not_run(f"gitleaks read {scanned(log)} bytes of the {size} it was given")
     # A set: gitleaks gives a value twice when it finds it as it stands and again once decoded. So two secrets of one rule
     # on the same line count as one.
-    return sorted(
-        {
-            Finding(
-                *keys[int(found["File"].split("/")[1])],
-                first_line=max(found["StartLine"] - 1, 0),
-                last_line=max(found["EndLine"] - 1, 0),
-                rule=found["RuleID"],
-            )
-            for found in report
-        }
-    )
+    findings = set()
+    for found in report:
+        key = keys[int(found["File"].split("/")[1])]
+        lines = [max(found[line] - in_front[key], 0) for line in ("StartLine", "EndLine")]
+        findings.add(Finding(*key, *lines, rule=found["RuleID"]))
+    return sorted(findings), scanned(log), size
+
+
+def not_read_whole(
+    files: dict[tuple[str, str], bytes], in_front: dict[tuple[str, str], int], allow_comment: bool
+) -> list[tuple[str, str]]:
+    """Of these texts, which gitleaks does not read whole together, those that it does not read whole alone: each half
+    again."""
+    if len(files) == 1:
+        return list(files)
+    keys = list(files)
+    half = len(keys) // 2
+    found = []
+    for part in (keys[:half], keys[half:]):
+        texts = {key: files[key] for key in part}
+        _, read, size = read_folder(texts, in_front, allow_comment)
+        if read != size:
+            found += not_read_whole(texts, in_front, allow_comment)
+    return found
+
+
+def scan_folder(files: dict[tuple[str, str], bytes], allow_comment: bool) -> list[Finding]:
+    """What gitleaks finds in these texts, each given by its commit, empty before the commit exists, and its path, empty
+    for a message. allow_comment: whether the comment gitleaks:allow counts. Only a reading of all, whole, counts."""
+    if not files:
+        return []
+    in_front = dict.fromkeys(files, 1)
+    findings, read, size = read_folder(files, in_front, allow_comment)
+    if read == size:
+        return findings
+    for key in not_read_whole(files, in_front, allow_comment):
+        for lines in range(2, TRIES + 1):
+            _, alone_read, alone_size = read_folder({key: files[key]}, {key: lines}, allow_comment)
+            if alone_read == alone_size:
+                in_front[key] = lines
+                break
+        else:
+            could_not_run(f"{place(*key)}, gitleaks does not read it whole")
+    # All together again: a reading still short, as when no text is short alone, ends the program here.
+    findings, read, size = read_folder(files, in_front, allow_comment)
+    if read != size:
+        could_not_run(f"gitleaks read {read} bytes of the {size} it was given")
+    return findings
 
 
 # --- The check of secrets, in a commit.
@@ -917,14 +956,16 @@ class History:
             could_not_run(FORM_OF_COMMITS)
         return {commit: others for commit, *others in lines}
 
-    def read_patches(self, commits: list[str], merges: str) -> tuple[int, dict[Change, list[range]]]:
-        """What these commits add in lines of text: how many bytes, as gitleaks counts them; and the numbers of the lines,
-        for each change of a content. Where lines are only taken out, a range is empty. Without any range, git does not show
-        the lines, as one of the two contents is binary."""
+    def read_patches(self, commits: list[str], merges: str) -> tuple[int, dict[Change, list[range]], dict[Change, int]]:
+        """What these commits add in lines of text: how many bytes, as gitleaks counts them; the numbers of the lines, for
+        each change of a content, where lines that are only taken out give an empty range, and no range means that git does
+        not show the lines, as one of the two contents is binary; and how many bytes each change adds, in one showing."""
         size = lines = announced = 0
         in_line = False
         added = {}
+        sizes = Counter()
         ranges = []
+        change = None
         with self.started(
             "log",
             "--patch",
@@ -943,11 +984,16 @@ class History:
                 if line.startswith(b">"):
                     lines += 1
                     size += len(line) - 1
+                    sizes[change] += len(line) - 1
                 elif in_line and line.startswith(b"\\"):
                     # "\ No newline at end of file": the line break before it is git's.
                     size -= 1
+                    sizes[change] -= 1
                 elif names := re.match(rb"index ([0-9a-f]+)\.\.([0-9a-f]+)", line):
-                    ranges = added[Change(names[1].decode("ascii"), names[2].decode("ascii"))] = []
+                    # Shown once for each parent of a merge, a change has the same lines each time.
+                    change = Change(names[1].decode("ascii"), names[2].decode("ascii"))
+                    ranges = added[change] = []
+                    sizes[change] = 0
                 elif hunk := HUNK.match(line):
                     first, count = int(hunk[1]), int(hunk[2] or 1)
                     ranges.append(range(first, first + count))
@@ -957,7 +1003,7 @@ class History:
         # A file that changes its kind is shown as deleted and new, and may be announced with fewer lines.
         if lines < announced:
             could_not_run("git does not show all the lines that the commits add")
-        return size, added
+        return size, added, sizes
 
     def listed(self, commits: list[str], merges: str, *options: str) -> Iterator[tuple[str, Iterator[bytes]]]:
         """Each commit, with the fields that git log prints of its files with these options. A merge of three branches or
@@ -975,27 +1021,37 @@ class History:
             yield commit[1].decode("ascii"), iter((commit[2] or b"").split(b"\0")[:-1])
             position = commit.end()
 
-    def changed(self, commits: list[str], merges: str) -> dict[tuple[str, str], list[Change | None]]:
+    def changed(
+        self, commits: list[str], merges: str
+    ) -> tuple[dict[tuple[str, str], list[Change | None]], dict[str, list[tuple[bytes, Change | None]]]]:
         """Each commit with each path that it adds, changes or moves a file to, and the change of the content for each time
-        that git lists the two, or None for what is not a regular file."""
-        changed = {}
-        for commit, fields in self.listed(commits, merges, "--raw", "--no-abbrev", "--diff-filter=d"):
+        that git lists the two, or None for what is not a regular file. And for each commit, the files that gitleaks leaves
+        out of what git log shows, each time, and says nothing: those whose path before the commit ends in a backslash
+        (go-gitdiff 0.9.1 of gitleaks, parseQuotedName: the first name of "diff --git" does not end there), with the
+        change of the content, or None for what is not a regular file and is not deleted."""
+        changed, left_out = {}, {}
+        for commit, fields in self.listed(commits, merges, "--raw", "--no-abbrev"):
             for field in fields:
                 _, mode, old, new, status = field.decode("ascii").split(" ")
-                path = next(fields)
+                before = path = next(fields)
                 if status[0] in "RC":  # moved, or with a setting of the user copied: the first path is the old one
                     path = next(fields)
                 if status == "T":  # a link or a submodule becomes a file, which a patch shows as a new one
                     old = "0" * len(new)
                 change = Change(old, new) if mode in ("100644", "100755") else None
-                changed.setdefault((commit, decoded(path)), []).append(change)
-        return changed
+                if before.endswith(b"\\"):
+                    # One that is deleted adds nothing, which its change says.
+                    left_out.setdefault(commit, []).append((path, Change(old, new) if status == "D" else change))
+                if status != "D":
+                    changed.setdefault((commit, decoded(path)), []).append(change)
+        return changed, left_out
 
     def scan(
-        self, commits: list[str], merges: str, paths: Iterable[tuple[str, str]]
+        self, commits: list[str], merges: str, left_out: dict[str, list[tuple[bytes, Change | None]]]
     ) -> tuple[list[dict], dict[Change, list[range]]]:
-        """What gitleaks reports in these commits, each with its name, once it has read all that they add; and which lines
-        they add, as read_patches gives them."""
+        """What gitleaks reports in these commits, each with its name, once it has read all that they add but the files that
+        it leaves out (left_out, as changed gives it), which scan_texts reads whole in its place; and which lines they add,
+        as read_patches gives them."""
         options = ["--pretty=medium", *self.options, merges, *commits]
         # Without --platform=none, gitleaks logs an error for an address of the remote that it cannot read.
         report, log = run_gitleaks(
@@ -1006,23 +1062,27 @@ class History:
             folder=self.folder,
             environment=self.environment,
         )
-        size, added = self.read_patches(commits, merges)
+        size, added, sizes = self.read_patches(commits, merges)
         all_read = scanned(log) == size
         if len(commits) == 1:
             commit = commits[0]
             if not all_read:
-                # The one case known: gitleaks drops a file whose name ends in a backslash, and says nothing.
-                dropped = sorted(path for name, path in paths if name == commit and path.endswith("\\"))
-                if dropped:
-                    could_not_run(f"{place(commit, dropped[0])}, gitleaks does not read it whole", NOT_READ)
-                could_not_run(f"Commit {short(commit)}, gitleaks does not read all that it adds")
+                # The one case known: a file that gitleaks leaves out. scan_texts reads it whole, but not a link or a
+                # submodule: these have no change, so their bytes stay missing.
+                dropped = left_out.get(commit, [])
+                if scanned(log) + sum(sizes[change] for _, change in dropped) != size:
+                    unread = sorted(decoded(path) for path, change in dropped if change is None)
+                    if unread:
+                        could_not_run(f"{place(commit, unread[0])}, gitleaks does not read it whole")
+                    could_not_run(f"Commit {short(commit)}, gitleaks does not read all that it adds")
             return [found | {"Commit": commit} for found in report], added
         # gitleaks loses the name of the commit after the word "commit" in what git says of a conflict, and after a date
-        # that it cannot read.
-        if all_read and all(found["Commit"] for found in report):
+        # that it cannot read. Where it leaves out the first file of a commit, it gives the next ones the name of the
+        # commit before, as it takes the name from the lines above each file.
+        if all_read and all(found["Commit"] for found in report) and not any(commit in left_out for commit in commits):
             return report, added
         half = len(commits) // 2
-        report = [found for part in (commits[:half], commits[half:]) for found in self.scan(part, merges, paths)[0]]
+        report = [found for part in (commits[:half], commits[half:]) for found in self.scan(part, merges, left_out)[0]]
         return report, added
 
 
@@ -1128,7 +1188,7 @@ def in_a_parent(history: History, findings: list[Finding]) -> set[Finding]:
     files = {}
     for one in findings:
         files.setdefault((one.commit, one.path), []).append(one)
-    against = history.changed(list({commit: None for commit, _ in files}), MERGE_OF_MORE)
+    against, _ = history.changed(list({commit: None for commit, _ in files}), MERGE_OF_MORE)
     known = set()
     for file, those in files.items():
         changes = against.get(file, [])
@@ -1149,8 +1209,8 @@ def scan_content(
     history: History, commits: list[str], merges: str, parents_of: dict[str, list[str]]
 ) -> set[Finding]:
     """The possible secrets in what these commits add, whatever the exceptions."""
-    changed = history.changed(commits, merges)
-    report, added = history.scan(commits, merges, changed)
+    changed, left_out = history.changed(commits, merges)
+    report, added = history.scan(commits, merges, left_out)
     # gitleaks gives a value twice when it finds it as it stands and again once decoded; the tags tell the two apart.
     shown = Counter(
         ((found["Commit"], found["File"], found["RuleID"], found["StartLine"]), tuple(found["Tags"]))

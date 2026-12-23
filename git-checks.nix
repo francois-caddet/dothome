@@ -93,15 +93,6 @@
 # - In a partial clone, a content that git does not have and cannot fetch: try again when the remote answers.
 # - At push, a file .git/info/grafts, a pattern that starts with ! in .git/info/attributes, or more than 40,000
 #   references at once.
-# - A text that gitleaks does not read whole. At commit: one that holds the mark of an archive or of a disc image, and
-#   one in a folder named go.sum. Use --no-verify: the push can read them. At push: a file whose name ends in a
-#   backslash, and a message with such a mark. There, --no-verify skips the check of every commit of the push. So push
-#   in three steps, where COMMIT is the one that the text names:
-# - First the commits before it, which are then checked: git push REMOTE COMMIT^:refs/heads/BRANCH. For a merge, do the
-#   same with COMMIT^2, and another branch.
-# - Look at that commit yourself. If it holds no secret, push it alone:
-#   git push --no-verify REMOTE COMMIT:refs/heads/BRANCH.
-# - Then push the rest as usual.
 #
 # Time, and the programs that run:
 # - A small commit takes 0.13 seconds, and 0.24 where both words are asked for. An ordinary Nix file adds less than

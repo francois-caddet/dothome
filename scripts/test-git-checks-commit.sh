@@ -15,7 +15,7 @@ source "$(dirname "$0")/lib/git-checks-commit-test.sh" || could_not_run "cannot 
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-commit.sh (no argument)"
 CASES=(
   clean token two-secrets numbers-changed old-line allow attributes settings replaced traces skipped-names archive-names
-  program-like unread p12 name-rule pem own-config long-text binary-limit counted-once
+  program-like marked unread p12 name-rule pem own-config long-text binary-limit counted-once
   message message-cut message-kept
   forms partial merge-conflict merge-three not-files names large many-files
   own-hooks off no-terminal detached rebase bare f-caddet broken go-on git-fails arguments nothing-left
@@ -381,31 +381,74 @@ done
 refused "texts that start like another kind of file" "$(printf '%s\n' "${places[@]}")" "$repo" commit -q -m "docs: marks"
 finish
 
-# What gitleaks still skips, for its own reasons, is seen by the number of bytes, and named: a text with the mark of a
-# tar archive at its place, and a folder named go.sum.
+# What gitleaks skips for its own reasons, it reads once the check has moved the reason: a text with the mark of another
+# kind of file at its place, also where a second or a third empty line in front of it brings another mark to its place,
+# and a file in a folder named go.sum. Among other texts with secrets, and in a message; without a secret, all go through.
+start marked
+repo=$(new_repo marked)
+# KINDS: the texts, by their name, with the places and the marks in each.
+declare -A KINDS=(
+  [tar.txt]=${MARKS[tar]} [dicm.txt]=${MARKS[dicm]} [iso.txt]=${MARKS[iso]}
+  [two.txt]="$((127 - 1)) DICM 256 ustar" [three.txt]="$((127 - 1)) DICM 256 ustar $((32768 - 2)) CD001"
+)
+places=()
+for name in "${!KINDS[@]}"; do
+  token
+  # shellcheck disable=SC2086 # the places and the marks are words
+  { marked ${KINDS[$name]}; notes "$TOKEN"; } | put "$repo" "$name"
+  places+=("$(at "$name" 6)")
+done
+for name in a.txt go.sum/notes.txt 'end\' z.txt; do
+  token
+  notes "$TOKEN" | put "$repo" "$name"
+  places+=("$(at "${name//\\/\\\\}" 3)")
+done
+refused "texts with marks and a folder go.sum, among others" "$(printf '%s\n' "${places[@]}" | LC_ALL=C sort)" \
+  "$repo" commit -q -m "docs: marked"
+# shellcheck disable=SC2086 # the places and the marks are words
+for name in "${!KINDS[@]}"; do { marked ${KINDS[$name]}; notes nothing; } | put "$repo" "$name"; done
+for name in a.txt go.sum/notes.txt 'end\' z.txt; do notes nothing | put "$repo" "$name"; done
+for name in "${!KINDS[@]}"; do
+  token
+  # shellcheck disable=SC2086
+  { marked ${KINDS[$name]}; notes "$TOKEN"; } >"$WORK/message"
+  refused "a message like $name" "$(in_message 6)" "$repo" commit -q --allow-empty --cleanup=verbatim -F "$WORK/message"
+  # shellcheck disable=SC2086
+  { marked ${KINDS[$name]}; notes nothing; } >"$WORK/message"
+  accepted "the same without a secret, and the texts" "$repo" commit -q --allow-empty --cleanup=verbatim -F "$WORK/message"
+done
+finish
+
+# A text that gitleaks does not read whole, with any number of empty lines in front, is named among others, and so is a
+# message. No such text is known: the stand-in unreadable says that gitleaks read less of a folder where a text holds the
+# word unreadable.
 start unread
-tar_mark() { printf 'docs: x\n\n'; printf 'x%.0s' {1..247}; printf 'ustar\n'; }
-repo=$(new_repo unread)
-token
-{ tar_mark; notes "$TOKEN"; } | put "$repo" notes.txt
-cannot "a text with the mark of a tar archive" "$(unread notes.txt)" "$repo" commit -q -m "docs: not read"
-for number in 1 2 3 4 5 6; do notes nothing | put "$repo" "many/$number.txt"; done
-# one_of OLD NEW WHERE SHOWN: the same text moved from OLD to NEW, which is WHERE in the list and SHOWN in the reason.
-one_of() {
-  must "$repo" mv "$1" "$2"
-  cannot "the $3 of seven" "$(unread "$4")" "$repo" commit -q -m "docs: not read"
-}
-one_of notes.txt a.txt first a.txt
-one_of a.txt many/3-and.txt fourth many/3-and.txt
-one_of many/3-and.txt $'z\303\251.txt' last 'z\\303\\251.txt'
-must "$repo" rm -q -r --cached .
-notes "$TOKEN" | put "$repo" go.sum/notes.txt
-notes nothing | put "$repo" other.txt
-cannot "a folder named go.sum" "$(unread go.sum/notes.txt)" "$repo" commit -q -m "docs: not read"
-must "$repo" rm -q -r --cached go.sum
-{ tar_mark; echo "At $TOKEN."; } >"$WORK/message"
-KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" cannot "a message with the mark of a tar archive" \
-  "The message, gitleaks does not read it whole" "$repo" commit -q --cleanup=verbatim -F "$WORK/message"
+configuration=$(gc_index .broken.unreadable)
+if [ -z "$configuration" ]; then
+  bad "fcaddet has no git-checks for the stand-in unreadable"
+  CHECKS=1
+else
+  unreadable_home=$(new_home unreadable "$configuration")
+  repo=$(new_repo unread)
+  token
+  { echo unreadable; notes "$TOKEN"; } | put "$repo" notes.txt
+  GC_HOME=$unreadable_home cannot "a text never read whole" "$(unread notes.txt)" "$repo" commit -q -m "docs: not read"
+  for number in 1 2 3 4 5 6; do notes nothing | put "$repo" "many/$number.txt"; done
+  # one_of OLD NEW WHERE SHOWN: the same text moved from OLD to NEW, which is WHERE in the list and SHOWN in the reason.
+  one_of() {
+    must "$repo" mv "$1" "$2"
+    GC_HOME=$unreadable_home cannot "the $3 of seven" "$(unread "$4")" "$repo" commit -q -m "docs: not read"
+  }
+  one_of notes.txt a.txt first a.txt
+  one_of a.txt many/3-and.txt fourth many/3-and.txt
+  one_of many/3-and.txt $'z\303\251.txt' last 'z\\303\\251.txt'
+  refused "the same with gitleaks itself" "$(at $'z\\303\\251.txt' 4)" "$repo" commit -q -m "docs: read"
+  must "$repo" rm -q -r --cached .
+  { printf 'docs: x\n\nunreadable\n'; echo "At $TOKEN."; } >"$WORK/message"
+  KEPT="--no-verify -e -F $repo/.git/COMMIT_EDITMSG" GC_HOME=$unreadable_home cannot "a message never read whole" \
+    "The message, gitleaks does not read it whole" \
+    "$repo" commit -q --allow-empty --cleanup=verbatim -F "$WORK/message"
+fi
 finish
 
 start p12

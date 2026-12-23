@@ -12,7 +12,7 @@ source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(
 source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-push-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push-whole.sh (no argument)"
 CASES=(
-  attributes own-config settings merge-program large cut counted unread odd-commits odd-remote many-commits many-references
+  attributes own-config settings merge-program large cut counted marked odd-commits odd-remote many-commits many-references
   broken git-fails stopped nothing-left
 )
 gc_setup
@@ -346,86 +346,135 @@ rm "$repo/.git/info/attributes"
 accepted "without the token" "$repo" "${PUSH[@]}"
 finish
 
-# gitleaks drops a file whose name ends in a backslash, and says nothing.
-start unread
+# gitleaks skips a text with the mark of another kind of file at its place, and a folder named go.sum, until the check moves
+# the reason, as at commit: in a file and in a message. In what git log shows, gitleaks drops a file whose name, or the name
+# that it is moved from, ends in a backslash, and says nothing: that one is read whole only. Each with a secret, among others,
+# and without one.
+start marked
+declare -A KINDS=(
+  [tar.txt]=${MARKS[tar]} [dicm.txt]=${MARKS[dicm]} [iso.txt]=${MARKS[iso]}
+  [two.txt]="$((127 - 1)) DICM 256 ustar" [three.txt]="$((127 - 1)) DICM 256 ustar $((32768 - 2)) CD001"
+)
+pair marked-messages
+start_with
+for name in "${!KINDS[@]}"; do
+  token
+  # shellcheck disable=SC2086
+  must "$repo" commit -q --allow-empty --no-verify -m "$(marked ${KINDS[$name]}; notes "$TOKEN")"
+  COMMIT=$(plain "$repo" rev-parse HEAD)
+  refused "a message like $name" "$(in_message "$COMMIT" 6)" "$repo" "${PUSH[@]}"
+  # shellcheck disable=SC2086
+  must "$repo" commit -q --amend --allow-empty --no-verify -m "$(marked ${KINDS[$name]}; notes nothing)"
+done
+accepted "messages without a secret" "$repo" "${PUSH[@]}"
+pair marked
+start_with
+# shellcheck disable=SC2086 # the places and the marks are words
+for name in "${!KINDS[@]}"; do token; { marked ${KINDS[$name]}; notes "$TOKEN"; } | put "$repo" "$name"; done
+for name in a.txt go.sum/notes.txt z.txt; do token; notes "$TOKEN" | put "$repo" "$name"; done
+record
+each=()
+for name in "${!KINDS[@]}"; do each+=("$(in_file "$COMMIT" "$name" 6)"); done
+for name in a.txt go.sum/notes.txt z.txt; do each+=("$(in_file "$COMMIT" "$name" 3)"); done
+refused "texts with marks and a folder go.sum, among others" "$(printf '%s\n' "${each[@]}")" "$repo" "${PUSH[@]}"
+# shellcheck disable=SC2086
+for name in "${!KINDS[@]}"; do { marked ${KINDS[$name]}; notes nothing; } | put "$repo" "$name"; done
+for name in a.txt go.sum/notes.txt z.txt; do notes nothing | put "$repo" "$name"; done
+must "$repo" commit -q --amend --no-verify -m "docs: marked"
+token
+notes "$TOKEN" | put "$repo" 'end\'
+token
+printf 'Notes.\n\nAt %s.' "$TOKEN" | put "$repo" 'short\'
+ordinary 1 20 | put "$repo" 'from\'
+record
+each=("$(in_file "$COMMIT" 'end\\' 3 github-pat 'end\')" "$(in_file "$COMMIT" 'short\\' 3 github-pat 'short\')")
+refused "names that end in a backslash, one without a line break at its end" "$(printf '%s\n' "${each[@]}")" \
+  "$repo" "${PUSH[@]}"
+notes nothing | put "$repo" 'end\'
+printf 'Notes.' | put "$repo" 'short\'
+must "$repo" commit -q --amend --no-verify -m "docs: ends in a backslash"
+must "$repo" mv 'from\' moved.txt
+token
+address "$TOKEN" >>"$repo/moved.txt"
+must "$repo" add moved.txt
+record
+plain "$repo" diff --name-status HEAD~1 HEAD >"$WORK/moved" || could_not_run "git cannot list a move"
+gc_grep -E '^R' "$WORK/moved" || could_not_run "git does not take the file for a moved one"
+refused "a file moved from such a name" "$(in_file "$COMMIT" moved.txt 21)" "$repo" "${PUSH[@]}"
+ordinary 1 21 | put "$repo" moved.txt
+must "$repo" commit -q --amend --no-verify -m "docs: moved"
+accepted "the same without a secret" "$repo" "${PUSH[@]}"
+# When such a file adds no byte and comes first in its commit, gitleaks gives the next files of that commit the name of the
+# commit before it in what git log shows, here the newer one.
+pair marked-first
+start_with
+: >"$repo/a\\" || could_not_run "cannot write a file"
+must "$repo" add 'a\'
+with_token b.txt
+OLDER=$COMMIT
+put "$repo" c.txt "Newer."
+record
+refused "an empty one first, a secret after it" "$(in_file "$OLDER" b.txt 3)" "$repo" "${PUSH[@]}"
+pair marked-first-deleted
+put "$repo" 'a\' "Gone soon."
+start_with
+must "$repo" rm -q 'a\'
+with_token b.txt
+OLDER=$COMMIT
+put "$repo" c.txt "Newer."
+record
+refused "one deleted first, a secret after it" "$(in_file "$OLDER" b.txt 3)" "$repo" "${PUSH[@]}"
+# Where the old reading named the file, as it could not be read: in the middle of a push, beside a newer one, two in one
+# commit, in a merge of three and in a merge with a conflict.
 pair unread
 start_with
 for number in 1 2 3; do put "$repo" "$number.txt" "Number $number."; past "$repo"; done
-token
-notes "$TOKEN" | put "$repo" 'end\'
-put "$repo" other.txt "Other."
-record
+with_token 'end\'
 DROPPED=$COMMIT
-cannot "the newest commit" "$(unread "$DROPPED" 'end\\')" "$repo" "${PUSH[@]}"
 for number in 4 5 6; do put "$repo" "$number.txt" "Number $number."; past "$repo"; done
-cannot "one in the middle" "$(unread "$DROPPED" 'end\\')" "$repo" "${PUSH[@]}"
 put "$repo" 'last\' "The last one."
+put "$repo" 'next\' "The next one."
 record
-cannot "a newer one beside it, which comes first" "$(unread "$COMMIT" 'last\\')" "$repo" "${PUSH[@]}"
-# What the top of git-checks.nix says to do then, with its own commands: it publishes nothing that no check has read.
-pair unread-advice
-start_with
-token
-notes "$TOKEN" | put "$repo" older.txt
-record
-OLDER=$COMMIT
-put "$repo" 'end\' "The end."
-record
-cannot "a token in an older commit" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
-# advised_push NUMBER: sets ADVISED to the arguments of that command of the comment, whose lines are joined.
-advised_push() {
-  local line
-  line=$(sed -n 's/^# *//p' "$REPO_ROOT/git-checks.nix" | tr '\n' ' ' | grep -oE 'git push( --no-verify)? REMOTE COMMIT[^ ,.]*' \
-    | sed -n "$1p") || line=""
-  if [ -z "$line" ]; then bad "the top of git-checks.nix has no command $1"; ADVISED=(push -q origin); return; fi
-  line=${line#git } line=${line//REMOTE/origin} line=${line//COMMIT/$COMMIT} line=${line//BRANCH/main}
-  read -ra ADVISED <<<"$line"
-}
-advised_push 1
-refused "the commits before it, which have the token" "$(in_file "$OLDER" older.txt 3)" "$repo" "${ADVISED[@]}" -q
-pair unread-advice-clean
-start_with
-for text in Two Three; do put "$repo" older.txt "$text."; record; done
-put "$repo" 'end\' "The end."
-record
-put "$repo" newer.txt "Newer."
-past "$repo"
-cannot "a clean one, in the middle" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
-advised_push 1
-accepted "the commits before it" "$repo" "${ADVISED[@]}" -q
-advised_push 2
-accepted "that commit alone" "$repo" "${ADVISED[@]}" -q
-if [ "$(g "$remote" rev-parse main)" != "$COMMIT" ]; then bad "that commit alone: the remote does not end with it"; fi
-accepted "the commits after it" "$repo" "${PUSH[@]}"
-# When it is a merge, the first step does not read what was merged.
-pair unread-advice-merge
-start_with
-must "$repo" switch -q -c side
-with_token side.txt
-OLDER=$COMMIT
-must "$repo" switch -q main
-must "$repo" merge -q --no-ff --no-commit side
-put "$repo" 'end\' "The end."
-record "Merge side"
-cannot "a merge" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
-advised_push 1
-for ((i = 0; i < ${#ADVISED[@]}; i++)); do ADVISED[i]=${ADVISED[i]/^:*/^2:refs/heads/side}; done
-refused "what was merged, which has the token" "$(in_file "$OLDER" side.txt 3)" "$repo" "${ADVISED[@]}" -q
-pair unread-two
-start_with
-for name in 'one\' 'two\'; do notes nothing | put "$repo" "$name"; done
-record
-cannot "two such files in one commit" "$(unread "$COMMIT" 'one\\')" "$repo" "${PUSH[@]}"
+refused "in the middle, and two newer ones in one commit" "$(in_file "$DROPPED" 'end\\' 3 github-pat 'end\')" \
+  "$repo" "${PUSH[@]}"
 pair unread-three
 three
+token
 notes "$TOKEN" | put "$repo" 'end\'
 record "Merge one and two"
-cannot "in a merge of three" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
+refused "in a merge of three" "$(in_file "$COMMIT" 'end\\' 3 github-pat 'end\')" "$repo" "${PUSH[@]}"
 pair unread-merge
 conflicting 'end\'
-typed nothing | put "$repo" 'end\'
+token
+typed "$TOKEN" | put "$repo" 'end\'
 record "Merge other"
-cannot "in a merge with a conflict" "$(unread "$COMMIT" 'end\\')" "$repo" "${PUSH[@]}"
+refused "in a merge with a conflict" "$(in_file "$COMMIT" 'end\\' 3 github-pat 'end\')" "$repo" "${PUSH[@]}"
+typed nothing | put "$repo" 'end\'
+must "$repo" commit -q --amend --no-verify -m "Merge other"
+accepted "the same without a secret" "$repo" "${PUSH[@]}"
+# A link has no text that the check reads whole: one that gitleaks drops is not read at all. A file deleted beside it, which
+# gitleaks leaves out too, is not named.
+pair unread-link
+put "$repo" 'a\' "Gone soon."
+start_with
+must "$repo" rm -q 'a\'
+ln -s "notes-$(fake_text 8)" "$repo/link\\" || could_not_run "cannot make a link"
+must "$repo" add 'link\'
+record
+cannot "a link whose name ends in a backslash" "$(unread "$COMMIT" 'link\\')" "$repo" "${PUSH[@]}"
+# A text that gitleaks does not read whole, with any number of empty lines in front, as the stand-in unreadable makes one.
+if home_of unreadable; then
+  pair unreadable
+  start_with
+  { echo unreadable; notes nothing; } | put "$repo" notes.txt
+  record
+  GC_HOME=$VARIANT_HOME cannot "a text never read whole" "$(unread "$COMMIT" notes.txt)" "$repo" "${PUSH[@]}"
+  notes nothing | put "$repo" notes.txt
+  must "$repo" commit -q --amend --no-verify -m "docs: x$NL${NL}unreadable"
+  COMMIT=$(plain "$repo" rev-parse HEAD)
+  GC_HOME=$VARIANT_HOME cannot "a message never read whole" "Commit $(short "$COMMIT"), its message, gitleaks does not read it whole" \
+    "$repo" "${PUSH[@]}"
+fi
 finish
 
 # gitleaks reads these commits whole, and does not know which commit it is in: in a merge, after the word "commit" in the
@@ -578,6 +627,7 @@ declare -A ELSEWHERE=(
   [git]="the case git-fails"
   [systemFile]="the case attributes"
   [skippedTogether]="needs two commits, below"
+  [unreadable]="the case marked, and the case unread of scripts/test-git-checks-commit.sh"
   [largeFolder]="the case large of scripts/test-git-checks-push-changed.sh"
   [nameRule]="its finding has the form of those of a folder, for the test of a commit"
   [emptyPatch]="spoils git diff, which a push does not use"

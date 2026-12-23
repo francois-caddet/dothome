@@ -293,6 +293,21 @@ write() {
 notes() { printf 'Notes.\n\nThe packages are at https://packages.example/%s for now.\n\nThe end.\n' "$1"; }
 # random BYTES: a NUL byte and then that many random ones.
 random() { printf '\0'; head -c "$1" /dev/urandom; }
+# marked [PLACE MARK]...: three lines of a text, "docs: x", an empty one, and one of x with each MARK at its PLACE, in bytes
+# from the start of the text; the places must grow. gitleaks skips a text with the mark of a tar archive, of a DICOM image
+# or of a disc image at the place where it looks for it. MARKS has those places once the check has put an empty line in
+# front, as it does first: one byte less for each line more.
+declare -A MARKS=([tar]="256 ustar" [dicm]="127 DICM" [iso]="32768 CD001")
+marked() {
+  local text=$'docs: x\n\n' fill
+  while [ $# -gt 0 ]; do
+    [ "$1" -ge "${#text}" ] || could_not_run "marked: the places do not grow"
+    printf -v fill '%*s' "$(($1 - ${#text}))" ""
+    text+=${fill// /x}$2
+    shift 2
+  done
+  printf '%s\n' "$text"
+}
 # pem KIND: a block of that kind, with a made-up content.
 pem() {
   local i
@@ -377,10 +392,6 @@ going_on() {
   local kept="${NL}Git kept the message. To use it, run" yours="with the options that you gave git commit, if any"
   case ${FAULT:-$1} in
     "$NO_ROOM" | "$NOT_FETCHED") fault=$FAULT pushed="" ;;
-    *"gitleaks does not read it whole")
-      fault="This can happen with a text that has no fault."
-      pushed=" The top of git-checks.nix, in dothome, says what to do."
-      ;;
     *"is not in UTF-8, so nixfmt cannot read it") fault="Save the file in UTF-8, then stage it again." ;;
     "git cannot read the content of "* | "git stopped in the middle of "*)
       # Git itself cannot commit a content that is gone.

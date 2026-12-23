@@ -23,6 +23,7 @@
 #                                        line, for the first file
 #                         skippedFile    it says that it read fewer bytes
 #                         skippedTogether  the same, but only when it is given more than one file
+#                         unreadable     the same, for a folder where a text holds the word unreadable
 #                         largeFolder    it reports an error when it is given a folder of more than 40 MB
 #                         noCount        it does not say how much it read
 #                         sawNothing     for a history, it says that it read nothing, 0 commits, and found nothing
@@ -118,6 +119,7 @@ let
         '';
       tools = lib.makeBinPath [
         pkgs.coreutils
+        pkgs.gnugrep
         pkgs.gnused
       ];
       # What each stand-in runs after the real gitleaks, whose status, report and lines are in $status, report and log.
@@ -250,6 +252,9 @@ let
         if [ -e scan/1 ]; then sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"; fi
       '';
       skippedFile = ''sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"'';
+      unreadable = ''
+        if [ "$1" = dir ] && grep -rqF unreadable scan; then sed -i 's/scanned ~[0-9]*/scanned ~1/' "$folder/log"; fi
+      '';
       largeFolder = ''
         if [ "$1" = dir ] && [ "$(du -sb scan | cut -f 1)" -gt 40000000 ]; then echo "8:00PM ERR planted" >>"$folder/log"; fi
       '';

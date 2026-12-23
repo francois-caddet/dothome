@@ -7,7 +7,8 @@
 # The file names never read, in place of gitleaks' own list of lock files, images, node_modules and others, where a
 # secret can be too. go.sum holds only checksums, which the default rules take for keys. This list is not all that
 # gitleaks skips: when it reads a folder, it also skips each file that its name alone makes an archive, such as
-# notes.zip or app.broker.yaml (for its .br), whatever the configuration.
+# notes.zip or app.broker.yaml (for its .br), whatever the configuration, and a folder that this list names, such as
+# one named go.sum. git-checks.py gives such names another form.
 [allowlist]
 paths = ['''(?:^|/)go\.sum$''']
 
