@@ -447,6 +447,10 @@ def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> t
     failure. How much it read is for the caller to check."""
     command = [GITLEAKS, *arguments, "--config", GITLEAKS_RULES, f"--exit-code={FOUND}", "--redact=100"]
     command += ["--report-format=json", "--report-path=-", "--no-banner", "--no-color"]
+    # gitleaks passes its environment to the git that it runs, a script of bash (gitleaks-git.sh). Under C, that bash
+    # never warns of a locale that is not installed, and git speaks English whatever LC_ALL, LC_MESSAGES, LANG and
+    # LANGUAGE say: in French its warning starts otherwise. What git log shows of the commits does not depend on it.
+    environment = environment | {"LC_ALL": "C"}
     try:
         run = subprocess.run(
             command, cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True
@@ -459,16 +463,12 @@ def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> t
         # In a history, gitleaks takes each line that git writes on its error output for an error, and then logs one of its
         # own; the git that it runs speaks English and leaves out only lines that start with "warning: ". The other lines
         # of a warning come to it. Such a warning is written again at each command, as by git log -1, which speaks English
-        # here too, so that its lines are the same whatever the user's language.
+        # here too, under the same environment, so that its lines are the same whatever the user's language.
         lines = re.findall(rb" (?:ERR|FTL) (.*)", run.stderr)
         said = [re.fullmatch(rb"\[git\] ?(.*)", line) for line in lines if line != b'error="stderr is not empty"']
         if said and all(said):
             alone = subprocess.run(
-                [GIT, "log", "-1"],
-                cwd=folder,
-                env=environment | {"LC_ALL": "C"},
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
+                [GIT, "log", "-1"], cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True
             )
             if {line[1] for line in said} <= set(alone.stderr.splitlines()):
                 could_not_run("git gives a warning, which `git log -1` shows, and gitleaks takes it for an error")

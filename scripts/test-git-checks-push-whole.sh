@@ -142,10 +142,17 @@ for variable in GIT_DIFF_OPTS=-u9 GIT_EXTERNAL_DIFF="$WORK/nothing" GIT_LITERAL_
   refused "${variable%%=*}" "$places" "$repo" "${BOTH[@]}"
 done
 # At such a push, git prints its own traces, or its last line in French, and it puts itself first on the PATH of the hook.
-# So the program is started without it.
+# So the program is started without it. A locale that is not installed makes bash warn at its start, as does the git that
+# gitleaks runs, a script of bash, when it is started under it.
 mkdir "$WORK/another"
 cp "$WORK/nothing" "$WORK/another/git" || could_not_run "cannot make another git"
-for variable in GIT_TRACE=1 GIT_TRACE_SETUP=1 GIT_TRACE2=1 GIT_TRACE2_EVENT=1 LC_ALL=fr_FR.UTF-8 LC_ALL=POSIX \
+missing=LC_ALL=xx_XX.UTF-8
+wrapper=$(dirname "$PROGRAM")/../libexec/gitleaks/git
+[ -x "$wrapper" ] || could_not_run "the program has no git for gitleaks at $wrapper"
+env -i "$missing" "$wrapper" --version >/dev/null 2>"$WORK/locale" || could_not_run "the git for gitleaks fails under $missing"
+gc_grep -F -e "setlocale: LC_ALL: cannot change locale" "$WORK/locale" \
+  || could_not_run "the git for gitleaks gives no warning under $missing"
+for variable in GIT_TRACE=1 GIT_TRACE_SETUP=1 GIT_TRACE2=1 GIT_TRACE2_EVENT=1 LC_ALL=fr_FR.UTF-8 LC_ALL=POSIX "$missing" \
   PATH="$WORK/another"; do
   GC_ENV=("$variable")
   by_hand refs/heads/main refs/heads/fresh
