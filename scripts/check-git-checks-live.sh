@@ -22,12 +22,13 @@
 #
 # Harmless by construction. The repositories are in a temporary folder, empty of templates, and git itself must say that
 # they are there before anything is written in them. The remote of each has a name of its own, a folder of the same
-# temporary folder, and a case is ok only when it got the commit, or stayed as it was. A shell that sets GIT_DIR or
-# another variable that leads git elsewhere is COULD NOT RUN. The commands of the cases get settings that keep out
-# signing, fsmonitor, gc, maintenance, credential helpers, an editor, a pager, a prompt, the traces of the shell and every
-# transport but a local folder. Nothing touches hook.*, core.hooksPath or what the hooks read. Nothing is written in HOME,
-# but a trace that a file of yours sets with trace2.eventTarget, as at every commit of yours. The token is
-# made up when it runs, never printed, and nothing that git says is shown without a check that it holds no token.
+# temporary folder, and a case is ok only when it got the commit, or stayed as it was. A shell that sets GIT_DIR, or
+# another variable that may lead git elsewhere, is COULD NOT RUN, with a command that runs this without it. The
+# commands of the cases get settings that keep out signing, fsmonitor, gc, maintenance, credential helpers, an editor, a
+# pager, a prompt, the traces of the shell and every transport but a local folder. Nothing touches hook.*,
+# core.hooksPath or what the hooks read. Nothing is written in HOME, but a trace that a file of yours sets with
+# trace2.eventTarget, as at every commit of yours. The token is made up when it runs, never printed, and nothing that
+# git says is shown without a check that it holds no token.
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 C_VERSION="the git is 2.54 or later"
 C_LISTED="git lists the five hooks and runs them"
@@ -50,37 +51,62 @@ source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] || could_not_run "HOME is not set, or is not a folder"
 GIT=$(command -v git) || could_not_run "no git on PATH"
 command -v mktemp >/dev/null 2>&1 || could_not_run "no mktemp on PATH"
-# Every trace of git that a variable of the shell asks for is off. (A setting such as trace2.eventTarget in a file of yours
-# cannot be switched off from outside, and the hooks' own git commands obey it, as at every commit of yours.)
+# Every trace of git that a variable of the shell asks for is off: these, and any other GIT_TRACE variable that is set.
+# For the script's own git commands, GIT_TRACE2, GIT_TRACE2_PERF and GIT_TRACE2_EVENT at 0 also turn off a target that a
+# file of yours sets, such as trace2.eventTarget. The hooks' own git commands drop these variables and obey such a
+# setting, as at every commit of yours.
 TRACES_OFF=(GIT_TRACE=0 GIT_TRACE_PACK_ACCESS=0 GIT_TRACE_PACKET=0 GIT_TRACE_PACKFILE=0 GIT_TRACE_PERFORMANCE=0
   GIT_TRACE_REFS=0 GIT_TRACE_SETUP=0 GIT_TRACE_SHALLOW=0 GIT_TRACE_CURL=0 GIT_TRACE_FSMONITOR=0 GIT_TRACE2=0
   GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0)
-# Before anything else, the variables of the environment that start with GIT_. Those that git rev-parse --local-env-vars
-# names lead git to another repository, or to another file of settings (GIT_CONFIG itself too): COULD NOT RUN, except the
-# settings (GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT, which are part of what is checked) and GIT_NO_REPLACE_OBJECTS,
-# which leads nowhere. And only the names that follow pass, each in the manual of git (git, git-config, git-init) or in
-# git-prompt.sh: any other, such as GIT_REFERENCE_BACKEND or GIT_NAMESPACE, may lead git elsewhere, and this script does
-# not know.
+for var in "${!GIT_TRACE@}"; do TRACES_OFF+=("$var=0"); done
+# Before anything else, the variables of the environment that start with GIT_, from bash's own list of names,
+# "${!GIT_@}": no command makes it, so none can fail unseen there (compgen, which the plain bash of nixpkgs does not
+# have, did). Only those that reach git count, set and exported. Those that git rev-parse --local-env-vars names lead
+# git to another repository, or to another file of settings (GIT_CONFIG itself too), except the settings
+# (GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT, which are part of what is checked) and GIT_NO_REPLACE_OBJECTS, which
+# leads nowhere. Of the others, only the names that follow pass, each in the manual of git (git, git-config, git-init)
+# or in git-prompt.sh: any other, such as GIT_REFERENCE_BACKEND or GIT_NAMESPACE, may lead git elsewhere, and this
+# script does not know. Each of them is COULD NOT RUN, all named at once, with the command that runs this without them.
 local_vars=$(env LANGUAGE=en "${TRACES_OFF[@]}" "$GIT" rev-parse --local-env-vars) \
   || could_not_run "git cannot read your configuration, or cannot run: see the line above (git rev-parse --local-env-vars failed)"
+# not_exported NAME: bash says that NAME is unset, or set but not exported, so that git does not get it. A failure of
+# the test is never a yes: a bash without ${NAME@a} (new in bash 4.4) stops the script there, in COULD NOT RUN, and any
+# other failure makes the variable count.
+not_exported() { [ "${!1+set}" != set ] || [[ ${!1@a} != *x* ]]; }
+elsewhere=() unknown=()
 for var in $local_vars; do
   case $var in GIT_CONFIG_PARAMETERS | GIT_CONFIG_COUNT | GIT_NO_REPLACE_OBJECTS) continue ;; esac
-  if [ "${!var+set}" = set ]; then
-    could_not_run "$var is set in this shell, and leads git to another repository. Open a new shell, and run this again"
-  fi
+  if ! not_exported "$var"; then elsewhere+=("$var"); fi
 done
-for var in $(compgen -e); do
+for var in "${!GIT_@}"; do
+  if not_exported "$var"; then continue; fi
+  # Those of git rev-parse --local-env-vars are seen above.
+  case $'\n'$local_vars$'\n' in *$'\n'"$var"$'\n'*) continue ;; esac
   case $var in
     GIT_CONFIG_COUNT | GIT_CONFIG_KEY_[0-9]* | GIT_CONFIG_VALUE_[0-9]* | GIT_CONFIG_PARAMETERS) ;;
     GIT_CONFIG_GLOBAL | GIT_CONFIG_SYSTEM | GIT_CONFIG_NOSYSTEM) ;;
     GIT_ALLOW_PROTOCOL | GIT_TERMINAL_PROMPT | GIT_EDITOR | GIT_SEQUENCE_EDITOR | GIT_ASKPASS | GIT_PAGER | GIT_TRACE*) ;;
     GIT_AUTHOR_NAME | GIT_AUTHOR_EMAIL | GIT_AUTHOR_DATE | GIT_COMMITTER_NAME | GIT_COMMITTER_EMAIL | GIT_COMMITTER_DATE) ;;
     GIT_SSH | GIT_SSH_COMMAND | GIT_SSH_VARIANT | GIT_EXTERNAL_DIFF | GIT_TEMPLATE_DIR | GIT_NO_REPLACE_OBJECTS | GIT_PS1_*) ;;
-    GIT_*)
-      could_not_run "$var is set in this shell, and this script does not know whether it leads git elsewhere. Open a new shell, and run this again"
-      ;;
+    GIT_*) unknown+=("$var") ;;
   esac
 done
+if [ "${#elsewhere[@]}" -gt 0 ] || [ "${#unknown[@]}" -gt 0 ]; then
+  found="" without="" it="it is"
+  for var in "${elsewhere[@]}"; do
+    found+="$var is set in this shell, and leads git to another repository. "
+    without+=" -u $var"
+  done
+  for var in "${unknown[@]}"; do
+    found+="$var is set in this shell, and this script does not know whether it leads git elsewhere. "
+    without+=" -u $var"
+  done
+  if [ $((${#elsewhere[@]} + ${#unknown[@]})) -gt 1 ]; then it="one of them is"; fi
+  # A file of yours may set one in every shell: the command runs this script, by the path it was started by, without
+  # them.
+  printf -v started %q "$0"
+  could_not_run "${found}Open a new shell. If $it set there too, run: env$without $started"
+fi
 make_workdir
 mkdir "$WORK/tmp" "$WORK/repos" || could_not_run "cannot make the temporary folders"
 REAL_WORK=$(readlink -f "$WORK") || could_not_run "cannot find the temporary folder"
