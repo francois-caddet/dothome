@@ -12,7 +12,8 @@ source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(
 source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-push-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push-whole.sh (no argument)"
 CASES=(
-  attributes own-config settings merge-program large cut counted marked odd-commits odd-remote many-commits many-references
+  attributes own-config settings old-setting merge-program large cut counted marked odd-commits odd-remote many-commits
+  many-references
   broken git-fails stopped nothing-left
 )
 gc_setup
@@ -604,6 +605,7 @@ declare -A REASONS=(
   [errorStatus]="gitleaks failed, with status 1"
   [otherStatus]="gitleaks failed, with status 3"
   [errorLine]="gitleaks reports an error"
+  [ownLine]="gitleaks reports an error"
   [fatalLine]="gitleaks reports an error"
   [noReport]="gitleaks gives no report that can be read"
   [cutReport]="gitleaks gives no report that can be read"
@@ -671,6 +673,68 @@ finish
 # Each call of git that the check makes, one after the other, ends with a status that says it failed, after its work.
 # gitleaks makes two of them itself, as git -C, and says nothing of that status: the push then goes through, and rightly,
 # as the number of bytes shows that all was read. The case broken has a git that stops before the end, cutLog.
+# An old setting in the user's own configuration, or in the repository's, makes git print a warning at each command.
+# gitleaks takes each line that git prints there for an error, and stops reading where it is. The check goes on as without
+# the setting, with a secret and without; an error of git still stops it. A warning of two lines, of which the second does
+# not start with "warning:", still stops it too, and the check says what to run to see it.
+start old-setting
+WARNING="warning: core.fsyncObjectFiles is deprecated; use core.fsync instead"
+# warned WHAT REPO ARGUMENT...: the push goes through, and nothing is printed but git's own warning, also by the remote.
+warned() {
+  local what=$1
+  shift
+  attempt "$@"
+  sed -E 's/^remote: //; s/ +$//' "$OUT" >"$WORK/warned" || could_not_run "sed cannot read what is printed"
+  if [ "$STATUS" -ne 0 ]; then
+    said
+    bad "$what: the push does not go through (status $STATUS)"
+  elif [ "$RECEIVED" != yes ]; then
+    bad "$what: the remote did not change"
+  elif gc_grep -v -x -F -e "$WARNING" "$WORK/warned"; then
+    said
+    bad "$what: something else than git's warning was printed"
+  fi
+}
+old_home=$(new_home old-setting "$GC_CONFIG")
+printf '[core]\n\tfsyncObjectFiles = true\n' >>"$old_home/.gitconfig" || could_not_run "cannot write the old setting"
+pair old-setting
+start_with
+GC_HOME=$old_home g "$repo" log -1 >/dev/null 2>"$WORK/warning" || could_not_run "git log fails with the old setting"
+gc_grep -xF -e "$WARNING" "$WORK/warning" || could_not_run "git gives no warning for the old setting"
+with_token notes.txt
+GC_HOME=$old_home refused "in the user's configuration, a secret" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
+notes nothing | put "$repo" notes.txt
+must "$repo" commit -q --amend --no-verify -m "docs: notes"
+GC_HOME=$old_home warned "in the user's configuration, no secret" "$repo" "${PUSH[@]}"
+pair old-setting-repository
+start_with
+must "$repo" config core.fsyncObjectFiles true
+with_token notes.txt
+refused "in the repository's configuration, a secret" "$(in_file "$COMMIT" notes.txt 3)" "$repo" "${PUSH[@]}"
+notes nothing | put "$repo" notes.txt
+must "$repo" commit -q --amend --no-verify -m "docs: notes"
+warned "in the repository's configuration, no secret" "$repo" "${PUSH[@]}"
+pair old-setting-two-lines
+two_home=$(new_home two-lines "$GC_CONFIG")
+printf '[diff]\n\tdirstat = nothing-known\n' >>"$two_home/.gitconfig" || could_not_run "cannot write the setting"
+start_with
+notes nothing | put "$repo" notes.txt
+record
+GC_HOME=$two_home g "$repo" log -1 >/dev/null 2>"$WORK/warning" || could_not_run "git log fails with that setting"
+[ "$(head -c 8 "$WORK/warning")" = "warning:" ] && gc_grep -v -e '^warning: ' "$WORK/warning" \
+  || could_not_run "git gives no warning of two lines for that setting"
+GC_HOME=$two_home by_hand refs/heads/main
+cannot_said "a warning of two lines" "git gives a warning, which \`git log -1\` shows, and gitleaks takes it for an error"
+pair old-setting-damaged
+notes nothing | put "$repo" notes.txt
+record
+name=$(g "$repo" rev-parse HEAD:notes.txt)
+object=$repo/.git/objects/${name:0:2}/${name:2}
+chmod u+w "$object" && echo damaged >"$object" || could_not_run "cannot damage the content"
+GC_HOME=$old_home by_hand refs/heads/main
+cannot_said "a content that is damaged" "gitleaks reports an error"
+finish
+
 start git-fails
 if home_of git; then
   pair git-fails

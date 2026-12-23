@@ -15,7 +15,7 @@ source "$(dirname "$0")/lib/git-checks-commit-test.sh" || could_not_run "cannot 
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-commit.sh (no argument)"
 CASES=(
   clean token two-secrets numbers-changed old-line allow attributes settings replaced traces skipped-names archive-names
-  program-like marked unread p12 name-rule pem own-config long-text binary-limit counted-once
+  program-like marked unread p12 name-rule pem own-config old-setting long-text binary-limit counted-once
   message message-cut message-kept
   forms partial merge-conflict merge-three not-files names large many-files
   own-hooks off no-terminal detached rebase bare f-caddet broken go-on git-fails arguments nothing-left
@@ -542,6 +542,28 @@ finish
 
 # gitleaks reads a text in parts of some 100,000 bytes. This one has several, with an old token in the first, and near its
 # end another old one and then a new one.
+# An old setting in the user's own configuration makes git print a warning at each command: the check is the same.
+start old-setting
+WARNING="warning: core.fsyncObjectFiles is deprecated; use core.fsync instead"
+old_home=$(new_home old-setting "$GC_CONFIG")
+printf '[core]\n\tfsyncObjectFiles = true\n' >>"$old_home/.gitconfig" || could_not_run "cannot write the old setting"
+repo=$(new_repo old-setting)
+GC_HOME=$old_home g "$repo" status >/dev/null 2>"$WORK/warning" || could_not_run "git status fails with the old setting"
+gc_grep -xF -e "$WARNING" "$WORK/warning" || could_not_run "git gives no warning for the old setting"
+token
+notes "$TOKEN" | put "$repo" notes.txt
+GC_HOME=$old_home refused "a secret" "$(at notes.txt 3)" "$repo" commit -q -m "docs: notes"
+notes nothing | put "$repo" notes.txt
+GC_HOME=$old_home attempt "$repo" commit -q -m "docs: notes"
+if [ "$STATUS" -ne 0 ] || [ "$MOVED" = no ]; then
+  said
+  bad "no secret: the commit was not made (status $STATUS)"
+elif gc_grep -v -xF -e "$WARNING" "$OUT"; then
+  said
+  bad "no secret: something else than git's warning was printed"
+fi
+finish
+
 start long-text
 repo=$(new_repo long-text)
 token
@@ -1052,6 +1074,7 @@ declare -A REASONS=(
   [errorStatus]="gitleaks failed, with status 1"
   [otherStatus]="gitleaks failed, with status 3"
   [errorLine]="gitleaks reports an error"
+  [ownLine]="gitleaks reports an error"
   [fatalLine]="gitleaks reports an error"
   [noReport]="gitleaks gives no report that can be read"
   [cutReport]="gitleaks gives no report that can be read"
@@ -1068,8 +1091,8 @@ declare -A REASONS=(
 )
 start broken
 echo "docs: clean" >"$WORK/message"
-for variant in missing errorStatus otherStatus errorLine fatalLine noReport emptyReport cutReport silentFinding noCount \
-  gitleaksKilled; do
+for variant in missing errorStatus otherStatus errorLine ownLine fatalLine noReport emptyReport cutReport silentFinding \
+  noCount gitleaksKilled; do
   configuration=$(gc_index ".broken.$variant")
   if [ -z "$configuration" ]; then bad "$variant: fcaddet has no git-checks to break"; CHECKS=1; continue; fi
   variant_home=$(new_home "broken-$variant" "$configuration")

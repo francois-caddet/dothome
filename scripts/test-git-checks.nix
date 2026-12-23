@@ -14,6 +14,7 @@
 #                         errorStatus    gitleaks writes an error line and ends with status 1
 #                         otherStatus    it ends with status 3, with no error line
 #                         errorLine      it writes an error line
+#                         ownLine        it writes the error line that it adds after those of git, and none of git
 #                         fatalLine      it writes a fatal line
 #                         noReport       it ends with the status for findings and gives no report
 #                         emptyReport    it ends with that status and its report names no finding
@@ -236,6 +237,7 @@ let
       otherStatus = "status=3";
       gitleaksKilled = "rm -r $folder; kill -9 $$";
       errorLine = ''echo "8:00PM ERR planted" >>"$folder/log"'';
+      ownLine = ''echo '8:00PM ERR error="stderr is not empty"' >>"$folder/log"'';
       fatalLine = ''echo "8:00PM FTL planted" >>"$folder/log"'';
       noReport = ''echo -n >"$folder/report"; status=42'';
       emptyReport = ''echo "[]" >"$folder/report"; status=42'';

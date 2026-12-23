@@ -48,6 +48,8 @@ from itertools import batched
 from typing import NamedTuple
 
 GIT = "@git@"
+# The git that gitleaks finds on PATH: this one, without the lines of its warnings.
+GITLEAKS_GIT = "@gitleaksgit@"
 GITLEAKS = "@gitleaks@"
 GITLEAKS_RULES = "@rules@"
 NIXFMT = "@nixfmt@"
@@ -454,6 +456,17 @@ def run_gitleaks(*arguments: str, folder: str, environment: dict[str, str]) -> t
     if run.returncode not in (0, FOUND):
         failed("gitleaks", run.returncode)
     if re.search(rb" (?:ERR|FTL) ", run.stderr):
+        # In a history, gitleaks takes each line that git writes on its error output for an error, and then logs one of its
+        # own; the git that it runs leaves out only lines that start with "warning: ". The other lines of a warning come to
+        # it, as do those in another language. Such a warning is written again at each command, as by git log -1.
+        lines = re.findall(rb" (?:ERR|FTL) (.*)", run.stderr)
+        said = [re.fullmatch(rb"\[git\] ?(.*)", line) for line in lines if line != b'error="stderr is not empty"']
+        if said and all(said):
+            alone = subprocess.run(
+                [GIT, "log", "-1"], cwd=folder, env=environment, stdin=subprocess.DEVNULL, capture_output=True
+            )
+            if {line[1] for line in said} <= set(alone.stderr.splitlines()):
+                could_not_run("git gives a warning, which `git log -1` shows, and gitleaks takes it for an error")
         could_not_run("gitleaks reports an error")
     try:
         report = json.loads(run.stdout)
@@ -928,10 +941,11 @@ class History:
 
     def __init__(self, folder: str):
         self.folder = folder
-        # What an option of git log cannot say. gitleaks finds git on PATH. GIT_ATTR_SOURCE is needed beside the empty
-        # folder, as attr.tree may name a commit with a .gitattributes. GIT_ATTR_NOSYSTEM is for /etc/gitattributes.
+        # What an option of git log cannot say. gitleaks finds git on PATH, there GITLEAKS_GIT. GIT_ATTR_SOURCE is needed
+        # beside the empty folder, as attr.tree may name a commit with a .gitattributes. GIT_ATTR_NOSYSTEM is for
+        # /etc/gitattributes.
         self.environment = GIT_ENVIRONMENT | {
-            "PATH": os.path.dirname(GIT),
+            "PATH": os.path.dirname(GITLEAKS_GIT),
             "GIT_DIR": os.fsdecode(git("rev-parse", "--absolute-git-dir").removesuffix(b"\n")),
             "GIT_ATTR_SOURCE": empty_tree(),
             "GIT_ATTR_NOSYSTEM": "1",
