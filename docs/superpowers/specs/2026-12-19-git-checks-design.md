@@ -55,7 +55,7 @@ none (measured again during Task 2). The check at push is what catches those.
 
 ### Secrets
 
-- Tool: gitleaks, with its default rules and three more (CALL, after a comparison with trufflehog that the user asked
+- Tool: gitleaks, with its default rules, one of them narrowed, and three more (CALL, after a comparison with trufflehog that the user asked
   about; see Measured). It never contacts another service. trufflehog, which by default tries each candidate with the service it seems to belong to, stays
   a tool to run by hand, to learn whether a leaked key still works.
 - gitleaks has a list of file names it never reads (lock files, `go.sum`, SVG images, `node_modules` and others). It is not
@@ -64,6 +64,12 @@ none (measured again during Task 2). The check at push is what catches those.
 - A file named `.p12` or `.pfx` is refused at commit and at push, whatever it holds (USER, 2026-12-19): it is the usual
   container of a private key, and nothing can read it without its password. A `.pem` file is judged on its content: a
   private key is refused, a certificate is accepted.
+- The narrowed rule is gitleaks' own `private-key` (USER, 2026-12-23). Its pattern runs from a BEGIN line over at least 64
+  characters of anything to the first KEY and dashes. So an empty example of a key, with fewer than 64 characters inside, is
+  taken together with the next block up to the next key's BEGIN line: a real key filled in below an example is then not new
+  where the finding starts, and goes out unseen, and a change between two examples is refused with no secret in it. The
+  narrowed pattern needs 64 characters that are not dashes, and stops at the next END or BEGIN line, so each block stands
+  alone. The build replaces it in gitleaks' defaults, and fails when gitleaks' own pattern is no longer the one replaced.
 - The three added rules:
   1. a key written as a list of 16 or more numbers, on one line or several, when the name it is given contains key, psk,
      secret or passw: a Nix list, a YAML list (inline and with dashes), a Rust array, a C array such as
