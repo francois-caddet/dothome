@@ -515,10 +515,12 @@ def own_folder() -> Iterator[str]:
 
 # gitleaks skips a text in which a library, h2non/filetype 1.1.3, finds the mark of another kind of file, in what it reads
 # first. Of these marks, all but four stand at its first byte, where scan_folder puts a line break: "ustar" of a tar archive
-# at byte 257, "DICM" of a DICOM image at 128, "CD001" of a disc image at 32769, from 0; and that of a font, which needs NUL
-# bytes. With each empty line more in front, the text moves by one byte, and none of the three can stand at two places so
-# close: so of the first four, three can take one each, and the fourth is read. With NUL bytes, which only a message made by
-# hand may have, the font's mark could take every one.
+# at byte 257, "DICM" of a DICOM image at 128, "CD001" of a disc image at 32769, from 0; and that of a font, "LP" at byte
+# 34, which also needs a NUL byte among control bytes at bytes 8 to 10. With each empty line more in front, the text moves by
+# one byte. None of the first three can stand at two places so close, so each takes at most one of the first four tries;
+# the font's mark, of two bytes, can take two of them, every other one. So all four are taken only by the font's mark with
+# two of the others, and with NUL bytes, which only a message made by hand may have; the check then says that it could
+# not run.
 TRIES = 4
 
 
