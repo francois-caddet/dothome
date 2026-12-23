@@ -41,8 +41,9 @@ GIT=$(gc_index .git)
 PROGRAM=$WORK/checks/bin/git-checks
 [ -x "$GIT" ] && [ -x "$PROGRAM" ] || could_not_run "fcaddet installs no git, or declares no git-checks"
 
-# Nothing of the caller's git, and no fetch, even where a partial clone lacks an object.
-for name in $(compgen -e GIT_ || true); do unset "$name"; done
+# Nothing of the caller's git, and no fetch, even where a partial clone lacks an object. Not compgen: the bash of a
+# development shell of nixpkgs has none.
+for name in "${!GIT_@}"; do unset "$name"; done
 export GIT_NO_LAZY_FETCH=1
 
 # listing FOLDER: the name, kind, size, dates (of the content and of the other properties) and mode of all that is in it.

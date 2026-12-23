@@ -5,6 +5,8 @@
 # - nothing: a repository without a secret, beside one without a commit of the user, is PASS. A remote and a linked
 #   worktree have the name of a bare repository;
 # - token: a secret is FAIL, with its place and not its value;
+# - variables: the same, with a variable of git that sends it to read its objects in an empty folder, under the bash of a
+#   development shell of nixpkgs, which has no compgen;
 # - known: a false alarm that the script names is PASS, and one more at the same place is FAIL;
 # - damaged: a repository that cannot be read is named, and is COULD NOT RUN; a secret beside it is FAIL all the same;
 # - nobody, none: without a commit of the user, or without a repository, it is COULD NOT RUN.
@@ -12,7 +14,7 @@
 source "$(dirname "$0")/lib/common.sh" || { echo "COULD NOT RUN: cannot load $(dirname "$0")/lib/common.sh" >&2; exit 2; }
 source "$(dirname "$0")/lib/git-checks-test.sh" || could_not_run "cannot load $(dirname "$0")/lib/git-checks-test.sh"
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-replay.sh (no argument)"
-CASES=(nothing token known damaged nobody none)
+CASES=(nothing token variables known damaged nobody none)
 gc_setup
 hook_setup
 REPLAY=$REPO_ROOT/scripts/replay-git-checks.sh
@@ -58,6 +60,21 @@ ALL+=("$TOKEN")
 notes "$TOKEN" | put "$repo" notes.txt
 commit
 IN_TOKEN=$COMMIT
+
+repository variables/one
+token
+ALL+=("$TOKEN")
+notes "$TOKEN" | put "$repo" notes.txt
+commit
+IN_VARIABLES=$COMMIT
+# With GIT_OBJECT_DIRECTORY, git reads the objects in that folder, here an empty one.
+mkdir "$WORK/no-objects" || could_not_run "cannot make an empty folder"
+[ -n "$("$GC_GIT" -C "$repo" rev-list --all)" ] \
+  && ! GIT_OBJECT_DIRECTORY=$WORK/no-objects "$GC_GIT" -C "$repo" rev-list --all >/dev/null 2>&1 \
+  || could_not_run "GIT_OBJECT_DIRECTORY does not change what git reads"
+mkdir "$WORK/plain" && ln -s "$(gc_index .bashNonInteractive)/bash" "$WORK/plain/bash" \
+  || could_not_run "cannot make a folder with the bash of a development shell"
+! "$WORK/plain/bash" -c 'type compgen' >/dev/null 2>&1 || could_not_run "the bash of a development shell has compgen"
 
 # The first false alarm that the script knows of a rule that a made-up text can break: how many, the repository, the file.
 known=$(sed -n '/^KNOWN="/,/"$/ { s/^KNOWN="//; s/"$//; p }' "$REPLAY") || could_not_run "sed cannot read $REPLAY"
@@ -109,6 +126,8 @@ for root in nothing token known known-and-more damaged damaged-and-token nobody 
   "$REPLAY" "$WORK/repos/$root" >"$WORK/$root.out" 2>&1 &
   readers[$root]=$!
 done
+GIT_OBJECT_DIRECTORY=$WORK/no-objects PATH=$WORK/plain:$PATH "$REPLAY" "$WORK/repos/variables" >"$WORK/variables.out" 2>&1 &
+readers[variables]=$!
 # says ROOT STATUS LINE...: what the script ends with, and prints, for that folder. The lines may come in any order. The
 # seconds that it counts are a 0 here.
 says() {
@@ -137,6 +156,11 @@ finish
 
 start token
 says token 1 "$(read_line token 2 1 1)" "$(others 0)" "New: one, $IN_TOKEN:notes.txt:github-pat:3" \
+  "FAIL: possible secrets beyond the false alarms known, named above: 1"
+finish
+
+start variables
+says variables 1 "$(read_line variables 2 1 1)" "$(others 0)" "New: one, $IN_VARIABLES:notes.txt:github-pat:3" \
   "FAIL: possible secrets beyond the false alarms known, named above: 1"
 finish
 

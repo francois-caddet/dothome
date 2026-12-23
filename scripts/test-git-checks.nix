@@ -364,6 +364,7 @@ in
       gitleaks
       rules
       pkgs.bash
+      pkgs.bashNonInteractive
     ]
     ++ lib.optionals (checks != null) (lib.attrValues broken)
   );
@@ -380,6 +381,8 @@ in
       rules = pathOf rules;
       broken = if checks == null then null else lib.mapAttrs (_: pathOf) broken;
       bash = "${pkgs.bash}/bin";
+      # The bash of a development shell of nixpkgs, which has no compgen.
+      bashNonInteractive = "${pkgs.bashNonInteractive}/bin";
       inHome = lib.mapAttrs (
         _: home: map (file: file.target) (lib.attrValues home.config.home.file)
       ) homes;
