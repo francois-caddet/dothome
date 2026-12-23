@@ -15,7 +15,7 @@ source "$(dirname "$0")/lib/git-checks-commit-test.sh" || could_not_run "cannot 
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-commit.sh (no argument)"
 CASES=(
   clean token two-secrets numbers-changed old-line allow attributes settings replaced traces skipped-names archive-names
-  program-like marked unread p12 name-rule pem own-config old-setting long-text binary-limit counted-once
+  program-like marked unread p12 name-rule pem key-blocks own-config old-setting long-text binary-limit counted-once
   message message-cut message-kept
   forms partial merge-conflict merge-three not-files names large many-files
   own-hooks off no-terminal detached rebase bare f-caddet broken go-on git-fails arguments nothing-left
@@ -518,6 +518,57 @@ key=$(pem "PRIVATE KEY")
 VALUES+=("$(sed -n 2p <<<"$key")" "$(sed -n 6p <<<"$key")")
 { pem CERTIFICATE; echo "$key"; } | put "$repo" server.pem
 refused "a private key after it" "$(at server.pem 8 private-key)" "$repo" commit -q -m "feat: a key"
+finish
+
+# --- Blocks of a private key. gitleaks' rule private-key, narrowed in git-checks/gitleaks-config.nix: each block stands
+# alone, so an example with fewer than 64 characters inside it takes nothing below it. gitleaks' own examples of the rule
+# give the same answers as with its own pattern.
+start key-blocks
+# blocks FIRST SECOND: a text with these two blocks, the second at line 7 when the first has three lines.
+blocks() { printf 'Notes.\n\n%s\n\n%s\n\nThe end.\n' "$1" "$2"; }
+# between TEXT: two examples with this line between them.
+between() { printf 'Notes.\n\n%s\n%s\n%s\n\nThe end.\n' "$(example_key)" "$1" "$(example_key)"; }
+key=$(pem "PRIVATE KEY")
+other=$(pem "RSA PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$key")" "$(sed -n 2p <<<"$other")")
+repo=$(new_repo key-together)
+blocks "$(example_key)" "$key" | put "$repo" server.txt
+refused "an example, and a key under it" "$(at server.txt 7 private-key)" "$repo" commit -q -m "feat: a key"
+repo=$(new_repo key-filled-in)
+blocks "$(example_key)" "$(example_key)" | put "$repo" server.txt
+past "$repo"
+blocks "$(example_key)" "$key" | put "$repo" server.txt
+refused "an example, and a key filled in under it" "$(at server.txt 7 private-key)" "$repo" commit -q -m "feat: a key"
+repo=$(new_repo key-between)
+between "Below, another one." | put "$repo" server.txt
+past "$repo"
+between "Below, another one of the same kind." | put "$repo" server.txt
+accepted "a change between two examples" "$repo" commit -q -m "docs: examples"
+repo=$(new_repo key-two)
+printf '%s\n%s\n' "$key" "$other" | put "$repo" server.txt
+refused "two keys, one after the other" "$(at server.txt 1 private-key)$NL$(at server.txt 8 private-key)" \
+  "$repo" commit -q -m "feat: keys"
+repo=$(new_repo key-json)
+json=$(pem "RSA PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$json")")
+printf '{"key": "%s"}\n' "$(awk '{ printf "%s\\n", $0 }' <<<"$json")" | put "$repo" key.json
+refused "a key on one line, in JSON" "$(at key.json 1 private-key)" "$repo" commit -q -m "feat: a key"
+mapfile -d '' -t keys < <(key_examples tps)
+mapfile -d '' -t others < <(key_examples fps)
+{ [ "${#keys[@]}" -gt 0 ] && [ "${#others[@]}" -gt 0 ]; } || could_not_run "gitleaks' test of private-key has no examples"
+for text in "${others[@]}"; do [[ $text == *-----BEGIN* ]] || could_not_run "a text without a key of gitleaks has no block"; done
+repo=$(new_repo key-gitleaks)
+places=()
+for i in "${!keys[@]}"; do
+  [ "${keys[i]:0:10}" = "-----BEGIN" ] || could_not_run "an example of a key of gitleaks is not one"
+  VALUES+=("$(sed -n 2p <<<"${keys[i]}")")
+  put "$repo" "key-$i.txt" "${keys[i]}"
+  places+=("$(at "key-$i.txt" 1 private-key)")
+done
+refused "the keys of gitleaks' own test" "$(printf '%s\n' "${places[@]}")" "$repo" commit -q -m "feat: keys"
+repo=$(new_repo key-gitleaks-none)
+for i in "${!others[@]}"; do put "$repo" "text-$i.txt" "${others[i]}"; done
+accepted "the texts without a key of gitleaks' own test" "$repo" commit -q -m "docs: texts"
 finish
 
 # The repository's own files about gitleaks change nothing, nor does the configuration in the environment.

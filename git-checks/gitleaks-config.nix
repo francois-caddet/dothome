@@ -1,11 +1,12 @@
 # gitleaks' configuration: its own defaults, with their list of file names never read replaced by the one of rules.toml,
-# and the rules of rules.toml added. It is built from the defaults instead of extending them: a configuration that
-# extends them can only add names to that list. The defaults come from the source of the same gitleaks, so an update of
-# gitleaks updates them. Whatever the list, gitleaks skips a file of a folder that its name makes an archive (see
-# rules.toml).
+# the pattern of their rule private-key narrowed, and the rules of rules.toml added. It is built from the defaults instead
+# of extending them: a configuration that extends them can only add names to that list. The defaults come from the source
+# of the same gitleaks, so an update of gitleaks updates them. Whatever the list, gitleaks skips a file of a folder that
+# its name makes an archive (see rules.toml).
 # The build fails, rather than give a configuration that misses secrets in silence, when the defaults have no such list
-# where it is expected, when two rules have the same name, and when gitleaks then misses a token in a file that its own
-# list skips. Three kinds of its list are tried: a lock file, an image and a package of node_modules.
+# where it is expected, when their rule private-key is gone or has another pattern than the one narrowed here, when two
+# rules have the same name, and when gitleaks then misses a token in a file that its own list skips. Three kinds of its
+# list are tried: a lock file, an image and a package of node_modules.
 # Tested by scripts/test-git-checks-rules.sh.
 {
   runCommand,
@@ -51,6 +52,23 @@ runCommand "gitleaks.toml"
     if not allowlist.get("paths"):
         stop("gitleaks' defaults have no list of the file names never read at [allowlist] paths")
     allowlist["paths"] = ours["allowlist"]["paths"]
+
+    # gitleaks' pattern runs from a BEGIN line over at least 64 characters of anything to the first KEY and dashes, so an
+    # example with fewer inside runs on into the next block, to its first or its last line. The narrowed one needs 64
+    # characters that are not dashes, never five dashes in a row, and stops at the next END or BEGIN line: each block
+    # stands alone (the design, "The narrowed rule"). Its name, keywords and all else stay those of gitleaks.
+    KEY = "private-key"
+    THEIRS = r"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----"
+    NARROWED = (
+        r"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:-{0,4}[^-]){64,}?"
+        r"-----(?:END|BEGIN)[ A-Z0-9_-]{0,100}KEY(?: BLOCK)?-----"
+    )
+    keys = [rule for rule in defaults["rules"] if rule.get("id") == KEY]
+    if not keys:
+        stop(f"gitleaks' defaults have no rule {KEY}, whose pattern this one narrows")
+    if keys[0]["regex"] != THEIRS:
+        stop(f"gitleaks' rule {KEY} has another pattern than the one this one narrows: see the design")
+    keys[0]["regex"] = NARROWED
 
     rules = defaults["rules"] + ours["rules"]
     out.write_text(tomli_w.dumps(defaults | {"rules": rules}))

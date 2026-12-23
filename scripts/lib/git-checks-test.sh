@@ -315,6 +315,22 @@ pem() {
   for i in 1 2 3 4 5; do fake_text 64; done
   printf -- '-----END %s-----\n' "$1"
 }
+# example_key: the block of a private key with one line of text inside, far fewer than the 64 characters of a key.
+example_key() { printf -- '-----BEGIN PRIVATE KEY-----\nThe key goes here.\n-----END PRIVATE KEY-----\n'; }
+# key_examples tps|fps: the texts that gitleaks' own test of its rule private-key takes for a key (tps) or not (fps), each
+# followed by a NUL, from the source of the gitleaks that the hooks run.
+key_examples() {
+  local source
+  source=$(gc_index .keyExamples) && [ -f "$source" ] || could_not_run "the test set names no examples of gitleaks"
+  LC_ALL=C awk -v want="$1" '
+    /^func PrivateKey\(\)/ { inside = 1 }
+    inside && /^}/ { inside = 0 }
+    inside && $0 ~ ("^\t" want " := \\[\\]string\\{") { list = 1; text = substr($0, index($0, "{") + 1) "\n"; next }
+    list && /^\t}/ { list = 0 }
+    list { text = text $0 "\n" }
+    END { n = split(text, parts, "`"); for (i = 2; i <= n; i += 2) printf "%s%c", parts[i], 0 }
+  ' "$source" || could_not_run "awk cannot read the examples of gitleaks"
+}
 # stopped_while_removing WHAT REPO ARGUMENT...: the program with these arguments, where it reads MANY texts, stopped while it
 # removes its temporary folder: it must say so, and leave nothing. many_files REPO: puts so many small files there.
 MANY=10000

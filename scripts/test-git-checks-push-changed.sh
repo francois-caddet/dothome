@@ -11,7 +11,7 @@ source "$(dirname "$0")/lib/git-checks-push-test.sh" || could_not_run "cannot lo
 [ $# -eq 0 ] || could_not_run "usage: test-git-checks-push-changed.sh (no argument)"
 CASES=(
   replaced moved merge merge-three numbers under-a-name in-front each-commit two-ways untouched untouched-merges
-  both-kept allow large nothing-left
+  both-kept allow key-blocks large nothing-left
 )
 gc_setup
 hook_setup
@@ -610,6 +610,86 @@ for kind in nix yaml; do list "$kind" "${CHANGED[@]}" | put "$repo" "radio.$kind
 record
 refused "the comment taken away" \
   "$(in_file "$COMMIT" radio.nix 3 key-as-number-list)$NL$(in_file "$COMMIT" radio.yaml 3 key-as-number-list)" "$repo" "${PUSH[@]}"
+finish
+
+# --- Blocks of a private key, as in the case key-blocks of scripts/test-git-checks-commit.sh, and two keys that two
+# branches put into one block, which their merge keeps as two blocks.
+start key-blocks
+blocks() { printf 'Notes.\n\n%s\n\n%s\n\nThe end.\n' "$1" "$2"; }
+between() { printf 'Notes.\n\n%s\n%s\n%s\n\nThe end.\n' "$(example_key)" "$1" "$(example_key)"; }
+key=$(pem "PRIVATE KEY")
+other=$(pem "RSA PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$key")" "$(sed -n 2p <<<"$other")")
+pair key-together
+blocks "$(example_key)" "$key" | put "$repo" server.txt
+record
+refused "an example, and a key under it" "$(in_file "$COMMIT" server.txt 7 private-key)" "$repo" "${PUSH[@]}"
+pair key-filled-in
+blocks "$(example_key)" "$(example_key)" | put "$repo" server.txt
+past "$repo"
+publish main
+blocks "$(example_key)" "$key" | put "$repo" server.txt
+record
+refused "an example, and a key filled in under it" "$(in_file "$COMMIT" server.txt 7 private-key)" "$repo" "${PUSH[@]}"
+pair key-between
+between "Below, another one." | put "$repo" server.txt
+past "$repo"
+publish main
+between "Below, another one of the same kind." | put "$repo" server.txt
+record
+accepted "a change between two examples" "$repo" "${PUSH[@]}"
+pair key-two
+printf '%s\n%s\n' "$key" "$other" | put "$repo" server.txt
+record
+refused "two keys, one after the other" \
+  "$(in_file "$COMMIT" server.txt 1 private-key)$NL$(in_file "$COMMIT" server.txt 8 private-key)" "$repo" "${PUSH[@]}"
+pair key-json
+json=$(pem "RSA PRIVATE KEY")
+VALUES+=("$(sed -n 2p <<<"$json")")
+printf '{"key": "%s"}\n' "$(awk '{ printf "%s\\n", $0 }' <<<"$json")" | put "$repo" key.json
+record
+refused "a key on one line, in JSON" "$(in_file "$COMMIT" key.json 1 private-key)" "$repo" "${PUSH[@]}"
+mapfile -d '' -t keys < <(key_examples tps)
+mapfile -d '' -t others < <(key_examples fps)
+{ [ "${#keys[@]}" -gt 0 ] && [ "${#others[@]}" -gt 0 ]; } || could_not_run "gitleaks' test of private-key has no examples"
+for text in "${others[@]}"; do [[ $text == *-----BEGIN* ]] || could_not_run "a text without a key of gitleaks has no block"; done
+pair key-gitleaks
+for i in "${!keys[@]}"; do
+  [ "${keys[i]:0:10}" = "-----BEGIN" ] || could_not_run "an example of a key of gitleaks is not one"
+  VALUES+=("$(sed -n 2p <<<"${keys[i]}")")
+  put "$repo" "key-$i.txt" "${keys[i]}"
+done
+record
+places=$(for i in "${!keys[@]}"; do in_file "$COMMIT" "key-$i.txt" 1 private-key; done)
+refused "the keys of gitleaks' own test" "$places" "$repo" "${PUSH[@]}"
+pair key-gitleaks-none
+for i in "${!others[@]}"; do put "$repo" "text-$i.txt" "${others[i]}"; done
+record
+accepted "the texts without a key of gitleaks' own test" "$repo" "${PUSH[@]}"
+# An example, a line, and a block with a line of text, where each branch puts a key. The merge keeps both, as two blocks.
+pair key-merge
+{ example_key; echo "A note."; example_key; } | put "$repo" server.txt
+past "$repo"
+publish main
+must "$repo" branch other
+in_block() { printf -- '-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----\n' "$@"; }
+body
+first=$BODY
+{ example_key; echo "A note."; in_block "$first"; } | put "$repo" server.txt
+record "feat: a key"
+ONE=$COMMIT
+must "$repo" checkout -q other
+body
+second=$BODY
+{ example_key; echo "A note."; in_block "$second"; } | put "$repo" server.txt
+record "feat: another key"
+TWO=$COMMIT
+must "$repo" checkout -q main
+if g "$repo" merge -q --no-edit other >/dev/null 2>&1; then could_not_run "the merge of the two keys has no conflict"; fi
+{ example_key; echo "A note."; in_block "$first"; in_block "$second"; } | put "$repo" server.txt
+record "merge: both keys"
+refused "two keys of two branches, both kept by their merge" \
+  "$(in_file "$ONE" server.txt 5 private-key)$NL$(in_file "$TWO" server.txt 5 private-key)" "$repo" "${PUSH[@]}"
 finish
 
 # The check reads the texts of a large push in parts. The stand-in lets gitleaks read no folder of more than 40 MB.

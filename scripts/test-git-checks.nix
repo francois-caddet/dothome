@@ -62,7 +62,9 @@
 #                                        the tool gives another reason than those it has, for a message that it refuses
 #   badDefaults.CASE    that configuration built from defaults it must refuse: noList and emptyList, where the list of
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
-#                       one of ours; missesToken, where the rule for the token the build plants skips two of its files
+#                       one of ours; missesToken, where the rule for the token the build plants skips two of its files;
+#                       noKeyRule and otherKeyPattern, where gitleaks' rule private-key is not there, or has another
+#                       pattern than the one that the build narrows
 #   badPackage.CASE     the package of the hooks, with a part that its build must refuse. A configuration with one key under
 #                       another name: committedKey and convcoKey; without one of the types: committedType and
 #                       convcoType; or that is no configuration: committedText and convcoText. A tool that says a fault in other words: nixfmtWords, committedWords and convcoWords
@@ -291,6 +293,18 @@ let
         sed '/^id = "github-pat"$/,/^\[\[rules\]\]$/ s,.*README.*,"svg$"\, "node_modules"\,,' ${defaults} >$out
       '';
     };
+    noKeyRule = configure {
+      defaults = pkgs.runCommand "gitleaks-defaults-without-private-key" { } ''
+        sed 's/^id = "private-key"$/id = "private-key-gone"/' ${defaults} >$out
+        grep -q '^id = "private-key-gone"$' $out
+      '';
+    };
+    otherKeyPattern = configure {
+      defaults = pkgs.runCommand "gitleaks-defaults-with-another-key-pattern" { } ''
+        sed '/^id = "private-key"$/,/^keywords/ s/{64,}?/{65,}?/' ${defaults} >$out
+        grep -qF '{65,}?' $out
+      '';
+    };
     sameName = configure {
       defaults = pkgs.runCommand "gitleaks-defaults-with-a-name-of-ours" { } ''
         cp --no-preserve=mode ${defaults} $out
@@ -367,6 +381,8 @@ in
       pkgs.bashNonInteractive
     ]
     ++ lib.optionals (checks != null) (lib.attrValues broken)
+    # Its source, for the examples of keys (keyExamples): a gitleaks from the binary cache does not bring it.
+    ++ lib.optional (gitleaks != null) gitleaks.src
   );
   index =
     let
@@ -381,6 +397,9 @@ in
       rules = pathOf rules;
       broken = if checks == null then null else lib.mapAttrs (_: pathOf) broken;
       bash = "${pkgs.bash}/bin";
+      # gitleaks' own test of its rule private-key, with the texts it takes for a key and not.
+      keyExamples =
+        if gitleaks == null then null else "${gitleaks.src}/cmd/generate/config/rules/privatekey.go";
       # The bash of a development shell of nixpkgs, which has no compgen.
       bashNonInteractive = "${pkgs.bashNonInteractive}/bin";
       inHome = lib.mapAttrs (

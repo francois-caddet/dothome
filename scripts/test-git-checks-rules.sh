@@ -23,7 +23,7 @@ CASES=(
   wpa-passphrase-hostapd wpa-password wpa-passwd
   github-token github-token-in-lock github-token-beside-go-sum
   allow-above
-  build-no-list build-empty-list build-same-name build-misses-token
+  build-no-list build-empty-list build-same-name build-misses-token build-no-key-rule build-other-key-pattern
   package-committed-key package-committed-type package-committed-text
   package-convco-key package-convco-type package-convco-text
   package-nixfmt-words package-committed-words package-convco-words
@@ -461,6 +461,8 @@ not_built build-no-list badDefaults.noList "no list of the file names never read
 not_built build-empty-list badDefaults.emptyList "no list of the file names never read"
 not_built build-misses-token badDefaults.missesToken "misses a token in 2 of 3 files"
 not_built build-same-name badDefaults.sameName "two rules have the same name"
+not_built build-no-key-rule badDefaults.noKeyRule "gitleaks' defaults have no rule private-key"
+not_built build-other-key-pattern badDefaults.otherKeyPattern "gitleaks' rule private-key has another pattern than the one this one narrows"
 for tool in committed convco; do
   for fault in key type text; do
     not_built "package-$tool-$fault" "badPackage.$tool${fault^}" "git-checks: $tool does not read"
