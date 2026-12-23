@@ -70,12 +70,16 @@ none (measured again during Task 2). The check at push is what catches those.
   where the finding starts, and goes out unseen, and a change between two examples is refused with no secret in it. Two
   rules take its place (USER, 2026-12-23, after one pattern stopping at the next END or BEGIN line still let a lone BEGIN
   line take the next key's BEGIN line, so that key's body was in no finding). Both need at least 64 characters with no five
-  dashes in a row, so a block never runs into the next one, and both take five dashes or more before the line that ends it
-  (a removed line of a patch, a comment of SQL or Lua):
-  1. `private-key`, its name kept: from a BEGIN line to the next END line, a whole key.
-  2. `private-key-no-end`: from a BEGIN line to the next BEGIN line, a key without its last line followed by another block.
-  A lone BEGIN line then takes nothing from the key below it, which `private-key` finds whole. The build puts the first in
-  place of gitleaks' rule and adds the second, and fails when gitleaks' own pattern is no longer the one replaced.
+  dashes in a row, so a block never runs past the first line of the next one, and both take five dashes or more before the
+  line that ends them (a removed line of a patch, a comment of SQL or Lua):
+  1. `private-key`, its name kept: from a BEGIN line to the next END line, and no further on that line, a whole key.
+  2. `private-key-no-end`: from a BEGIN line to the first line of the next block of any kind (a key, a certificate, a
+     signature), which it leaves to that block: a key without its last line followed by another block.
+  A lone BEGIN line, or a key without its last line, then takes nothing from the block below it, which is found from its
+  own first line. A key without its last line and no block below it is in no finding, as with gitleaks' own pattern: to end
+  the rule at the end of the text too would refuse every document that quotes a first line of a key in prose. The build
+  puts the first in place of gitleaks' rule and adds the second, and fails when gitleaks' own pattern is no longer the one
+  replaced.
 - The three added rules:
   1. a key written as a list of 16 or more numbers, on one line or several, when the name it is given contains key, psk,
      secret or passw: a Nix list, a YAML list (inline and with dashes), a Rust array, a C array such as
