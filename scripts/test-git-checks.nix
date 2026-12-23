@@ -64,7 +64,7 @@
 #                       names never read is not in its place or is empty; sameName, where a default rule has the name of
 #                       one of ours; missesToken, where the rule for the token the build plants skips two of its files;
 #                       noKeyRule and otherKeyPattern, where gitleaks' rule private-key is not there, or has another
-#                       pattern than the one that the build narrows
+#                       pattern than the one that the build replaces
 #   badPackage.CASE     the package of the hooks, with a part that its build must refuse. A configuration with one key under
 #                       another name: committedKey and convcoKey; without one of the types: committedType and
 #                       convcoType; or that is no configuration: committedText and convcoText. A tool that says a fault in other words: nixfmtWords, committedWords and convcoWords
