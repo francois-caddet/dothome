@@ -127,8 +127,9 @@
 #   crash of git itself, on a merge where one side moves a file and the other makes it a link.
 #
 # Time, and the programs that run:
-# - A small commit takes 0.13 seconds, and 0.24 where both words are asked for. An ordinary Nix file adds less than
-#   0.01.
+# - On this machine, a small commit took 0.13 seconds on 2026-12-20, and 0.24 where both words are asked for. On
+#   2026-12-24, with its graphics chip about 90 % busy, the same measure gave about 0.2 or about 0.4 seconds, in two
+#   groups, and 0.7 where both words are asked for. An ordinary Nix file adds less than 0.01.
 # - A large text takes up to 0.3 seconds for each megabyte at commit, and up to 1.5 at push. nixfmt takes about 1 second
 #   for each megabyte.
 # - At push, each version of a changed text is read whole: a long history of a large text takes that time for each.
