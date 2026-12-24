@@ -20,7 +20,7 @@ CASES=(
   url-digits-question-mark url-token-as-user
   psk-nix psk-json psk-networkmanager psk-crlf psk-rust psk-c psk-go psk-shortest psk-longest psk-spaces psk-signs
   psk-digits psk-hexadecimal-indented psk-blanks-after passphrase-yaml passphrase-prefixes wpa-passphrase
-  wpa-passphrase-hostapd wpa-password wpa-passwd
+  wpa-passphrase-hostapd wpa-password wpa-passwd psk-raw-one-line psk-raw-block
   github-token github-token-in-lock github-token-beside-go-sum
   allow-above
   key-whole key-patch-removed key-comment-dashes key-no-end key-lone-line key-no-end-certificate key-no-end-signature
@@ -34,7 +34,7 @@ CASES=(
   none-url-interpolated none-url-postgres none-url-password none-url-oauth-basic none-url-ssh none-url-port
   none-url-too-short none-url-repeated none-psk-file none-psk-substituted none-psk-interpolated none-psk-variable
   none-psk-unquoted none-psk-in-text none-psk-words-after none-psk-beside-text none-psk-parameter none-psk-prompt
-  none-psk-lengths none-psk-repeated none-key-example none-key-examples none-key-lone-line
+  none-psk-lengths none-psk-repeated none-key-example none-key-examples none-key-lone-line none-psk-raw-ext
 )
 gc_setup
 { [ -x "$GC_GITLEAKS" ] && [ -s "$GC_RULES" ]; } \
@@ -436,6 +436,22 @@ found psk-networkmanager wifi-or-shared-key 3 home.nmconnection <<END
 key-mgmt=wpa-psk
 psk=$value
 END
+# NixOS's pskRaw (networking.wireless.networks.NAME.pskRaw), the raw key of 64 hexadecimal digits: on one line, and
+# inside a block.
+found psk-raw-one-line wifi-or-shared-key 3 wifi.nix <<END
+{ ... }:
+{
+  networking.wireless.networks."home".pskRaw = "$hexadecimal_key";
+}
+END
+found psk-raw-block wifi-or-shared-key 4 wifi.nix <<END
+{ ... }:
+{
+  networking.wireless.networks."home" = {
+    pskRaw = "$hexadecimal_key";
+  };
+}
+END
 
 token=$(fake_token)
 found github-token github-pat 3 notes.txt <<END
@@ -653,6 +669,16 @@ none none-psk-file wifi.nix <<END
   pskFile = "/run/secrets/wifi-psk";
   wpaPasswordFile = "/run/secrets/wifi";
   wpa_passphrase_file = "/run/secrets/wifi";
+}
+END
+# pskRaw = "ext:NAME", as the option's example writes it, names a secret of networking.wireless.secretsFile.
+none none-psk-raw-ext wifi.nix <<END
+{
+  networking.wireless.secretsFile = "/run/secrets/wireless.conf";
+  networking.wireless.networks."home".pskRaw = "ext:psk_home";
+  networking.wireless.networks."work" = {
+    pskRaw = "ext:psk_work";
+  };
 }
 END
 none none-psk-substituted wifi.nix <<END
