@@ -72,12 +72,24 @@ none (measured again during Task 2). The check at push is what catches those.
   line take the next key's BEGIN line, so that key's body was in no finding). Both need at least 64 characters with no five
   dashes in a row, so a block never runs past the first line of the next one, and both take five dashes or more before the
   line that ends them (a removed line of a patch, a comment of SQL or Lua):
-  1. `private-key`, its name kept: from a BEGIN line to the next END line, and no further on that line, a whole key.
+  1. `private-key`, its name kept: from a BEGIN line to the next END line that names a key, and no further on that line,
+     a whole key.
   2. `private-key-no-end`: from a BEGIN line to the first line of the next block of any kind (a key, a certificate, a
-     signature), which it leaves to that block: a key without its last line followed by another block.
+     signature), which it leaves to that block: a key without its last line followed by another block. It may start
+     without the dashes of its BEGIN line, so that it leaves them to the block below. So it also refuses a first line with
+     fewer dashes, and prose with "egin" (as in "begin") before "private key-----" followed by the same shape, though only
+     in a text that holds "-----begin" (gitleaks tries a rule only on a text holding its keyword). And a lone BEGIN line of
+     a private key followed by the first line of a certificate or a signature is refused, where gitleaks' own pattern
+     refuses it only when a line naming a key follows.
   A lone BEGIN line, or a key without its last line, then takes nothing from the block below it, which is found from its
-  own first line. A key without its last line and no block below it is in no finding, as with gitleaks' own pattern: to end
-  the rule at the end of the text too would refuse every document that quotes a first line of a key in prose. The build
+  own first line. Two shapes stay outside, both rare (USER, 2026-12-24: such shapes are named limits, not more rounds):
+  - A key without its last line and no block below it is in no finding, as with gitleaks' own pattern: to end the rule at
+    the end of the text too would refuse every document that quotes a first line of a key in prose.
+  - A key without its last line whose next five dashes start the last line of another kind of block (a certificate whose
+    first line is gone) is in no finding; gitleaks' own pattern takes it, with the first line of a key that follows. When
+    that last line is joined on one line to the next key's first line, as `cat` joins two files, `private-key` takes that
+    first line too, and the next key's body is in no finding, as with gitleaks' own pattern.
+  The build
   puts the first in place of gitleaks' rule and adds the second, and fails when gitleaks' own pattern is no longer the one
   replaced.
 - The three added rules:
