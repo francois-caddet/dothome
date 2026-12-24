@@ -5,8 +5,8 @@
 # build fails when a placeholder is not replaced, when committed or convco does not read in its configuration what is
 # written there, and when a tool does not say a fault in the words that the program looks for, as after an update of
 # nixpkgs.
-# Tested by scripts/test-git-checks-commit.sh, scripts/test-git-checks-push.sh and
-# scripts/test-git-checks-push-whole.sh, which take gitleaks and its configuration from here, by
+# Tested by scripts/test-git-checks-commit.sh, scripts/test-git-checks-push.sh, scripts/test-git-checks-push-whole.sh
+# and scripts/test-git-checks-push-changed.sh, which take gitleaks and its configuration from here, by
 # scripts/test-git-checks-asked.sh, and by scripts/test-git-checks-rules.sh, for what the build refuses.
 {
   lib,

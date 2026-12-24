@@ -48,6 +48,8 @@
 #
 # The limits. First, what nothing looks at:
 # - A git older than 2.54, for example from a project's development shell, runs none of these checks and says nothing.
+# - The hooks are declared in ~/.config/git/config. With another HOME, or with GIT_CONFIG_GLOBAL or XDG_CONFIG_HOME
+#   that points elsewhere, git sees no hook: nothing is checked, and nothing is said.
 # - A rebase, git am, and a cherry-pick or a revert without a conflict make commits without the checks of a commit. The
 #   push looks for secrets in them. Nothing looks at their formatting or at the form of their messages.
 # - A merge brings in a Nix file that is not formatted, also after a conflict, when it takes the file as it is from one
@@ -69,7 +71,9 @@
 # - A Wi-Fi password or another shared key without quotes in YAML, or after a name in capitals; without quotes
 #   elsewhere, when it holds a space, a $ or a brace; in a #define of C; after config["psk"] = or 'psk' =>; and behind a
 #   function such as lib.mkDefault.
-# - A key as a list of numbers in vec![], Some([]), bytes([]) or lib.mkForce [], or with quotes around its numbers.
+# - A WPA3 password of an access point: saePasswords of NixOS's hostapd, and sae_password= in a hostapd.conf.
+# - A key as a list of numbers in vec![], Some([]), bytes([]), Go's []byte{} or lib.mkForce [], or with quotes around
+#   its numbers.
 # - A value that starts with true, contains false or ends with null: gitleaks takes it for none.
 # - A secret over several lines with gitleaks:allow on any one of them, other than the closing bracket of a list.
 # - A secret that a merge puts together from lines that its branches have, when it adds none of these lines itself.
@@ -78,8 +82,9 @@
 # - A change in the body of a private key without its last line, when no block follows it, or when the next line with
 #   five dashes in a row ends a block of another kind, such as a certificate without its first line. When that line and
 #   the first line of the next key stand on one line, as cat puts two files together, also a change in that key's body.
-# - A change in part of a secret that lies across two of the parts in which gitleaks reads a text. They are of about
-#   125,000 bytes, and a secret lies across two when the last 25,000 bytes of the first one have no empty line.
+# - A change in part of a secret over several lines, such as a private key, that lies across two of the parts in which
+#   gitleaks reads a text. They are of about 125,000 bytes, and a secret lies across two when the last 25,000 bytes of
+#   the first one have no empty line.
 # Secrets that the commit misses, and that the push finds:
 # - What a symbolic link points to, what a repository's own pre-commit hook stages, and what a commit holds already when
 #   it is amended.
@@ -144,11 +149,11 @@
 # programs.git.ignores stays unset here. So does programs.git.hooks: it sets core.hooksPath for every repository, and
 # git then no longer runs the hooks in a repository's own .git/hooks.
 # Tested by scripts/test-git-checks-install.sh, for what is installed, scripts/test-git-checks-commit.sh,
-# scripts/test-git-checks-push.sh and scripts/test-git-checks-push-whole.sh, for secrets,
-# scripts/test-git-checks-asked.sh, for what a repository asks for, and scripts/test-git-checks-rules.sh, for the rules
-# that gitleaks is given and for what the build refuses. The build itself tries nixfmt, committed and convco, so it
-# fails when an update changes the words that the program looks for. scripts/replay-git-checks.sh reads the commits that
-# exist, for false alarms.
+# scripts/test-git-checks-push.sh, scripts/test-git-checks-push-whole.sh and scripts/test-git-checks-push-changed.sh,
+# for secrets, scripts/test-git-checks-asked.sh, for what a repository asks for, and scripts/test-git-checks-rules.sh,
+# for the rules that gitleaks is given and for what the build refuses. The build itself tries nixfmt, committed and
+# convco, so it fails when an update changes the words that the program looks for. scripts/replay-git-checks.sh reads
+# the commits that exist, for false alarms.
 {
   config,
   lib,
