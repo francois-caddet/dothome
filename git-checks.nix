@@ -25,7 +25,9 @@
 # - At commit, put the comment gitleaks:allow on that line, or on the first line of a list of numbers.
 # - At push, put the fingerprint that the refusal prints on a line of the file .gitleaksignore, at the top of the
 #   repository, and commit that file. A fingerprint names the commit, the file, the kind of secret and the line, so it
-#   lets no other line through.
+#   lets no other line through. It does let through another secret of that kind on that line, and, very rarely, on the
+#   same line of another file: n.txt, when a merge has a conflict in it and changes b/n.txt, or a file whose name
+#   differs only in a byte that is not UTF-8, or only in a slash in front, which only a commit made by hand can have.
 # - A file named .p12 or .pfx is always refused, as it usually holds a private key. When one belongs in the repository,
 #   such as a test certificate, commit it with git commit --no-verify, then push. That push is refused, and prints the
 #   fingerprint for .gitleaksignore.
@@ -60,45 +62,71 @@
 # Secrets that neither the commit nor the push finds:
 # - A value of no known kind without a telling name beside it, such as ?sig= in an address.
 # - Anything in a binary file, which is one with a NUL byte near its start. A text in UTF-16 is one too.
-# - Anything in a file named go.sum, in the name of a file, in the name and the address of an author, and in the message
-#   of a tag. Of a git-lfs file, only the pointer is read.
+# - Anything in a file named go.sum, in the name of a file, in the name and the address of an author, and in a tag: its
+#   message, also that of a signed tag that a merge keeps, and a file that a tag names. Of a git-lfs file, only the
+#   pointer is read.
 # - A password in an address, when it holds a $, a brace or an angle bracket.
 # - A Wi-Fi password or another shared key without quotes in YAML, or after a name in capitals; without quotes
 #   elsewhere, when it holds a space, a $ or a brace; in a #define of C; after config["psk"] = or 'psk' =>; and behind a
 #   function such as lib.mkDefault.
 # - A key as a list of numbers in vec![], Some([]), bytes([]) or lib.mkForce [], or with quotes around its numbers.
 # - A value that starts with true, contains false or ends with null: gitleaks takes it for none.
-# Secrets that the commit misses, and that the push finds when they are new as a whole:
+# - A secret over several lines with gitleaks:allow on any one of them, other than the closing bracket of a list.
+# - A secret that a merge puts together from lines that its branches have, when it adds none of these lines itself.
+# - A secret that a rule sees only once lines are taken out, such as a comment between password: and its value: no line
+#   is added, and the value was there before.
+# - A change in the body of a private key without its last line, when no block follows it, or when the next line with
+#   five dashes in a row ends a block of another kind, such as a certificate without its first line. When that line and
+#   the first line of the next key stand on one line, as cat puts two files together, also a change in that key's body.
+# - A change in part of a secret that lies across two of the parts in which gitleaks reads a text. They are of about
+#   125,000 bytes, and a secret lies across two when the last 25,000 bytes of the first one have no empty line.
+# Secrets that the commit misses, and that the push finds:
 # - What a symbolic link points to, what a repository's own pre-commit hook stages, and what a commit holds already when
 #   it is amended.
-# - A secret across two of the parts in which gitleaks reads a text. They are of about 125,000 bytes where it has no
-#   empty line.
-# Secrets that the commit finds, and that the push misses:
-# - One of several lines whose first line is not new: a private key in the place of another one or of a placeholder, or
-#   new numbers under an old name.
+# - A secret across two such parts, when it is new as a whole, but not in a file whose name ends in a backslash.
 #
 # What is refused without a new secret:
 # - A list of 16 numbers or more under a name that contains key, psk, secret or passw, such as "keypoints".
 # - A prompt for a passphrase, when a quoted text that starts with a $ or a backslash follows on the same line.
+# - The first line of a private key with fewer dashes in front, or words from egin to PRIVATE KEY and five dashes, when
+#   64 characters, five dashes and a B follow, in a text that holds BEGIN with five dashes in front.
+# - The first line of a private key alone, when 64 characters and the first line of a certificate or a signature follow.
 # - At commit, an old secret in a moved file, when the commit moves more files than diff.renameLimit allows.
 # - An old secret on a last line without a line break, when a line is added after it.
+# - An old private key, beside a new one put in front of it: both begin with the same line, and git may take that of the
+#   old one for the new one's.
 # - At push, an old secret in a merge that had a conflict, and in a file that was binary before, which is read whole. A
 #   .p12 that both sides of a merge changed is refused again when the version of the merged branch is kept. At a push to
 #   an address in place of a named remote, what was pushed there before is read again.
+# - At push, in a merge of three branches or more: two old secrets of one kind on one line of a branch, and one of two
+#   old private keys that it keeps from two branches, when git takes a line that both have for a new one.
+# - At push, every old secret of a text over 512 MB, at each change of it, as git shows no line of such a text (from
+#   git's code, not tried).
 # - A message that ends with one word and a colon, such as "Files:", alone in its paragraph or under a footer such as
 #   "Note: x", or with "Closes:" and then a line "#12". It is taken for a footer without a text.
 #
 # When it says COULD NOT RUN, and nothing is broken:
 # - A Nix file that is not in UTF-8, where the formatting is asked for.
-# - In a partial clone, a content that git does not have and cannot fetch: try again when the remote answers.
+# - In a partial clone, a content that git does not have and cannot fetch: try again when the remote answers. Over ssh,
+#   the push also stops at every try at a file that a commit deletes or moves, when its content was never fetched:
+#   fetch it, for example with git show HEAD, then push again.
+# - A message made by hand, with NUL bytes near its start and the mark of a font at some of the places that the check
+#   tries. git writes no such message.
 # - At push, a file .git/info/grafts, a pattern that starts with ! in .git/info/attributes, or more than 40,000
-#   references at once.
+#   references at once; a link or a submodule whose name ends in a backslash; and a path made by hand with two slashes
+#   in a row.
+# - At push, a warning of git on more than one line: the refusal says that git gives a warning, which git log -1 shows.
+#   A warning that git log -1 does not give, such as that of a pattern that starts with ! in the user's own attributes
+#   file, gives only that gitleaks reports an error.
+# - At push, a merge with a conflict about a name that holds a line break, by a fault of git 2.56.1; and, very rarely, a
+#   crash of git itself, on a merge where one side moves a file and the other makes it a link.
 #
 # Time, and the programs that run:
 # - A small commit takes 0.13 seconds, and 0.24 where both words are asked for. An ordinary Nix file adds less than
 #   0.01.
 # - A large text takes up to 0.3 seconds for each megabyte at commit, and up to 1.5 at push. nixfmt takes about 1 second
 #   for each megabyte.
+# - At push, each version of a changed text is read whole: a long history of a large text takes that time for each.
 # - Where there is a file .git/info/attributes, the push reads binary files as texts, and a large one takes minutes. The
 #   push makes merges again to see what they changed: git may then start a program of the user's for merges, one that a
 #   line merge=NAME of that file names, or one that is named text.
