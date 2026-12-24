@@ -270,8 +270,9 @@ Each was read on 2026-12-12 or 2026-12-13 at the revision named, unless it says 
    announced value before changing it, and never puts a copy back over a file that changed after the copy. Decided
    by the user on 2026-12-15.
 7. **The user's own files are untouched**: the skills controlled-comparison, expert-debate, heavy-jobs,
-   orca-screen-reader and save-memory, the hook scripts in `~/.claude/hooks`, `CLAUDE.md`, and `skills/synced` (written
-   by Claude Code). Bringing them into git is a separate project, designed later. Chosen by the user.
+   measurement-analysis, orca-screen-reader, save-knowledge-and-skills (save-memory until 2026-12-24) and
+   tests-and-guards, the folders `~/.claude/rules` and `~/.claude/rule-evidence`, the hook scripts in `~/.claude/hooks`,
+   `CLAUDE.md`, and `skills/synced` (written by Claude Code). Bringing them into git is a separate project, designed later. Chosen by the user.
 8. **No declared plugin starts a program by its absolute path, except through `/usr/bin/env`.** Chosen by the user:
    for ralph-loop's two scripts on 2026-12-13, for every plugin on 2026-12-15.
    - Every file of a declared plugin whose line 1 is a `#!` line has `#!/usr/bin/env PROGRAM…`.
