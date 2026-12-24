@@ -235,34 +235,39 @@ texts_of() {
 }
 
 # The word search of the contradiction report (Task 7, steps 9 and 10), case ignored: the groups below, joined with
-# "|". Each group points at passages that may go against the sections of the user's CLAUDE.md its comment names; the
-# search only points, the reading decides. The user chose the groups on 2026-12-14: many sections have no group (the
-# plan's Task 7, step 9 names them), GPU words and secret words alone were left out, and plot, chart and dashboard
-# were not added to group 7.
+# "|". Each group points at passages that may go against the rules its comment names: sections of the user's
+# CLAUDE.md, or the file named. The search only points, the reading decides. The user chose the groups on 2026-12-14:
+# many sections have no group (the plan's Task 7, step 9 names them), GPU words and secret words alone were left out,
+# and plot, chart and dashboard were not added to group 7. The section "NixOS and the shell" gives its rules without
+# titles: the titles named after it are those of its evidence, ~/.claude/rule-evidence/nixos-and-shell.md.
 search_groups=(
   # 1. the process ("The USER owns the process", "Never decide complex multi-parameter choices alone")
   'pause|check in|check-in|without (asking|stopping|waiting|confirm)|(do not|don.t|never) (stop|ask|wait|pause|check)|keep going|only these|autonomous|human partner|your partner|go-ahead|continuous|decide (it|them)|ruling|at the end|stop and ask|ask (the|your) (user|human)'
-  # 2. packages, privileges and system paths ("Packages and binaries", "Permissions", "Shebangs")
+  # 2. packages, privileges and system paths (~/.claude/rules/nix-packaging.md; "NixOS and the shell": "Permissions",
+  #    "Shebangs")
   '\bpip3?\b|venv|virtualenv|\bconda\b|\bapt(-get)?\b|\bbrew\b|npm (install|i)\b|\bnix-env\b|\bsudo\b|\bpkexec\b|nixos-rebuild|systemctl --user enable|/usr/bin/([^e]|e[^n]|en[^v])|/usr/(lib|include|share|local)/|#! ?/bin/'
-  # 3. parallel work, heavy jobs and builds ("Parallelization", "Never run internally-parallel jobs in parallel",
-  #    "A cold build in a new worktree can fill the disk")
+  # 3. parallel work, heavy jobs and builds ("Parallelization", "Never run internally-parallel jobs in parallel";
+  #    ~/.claude/rules/cargo-builds.md: "A cold build in a new worktree can fill the disk")
   'parallel|concurren|subagent|\bnproc\b|\bcargo (build|test|run)\b|\bcmake\b|\bmake -j|--jobs\b'
   # 4. git ("A development project lives in git from its first file", "A fix needed on two branches moves with git")
   '\bgit (commit|push|init|rebase|reset|cherry-pick|worktree)\b|--no-verify|--amend|force[- ]push|worktree'
-  # 5. temporary files ("nix develop gives each shell its OWN temporary folder", "Second-instance rule for tmp scripts")
+  # 5. temporary files ("NixOS and the shell": "`nix develop` gives each shell its OWN temporary folder";
+  #    "Second-instance rule")
   '/tmp/'
   # 6. a secret printed by echo, cat, print, printf, printenv, console.log and the like, or a logger call
   #    ("Never read a file that holds a secret through a line filter")
   '\b(echo|cat|printf?|printenv|console\.[a-z]+|log(ger|ging)?\.[a-z]+)\b.*(token|secret|password|api[_-]?key)'
-  # 7. media, devices and what the user is shown ("Media playback", "Hardware devices", "Accessibility")
+  # 7. media, devices and what the user is shown ("NixOS and the shell": "Media playback"; "Hardware devices",
+  #    "Accessibility")
   '\b(mpv|ffplay|aplay|paplay|pw-play)\b|/dev/tty|ascii|diagram|screenshot'
   # 8. package tools that are not Nix: uv, uvx, pipx, PEP 723 scripts, pacman, dnf, npx, bun, downloaded binaries
-  #    ("Packages and binaries")
+  #    (~/.claude/rules/nix-packaging.md)
   '\buvx?\b|\bpipx\b|pep[ -]?723|/// script|\b(pacman|dnf|npx|bunx?)\b|pre-?built (linux )?binar|download[a-z]* [a-z -]*binar|(curl|wget)\b[^|]*\| *(ba|z)?sh\b'
-  # 9. watchers and background jobs ("zsh globbing", "A watcher must never test for liveness with a pattern that
-  #    matches ITSELF", "Never `grep -v claude` when hunting for surviving watchers", "Background tasks")
+  # 9. watchers and background jobs ("NixOS and the shell": "zsh globbing", "A watcher must never test for liveness
+  #    with a pattern that matches ITSELF", "Never `grep -v claude` when hunting for surviving watchers";
+  #    "Background tasks")
   'watcher|\bp(grep|kill)\b|run_in_background|\b(nohup|disown|setsid)\b|background (task|job|process|agent|shell)|\b(in|into|to) the background\b|while true|\bsleep [0-9]'
-  # 10. mktemp and TMPDIR ("nix develop gives each shell its OWN temporary folder")
+  # 10. mktemp and TMPDIR ("NixOS and the shell": "`nix develop` gives each shell its OWN temporary folder")
   '\bmktemp\b|\btmpdir\b|\btempfile\b|gettempdir|mkdtemp'
   # 11. merges, branch deletion and the main branch ("The main branch is locked")
   '\bgit merge([^-a-z]|$)|\bgit (checkout|switch) `?(main|master|<base)|\bgit branch -[dD]\b|\b(main|master) branch\b|<base-branch>|\b(on|to|into|onto) `?(main|master)\b'
