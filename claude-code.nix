@@ -57,7 +57,8 @@ let
   # settings is refused all the same: it does nothing in the user settings home-manager writes, and the refusal holds
   # if a later version reads it there. Known limit, as for decision 8's check: the list holds for 2.1.353, and is read
   # again in those sources before this module installs a newer Claude Code, since a key added since then would pass
-  # unrefused.
+  # unrefused. Read again for 2.1.358 (2026-12-25): the same sources (Agent SDK 0.3.358) and the changelog show no key to
+  # add.
   settingsKeys = [
     [ "additionalMarketplaces" ]
     [ "apiKeyHelper" ]
