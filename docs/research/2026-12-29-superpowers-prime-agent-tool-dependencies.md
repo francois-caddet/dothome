@@ -3,7 +3,7 @@
 Date : 2026-12-29  
 Statut : rapport de recherche et de validation technique, pas un portage implémenté.  
 Corrigé le 2026-12-29 après relecture du source 0.10.10 et du runtime Python installé (sections 3, 4, 6, 8, 9 et 11) ; aucun subagent n’a été lancé pour cette relecture.
-Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`, puis ajout de la section 12 sur les rôles absents.
+Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`, puis ajout de la section 12 sur les rôles absents et de la section 13 sur les hooks.
 
 ## 1. Résumé
 
@@ -169,7 +169,8 @@ Les points suivants n’ont **pas** été validés :
 - le comportement de `/rlm-max-depth 1` sur les spawns RLM ordinaires et l’exception `refine`, lus dans le source mais non rejoués ici ; un test upstream, `print_inline_subagents_enforce_the_depth_limit`, couvre le refus du spawn d’un enfant avec `RLM_MAX_DEPTH=1` en mode non interactif, pas la commande slash ;
 - le démarrage d’un enfant libéré par `rlm.collect`, lu dans le source et ses tests mais pas rejoué ici ;
 - le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider ;
-- les trois rôles de la section 12, planner et relecteurs de plan, lancés avec un fichier de rôle.
+- les trois rôles de la section 12, planner et relecteurs de plan, lancés avec un fichier de rôle ;
+- les hooks de la section 13 dans une vraie session prime-agent : seul le runtime Python a été testé, sans agent ni daemon.
 
 Les 15 liens Markdown relatifs non résolus sont tous dans les gabarits PDF/BigQuery/DOCX de `writing-skills/references/anthropic-best-practices.md`. Ce ne sont pas des références runtime cassées.
 
@@ -289,6 +290,41 @@ Superpowers n’en a pas besoin : son skill `writing-plans` s’adresse à l’a
 Dans Claude Code, ces trois agents n’ont ni `Edit` ni `Write`. `rlm.spawn` n’a pas d’option pour restreindre les outils d’un enfant : « ne rien modifier » n’y est qu’une consigne. Le parent peut comparer `git status` et `git diff` avant et après chaque passage, mais ce contrôle ne voit pas les changements hors du dépôt. Une limite plus forte demande une vraie sandbox, qui est un chantier séparé.
 
 Pour le pilote, ces rôles viennent juste après le chargement des règles de l’utilisateur : sans eux, prime-agent ne peut pas suivre son processus de plan.
+
+## 13. Hooks : ce qui est possible depuis Python
+
+Prime-agent n’a pas de système de hooks comme celui de Claude Code. Mais l’agent agit presque toujours à travers un seul processus Python, le kernel : du code chargé dans ce processus peut donc contrôler les commandes et les fichiers, sans patch de prime-agent.
+
+### Deux techniques comparées
+
+- **Monkeypatching** : remplacer la fonction `bash` par la nôtre.
+- **Audit hook** : `sys.addaudithook` voit des événements comme « lancer un programme » ou « ouvrir un fichier », et peut les refuser par une exception. Il ne peut plus être retiré une fois ajouté. Prime-agent en utilise déjà un pour suivre les fichiers lus (`prime-agent-runtime/src/rlm/file_guard.py`).
+
+Test du 2026-12-29, avec le runtime Python installé et des commandes sans effet, hors de toute session d’agent :
+
+- commande interdite par `bash` : refusée par les deux techniques ;
+- même commande par la fonction `bash` d’origine, par `subprocess` ou par `os.system` : passe avec le monkeypatching, refusée par l’audit hook ;
+- écriture Python dans un fichier protégé : passe avec le monkeypatching (seul `bash` était remplacé), refusée par l’audit hook ;
+- redirection du shell vers ce fichier : passe avec les deux ;
+- mot interdit assemblé dans le shell : passe avec les deux.
+
+**L’audit hook est donc le meilleur choix pour refuser une action.** Il protège contre les erreurs, mais ce n’est pas une sandbox : il ne voit pas ce qu’une commande shell fait elle-même.
+
+### Équivalents des hooks Claude
+
+- **PreToolUse** : possible avec l’audit hook, pour refuser. Aucun moyen prêt à l’emploi de poser une question à l’utilisateur n’a été trouvé.
+- **PostToolUse** : possible en enveloppant `bash`, `edit` et `apply_patch`. Le monkeypatching suffit ici, car il ne fait qu’ajouter des notes. Non testé.
+- **SessionStart** : inutile, `APPEND_SYSTEM.md` remplit ce rôle.
+- **UserPromptSubmit** et **Stop** : impossibles depuis Python, ils relèvent de la partie Rust. Le plus proche de `Stop` est constitué par les gates du mode autonome.
+
+### Installation proposée
+
+Un skill Python **global** est importé à chaque démarrage du kernel, avant le code de l’agent (`kernel/bootstrap/runtime_code.rs`). Un skill de projet ne convient pas : il est ramené à du Markdown.
+
+- **Si l’import du skill échoue, la session continue sans la garde.** Le pilote doit donc vérifier au début de chaque session qu’elle est active.
+- Un audit hook qui lance un programme déclenche ses propres événements : il faut empêcher cette récursion si la garde appelle un script externe.
+- Les scripts de garde existants de `~/.claude/hooks` attendent le JSON des hooks Claude : les adapter plutôt que les réécrire.
+- Pour le pilote, commencer par trois contrôles : `sudo`, chemins protégés et lecteurs audio.
 
 ## Annexe — preuves de session temporaires
 
