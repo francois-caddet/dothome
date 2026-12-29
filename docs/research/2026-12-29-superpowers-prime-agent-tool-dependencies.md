@@ -1,7 +1,8 @@
 # Superpowers 7.1.0 vers prime-agent 0.10.10 : dépendances et portabilité
 
 Date : 2026-12-29  
-Statut : rapport de recherche et de validation technique, pas un portage implémenté.
+Statut : rapport de recherche et de validation technique, pas un portage implémenté.  
+Corrigé le 2026-12-29 après relecture du source 0.10.10 et du runtime Python installé (sections 3, 4, 6, 8, 9 et 11) ; aucun subagent n’a été lancé pour cette relecture.
 
 ## 1. Résumé
 
@@ -41,8 +42,8 @@ L’audit n’a modifié aucun fichier source. Ce rapport est ajouté à la dema
 
 | Référence Superpowers | Situation sur prime-agent | Adaptation nécessaire |
 |---|---|---|
-| `Skill` | Le format `SKILL.md` est natif, mais pas l’outil `Skill` | Lire le `SKILL.md` avec Python ou utiliser `/skill:foo` |
-| `superpowers:foo` | Namespace non valide pour le paquet fourni | Utiliser `/skill:foo` ou lire `foo/SKILL.md` |
+| `Skill` | Le format `SKILL.md` est natif, mais pas l’outil `Skill` | Pour l’agent : lire le `SKILL.md` avec Python. `/skill:foo` ne sert que dans un message reçu |
+| `superpowers:foo` | Namespace non valide pour le paquet fourni | Pour l’agent : lire `foo/SKILL.md`. Pour l’utilisateur : `/skill:foo` |
 | `Subagent (general-purpose)` | Pas de type d’agent portant ce nom | Traduire en `rlm.spawn` avec prompt et modèle |
 | `Task` / `TaskOutput` | Pas de retour synchrone équivalent | `rlm.spawn_many`, `rlm.collect`, inbox, `agent_message` et fichiers |
 | `TodoWrite` | Absent | Checklist ou ledger Markdown ; SDD utilise déjà un ledger |
@@ -56,24 +57,42 @@ L’audit n’a modifié aucun fichier source. Ce rapport est ajouté à la dema
 
 Les dispatchs de subagents sont asynchrones sous prime-agent : le mapping doit être réécrit, mais la capacité existe.
 
+### Démarrage et résultat d’un subagent
+
+Un enfant lancé pendant un tour ne reçoit normalement sa tâche qu’à la **fin du tour du parent**. Un `rlm.collect` avec un délai positif la lui remet plus tôt (`crates/pa-daemon/src/rlm_children/host.rs`, tests `watch_tests/collect_release.rs`). Avec `timeout_ms=0`, la valeur par défaut, `collect` ne fait que lire l’état : un parent qui l’appelle en boucle dans le même tour attend un enfant qui n’a pas commencé.
+
+Le schéma à utiliser est donc :
+
+```python
+handle = await rlm.spawn(task_prompt, name="implementer-1")
+results = await rlm.collect(handle, timeout_ms=120000)
+```
+
+À l’expiration du délai, `collect` rend l’état courant, sans erreur : vérifier `settled` avant de lire le résultat. `answer_text` contient la réponse finale de l’enfant, jusqu’à 65 536 caractères ; `answer_preview` n’est qu’un aperçu. Garder un fichier de rapport pour les résultats longs.
+
+### Attente d’une commande
+
+Dans une session avec daemon, `await bash(...)` attend au plus 30 secondes par défaut, et moins quand plusieurs travaux tournent. Si la commande n’est pas finie, il rend un `BashSnapshot` : `running` vaut `True` et `exit_code` vaut `None`, pendant que la commande continue. **Un `exit_code` à `None` n’est pas un succès.** Le mapping doit le dire explicitement, surtout pour `test-driven-development` et `verification-before-completion` : attendre la fin de la commande et lire un code entier avant de conclure.
+
 ### Précision sur `superpowers:foo`
 
-Les 15 frontmatter fournis déclarent des noms simples comme `brainstorming`, sans namespace. Le parser de références `/skill:` au milieu d’un message n’accepte que les caractères alphanumériques, `-` et `_`. En tête de message, l’expandeur recherche un nom exact, mais cela ne fait pas de `superpowers:foo` un namespace supporté ou documenté. **La forme à utiliser est donc `/skill:foo`, ou la lecture directe du fichier.**
+Les 15 frontmatter fournis déclarent des noms simples comme `brainstorming`, sans namespace. Le parser de références `/skill:` au milieu d’un message n’accepte que les caractères alphanumériques, `-` et `_`. En tête de message, l’expandeur recherche un nom exact, mais cela ne fait pas de `superpowers:foo` un namespace supporté ou documenté. `/skill:foo` n’est développé que dans un message reçu par la session ; écrit par l’agent dans sa propre réponse, il ne charge rien. **Le mapping destiné à l’agent doit donc demander la lecture directe de `foo/SKILL.md` ; `/skill:foo` reste la forme pour l’utilisateur.**
 
 ## 4. Adaptations obligatoires
 
-1. **Bootstrap** : générer un `APPEND_SYSTEM.md` contenant `using-superpowers` et un mapping `prime-agent-tools.md`. Un simple lien vers les skills ne reproduit pas le hook `SessionStart`.
-2. **Noms de skills** : traduire `superpowers:foo` en `foo`, ou lire directement `skills/foo/SKILL.md`.
-3. **Subagents** : traduire les gabarits en `rlm.spawn`/`spawn_many`, conserver les handles et collecter avec `rlm.collect`, l’inbox, `agent_message` et des fichiers de rapport. **Limitation** : le `prompt` n’est pas un system prompt et l’API 0.10.10 ne permet pas d’en fournir un différent par enfant à `cwd` identique ; voir la section 11.
+1. **Bootstrap** : générer un `APPEND_SYSTEM.md` contenant `using-superpowers` et un mapping `prime-agent-tools.md`. Un simple lien vers les skills ne reproduit pas le hook `SessionStart`. Ce texte doit aussi lever deux conflits avec les consignes intégrées de prime-agent : elles poussent à lancer des workers en parallèle, alors que SDD interdit plusieurs implementers en parallèle ; elles proposent `uv pip install`, alors que les paquets Python viennent ici de Nix.
+2. **Noms de skills** : traduire `superpowers:foo` en lecture de `skills/foo/SKILL.md` par l’agent.
+3. **Subagents** : traduire les gabarits en `rlm.spawn`/`spawn_many`, conserver les handles et collecter avec `rlm.collect` et un délai positif (section 3), l’inbox, `agent_message` et des fichiers de rapport. **Limitation** : le `prompt` n’est pas un system prompt et l’API 0.10.10 ne permet pas d’en fournir un différent par enfant à `cwd` identique ; voir la section 11.
 4. **Reprise SDD** : conserver le child et utiliser `agent_message.send(..., receiver_role="child", receiver_name=...)`. Ne pas le supprimer avant la fin du follow-up.
-5. **Todos** : utiliser le ledger `progress.md`, une checklist ou `TODO.md`. `goal` ne remplace pas une liste de todos.
-6. **Questions utilisateur** : poser une question texte et terminer le tour ; il n’y a pas de questionnaire structuré équivalent à `AskUserQuestion`.
-7. **Web** : utiliser `websearch` pour la recherche et HTTP Python/`curl` pour récupérer une URL.
-8. **Shell** : utiliser les handles `bash()` plutôt que `run_in_background`, et des chemins absolus, `git -C` ou `os.chdir` plutôt que l’état d’un shell précédent.
-9. **Worktrees** : utiliser le fallback Git prévu par `using-git-worktrees`, avec `cwd=` pour les children ou `os.chdir` pour le parent.
-10. **Chemins** : remplacer l’exemple `~/.claude/skills/` par `~/.prime/agent/skills/` ou `.prime/agent/skills/`.
-11. **Arborescence** : conserver les skills voisins pour préserver les références entre scripts SDD.
-12. **Environnement projet** : utiliser l’environnement natif du projet pour npm/pip/poetry/cargo/go, pas le kernel Python de prime-agent.
+5. **Contrat “no subagents”** : garder dans le prompt la consigne « You Do Not Dispatch Subagents » des gabarits Superpowers. `subagent_effort="off"` **n’interdit rien** : il n’ajoute aucune consigne de délégation, et un test upstream exige un prompt identique à celui sans ce paramètre. La profondeur maximale est de 2 par défaut, donc un enfant direct peut lancer ses propres enfants. Pour une vraie limite, la régler à 1 avec `/rlm-max-depth 1` dans la session.
+6. **Todos** : utiliser le ledger `progress.md`, une checklist ou `TODO.md`. `goal` ne remplace pas une liste de todos.
+7. **Questions utilisateur** : poser une question texte et terminer le tour ; il n’y a pas de questionnaire structuré équivalent à `AskUserQuestion`.
+8. **Web** : utiliser `websearch` pour la recherche et HTTP Python/`curl` pour récupérer une URL.
+9. **Shell** : utiliser les handles `bash()` plutôt que `run_in_background`, vérifier que la commande est finie avant de lire son code de sortie (section 3), et utiliser des chemins absolus, `git -C` ou `os.chdir` plutôt que l’état d’un shell précédent.
+10. **Worktrees** : utiliser le fallback Git prévu par `using-git-worktrees`, avec `cwd=` pour les children ou `os.chdir` pour le parent.
+11. **Chemins** : remplacer l’exemple `~/.claude/skills/` par `~/.prime/agent/skills/` ou `.prime/agent/skills/`.
+12. **Arborescence** : conserver les skills voisins pour préserver les références entre scripts SDD.
+13. **Environnement projet** : utiliser l’environnement natif du projet pour npm/pip/poetry/cargo/go, pas le kernel Python de prime-agent.
 
 ## 5. Références Claude à ne pas copier
 
@@ -87,7 +106,7 @@ Les 15 frontmatter fournis déclarent des noms simples comme `brainstorming`, sa
 | Dépendance | Évaluation |
 |---|---|
 | **SDD / executing-plans** | Nécessite Bash, Git, `awk`, utilitaires Unix, un commit initial et `.superpowers/sdd` inscriptible. Les tests upstream passent. |
-| **Companion visuel** | Nécessite Node, un processus persistant et un navigateur. Node est absent du `PATH` actuel mais présent dans le Nix store. Le serveur n’utilise que des modules Node intégrés, pas de package npm. |
+| **Companion visuel** | Nécessite Node, un processus persistant et un navigateur. Node est absent du `PATH` actuel mais présent dans le Nix store. Le serveur n’utilise que des modules Node intégrés, pas de package npm. `bash(..., persistent=True)` est prévu pour un processus qui doit survivre au redémarrage du kernel, du worker ou du daemon ; à tester avec ce serveur. |
 | **Graphviz** | `render-graphs.js` nécessite Node et `dot`, ainsi qu’une **copie inscriptible** du skill. Dans le Nix store read-only, il échoue avec `EACCES`. |
 | **Diagnostic GitHub/export** | `gh`, `jq` et `zip` sont absents du `PATH` actuel, mais présents dans le store. Des fallbacks `curl`, `tar`, Python ou MCP GitHub existent pour plusieurs étapes. |
 | **Réponse inline GitHub** | `receiving-code-review` utilise `gh api` sans fallback écrit pour cette branche précise. Il faut fournir `gh` ou effectuer cette action hors du workflow. |
@@ -125,7 +144,7 @@ Node, npm, `dot`, `gh`, `jq` et `zip` sont absents du `PATH` courant, mais des b
 | Companion via `bash()` | Handle actif après 2 s, deux réponses HTTP **200**, marqueur HTML servi, `stop-server.sh` exit **0**, puis handle terminé. |
 | Cible read-only | Copie conservant les modes `0555` : `mkdir` échoue avec `EACCES` ; après rendu inscriptible, génération SVG réussie. |
 | Reprise d’un subagent | Message envoyé à une session déjà `completed` : réponse **`RESUME_OK`** dans la même session. |
-| Contrat “no subagents” | `subagent_effort="off"` accepté par un appel réel dans le runtime testé. Sa signature publique varie selon le wrapper : à valider sur la session cible et à doubler d’une instruction dans le prompt. |
+| Contrat “no subagents” | **Non validé.** Un appel réel a accepté `subagent_effort="off"`, mais ce réglage n’interdit pas les subagents (section 4). De plus, l’objet `rlm` du REPL refuse ce paramètre dans `rlm.spawn` avec une `TypeError` ; `rlm.spawn_many` l’accepte. La sonde n’a pas noté quel appel elle a utilisé. |
 
 Commandes principales rejouables, avec `SUPERPOWERS_SRC` pointant vers la révision verrouillée :
 
@@ -145,8 +164,9 @@ Les points suivants n’ont **pas** été validés :
 - une boucle SDD complète implementer → reviewer → fix-loop ;
 - l’ouverture réelle du navigateur, les clics et les événements WebSocket ;
 - les publications GitHub, installations de paquets et autres effets externes ;
-- Windows et la survie du companion après redémarrage du daemon ou du kernel ;
-- la portabilité de `subagent_effort` à d’autres wrappers ou versions de prime-agent ;
+- Windows et la survie du companion après redémarrage du daemon ou du kernel, y compris avec `persistent=True` ;
+- une profondeur maximale de 1 pour empêcher les enfants de lancer des subagents ;
+- le démarrage d’un enfant libéré par `rlm.collect`, lu dans le source et ses tests mais pas rejoué ici ;
 - le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider.
 
 Les 15 liens Markdown relatifs non résolus sont tous dans les gabarits PDF/BigQuery/DOCX de `writing-skills/references/anthropic-best-practices.md`. Ce ne sont pas des références runtime cassées.
@@ -188,6 +208,8 @@ Sémantique proposée, identique à celle de la création de session existante :
 - `system_prompt: str | None` : transmis comme `systemPrompt` ; une valeur non vide remplace les couches statiques prime-agent tout en conservant la queue dynamique, tandis que `""` supprime le `SYSTEM.md` découvert et retombe sur les couches built-in ;
 - `append_system_prompt: str | None` : transmis comme `appendSystemPrompt` sur `rlm.run`, puis converti en liste de une chaîne pour le `Create` du worker ;
 - une chaîne vide est transmise, pas traitée comme `None` ; comme pour l’existant, une liste explicite, même `[""]`, supprime la découverte de `APPEND_SYSTEM.md` ;
+- **une valeur qui correspond à un chemin existant est lue comme un fichier** (`resolve_prompt_input` dans `resources/mod.rs`). C’est utile avec Nix, qui peut fournir le chemin d’un prompt généré, mais cela doit être documenté et testé ;
+- `system_prompt` retire aussi la couche `core`, donc la documentation des outils de prime-agent : préférer `append_system_prompt` pour un rôle d’agent ;
 - le prompt de tâche et son étiquette `[task from parent]` restent inchangés ;
 - les overrides sont refusés avec `kind="decision"`, dont le moteur dédié les ignorerait.
 
@@ -225,8 +247,8 @@ Les nouveaux kwargs doivent être refusés clairement par un ancien host plutôt
 
 ### Tests nécessaires avant de l’utiliser pour Superpowers
 
-1. **Tests Python** dans `prime-agent-runtime/test` : forwarding camelCase, omission de `None`, transmission de `""`, types invalides et acceptation par `spawn_many`.
-2. **Tests du parser Rust** : nouvelles clés acceptées, comportement inchangé sans elles, types invalides refusés et overrides refusés avec `kind="decision"`.
+1. **Tests Python** dans `prime-agent-runtime/test` : forwarding camelCase, omission de `None`, transmission de `""`, types invalides et acceptation par `spawn_many`. Vérifier aussi `rlm.spawn` sur l’objet du REPL, `_RLMNamespace` : c’est là que `subagent_effort` a été oublié.
+2. **Tests du parser Rust** : nouvelles clés acceptées, comportement inchangé sans elles, types invalides refusés et overrides refusés avec `kind="decision"`. Tester aussi une valeur qui est un chemin existant, et une qui ne l’est pas.
 3. **Test daemon e2e à `cwd` identique** : le projet contient `BOOTSTRAP_MARKER` dans `APPEND_SYSTEM.md`. Un enfant sans option doit le recevoir. Un enfant avec `append_system_prompt="ROLE_MARKER"` doit recevoir le rôle et **ne plus recevoir le bootstrap découvert**, conformément à la sémantique existante.
 4. **Test du cas Superpowers** : passer `BOOTSTRAP_MARKER + MAPPING_PRIME_MARKER + ROLE_A_MARKER` à un enfant et `BOOTSTRAP_MARKER + MAPPING_PRIME_MARKER + ROLE_B_MARKER` à un second. Chacun doit recevoir le bootstrap, le mapping Prime et son seul rôle ; le parent ne doit recevoir aucun des deux rôles.
 5. Vérifier que le message initial reste `[task from parent]`, que `systemPrompt` remplace bien les couches statiques tout en gardant la queue dynamique, et que les réglages survivent au rejeu du worker.
