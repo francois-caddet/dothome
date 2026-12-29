@@ -3,7 +3,7 @@
 Date : 2026-12-29  
 Statut : rapport de recherche et de validation technique, pas un portage implémenté.  
 Corrigé le 2026-12-29 après relecture du source 0.10.10 et du runtime Python installé (sections 3, 4, 6, 8, 9 et 11) ; aucun subagent n’a été lancé pour cette relecture.
-Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`, puis ajout de la section 12 sur les rôles absents, de la section 13 sur les hooks et de la section 14 sur les workflows.
+Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`, puis ajout de la section 12 sur les rôles absents, de la section 13 sur les hooks, de la section 14 sur les workflows et de la section 15 sur les questions et accords.
 
 ## 1. Résumé
 
@@ -171,7 +171,8 @@ Les points suivants n’ont **pas** été validés :
 - le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider ;
 - les trois rôles de la section 12, planner et relecteurs de plan, lancés avec un fichier de rôle ;
 - les hooks de la section 13 dans une vraie session prime-agent : seul le runtime Python a été testé, sans agent ni daemon ;
-- les deux équivalents des workflows de la section 14, skill Python et factory, lus dans leurs guides et le source mais jamais lancés.
+- les deux équivalents des workflows de la section 14, skill Python et factory, lus dans leurs guides et le source mais jamais lancés ;
+- la section 15 : rien n’a été essayé dans une session, ni `!commande` face à la garde, ni la garde chez un enfant, ni la lecture des menus par Orca.
 
 Les 15 liens Markdown relatifs non résolus sont tous dans les gabarits PDF/BigQuery/DOCX de `writing-skills/references/anthropic-best-practices.md`. Ce ne sont pas des références runtime cassées.
 
@@ -357,6 +358,56 @@ Ses limites pour le processus de l’utilisateur :
 - **Skill Python** : le choix par défaut pour un travail qui a sa propre logique ou qui demande un accord au milieu.
 - **Factory** : seulement pour un travail long, sans décision de l’utilisateur, qui doit survivre à un redémarrage.
 - **Pilote** : ni l’un ni l’autre n’est nécessaire. Plus tard, avec un modèle local, commencer par un seul agent à la fois.
+
+## 15. Questions et accords de l’utilisateur
+
+### État actuel
+
+Prime-agent 0.10.10 n’a ni demande d’autorisation avant une commande, ni outil équivalent à `AskUserQuestion`. Rien de tel non plus dans la branche `main` lue le 2026-12-29. L’agent peut seulement écrire sa question en texte, finir son tour et attendre la réponse.
+
+### À venir : `rlm.ask_user_choice`
+
+La pull request amont [4343](https://github.com/PrimeIntellect-ai/prime-agent/pull/4343), ouverte et en conflit avec `main` au 2026-12-29, ajoute cette fonction :
+
+- une question, de 2 à 9 options d’une ligne, pas de réponse libre ;
+- elle rend le numéro de l’option choisie, ou une erreur si l’utilisateur annule ou si le délai passe ;
+- seule la session principale peut l’appeler ; un enfant reçoit un refus qui lui dit de s’adresser à son parent ;
+- c’est l’agent qui décide de demander : elle n’arrête pas une commande d’elle-même.
+
+Ne pas appliquer cette pull request localement : elle modifie 63 fichiers.
+
+### Présentation à l’écran
+
+Dans le terminal, la question remplace la zone de saisie : la question, puis les options numérotées, puis une ligne d’aide sur les touches. Un chiffre répond tout de suite ; les flèches et Entrée choisissent ; Échap annule. S’il y a plusieurs questions, la plus ancienne s’affiche d’abord. Un éditeur connecté par ACP reçoit la question comme `session/request_permission` et la présente à sa façon.
+
+Pour Orca : l’option choisie n’est signalée que par un signe `›` et le style de la ligne. Aucune prise en charge des lecteurs d’écran n’a été trouvée dans le source, et aucun signal sonore dans la pull request. Répondre par un chiffre évite de suivre la sélection. À essayer avant de l’adopter.
+
+### Extensions de l’interface
+
+Il n’y a pas de système d’extensions de l’interface. Une ancienne clé `extensions` des réglages est encore tolérée, mais ignorée. Restent possibles :
+
+- un thème et des raccourcis clavier personnels ;
+- un autre client : `docs/frontend-contract.md` décrit le protocole du daemon, et le mode ACP sert les éditeurs. C’est un vrai développement, hors du pilote.
+
+### Questions d’un subagent
+
+1. L’enfant envoie sa question et les options au parent avec `agent_message`.
+2. Le parent répond s’il connaît la réponse ; sinon il demande à l’utilisateur.
+3. Le parent renvoie la réponse au même enfant.
+
+Deux règles à écrire dans les textes du port : l’enfant ne devine jamais une décision qui revient à l’utilisateur ; le parent transmet ces questions sans changer leur sens ni leurs options, et n’y répond jamais lui-même.
+
+### Accords demandés par un hook
+
+La garde de la section 13 peut laisser passer ou refuser, pas demander. Parmi les contrôles de `rule-checks.py`, un seul est écrit pour demander : l’écriture git sur la branche principale, réglée sur `note` au 2026-12-29.
+
+Remplacer « demander » par « refuser, puis l’utilisateur lance lui-même » :
+
+1. la garde refuse et explique pourquoi ;
+2. l’agent donne la commande exacte et sa raison ;
+3. si l’utilisateur est d’accord, il la tape avec `!` devant. D’après le source, le daemon la lance hors du kernel, donc hors de la garde, et sa sortie revient dans le contexte.
+
+Un « oui » dans la conversation ne suffit pas : la garde ne le voit pas, et l’agent pourrait écrire lui-même un fichier d’accord. Chez un enfant, le refus remonte au parent, puis à l’utilisateur.
 
 ## Annexe — preuves de session temporaires
 
