@@ -3,6 +3,7 @@
 Date : 2026-12-29  
 Statut : rapport de recherche et de validation technique, pas un portage implémenté.  
 Corrigé le 2026-12-29 après relecture du source 0.10.10 et du runtime Python installé (sections 3, 4, 6, 8, 9 et 11) ; aucun subagent n’a été lancé pour cette relecture.
+Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`.
 
 ## 1. Résumé
 
@@ -42,7 +43,7 @@ L’audit n’a modifié aucun fichier source. Ce rapport est ajouté à la dema
 
 | Référence Superpowers | Situation sur prime-agent | Adaptation nécessaire |
 |---|---|---|
-| `Skill` | Le format `SKILL.md` est natif, mais pas l’outil `Skill` | Pour l’agent : lire le `SKILL.md` avec Python. `/skill:foo` ne sert que dans un message reçu |
+| `Skill` | Le format `SKILL.md` est natif, mais pas l’outil `Skill` | Pour l’agent : lire le `SKILL.md` avec Python. `/skill:foo` est une syntaxe de soumission utilisateur, pas un outil appelable par l’agent. |
 | `superpowers:foo` | Namespace non valide pour le paquet fourni | Pour l’agent : lire `foo/SKILL.md`. Pour l’utilisateur : `/skill:foo` |
 | `Subagent (general-purpose)` | Pas de type d’agent portant ce nom | Traduire en `rlm.spawn` avec prompt et modèle |
 | `Task` / `TaskOutput` | Pas de retour synchrone équivalent | `rlm.spawn_many`, `rlm.collect`, inbox, `agent_message` et fichiers |
@@ -76,7 +77,7 @@ Dans une session avec daemon, `await bash(...)` attend au plus 30 secondes par d
 
 ### Précision sur `superpowers:foo`
 
-Les 15 frontmatter fournis déclarent des noms simples comme `brainstorming`, sans namespace. Le parser de références `/skill:` au milieu d’un message n’accepte que les caractères alphanumériques, `-` et `_`. En tête de message, l’expandeur recherche un nom exact, mais cela ne fait pas de `superpowers:foo` un namespace supporté ou documenté. `/skill:foo` n’est développé que dans un message reçu par la session ; écrit par l’agent dans sa propre réponse, il ne charge rien. **Le mapping destiné à l’agent doit donc demander la lecture directe de `foo/SKILL.md` ; `/skill:foo` reste la forme pour l’utilisateur.**
+Les 15 frontmatter fournis déclarent des noms simples comme `brainstorming`, sans namespace. Le parser de références `/skill:` au milieu d’un message n’accepte que les caractères alphanumériques, `-` et `_`. En tête de message, l’expandeur recherche un nom exact, mais cela ne fait pas de `superpowers:foo` un namespace supporté ou documenté. L’expansion est effectuée lors de l’admission d’une soumission utilisateur : `/skill:foo` y est transformé en un bloc contenant le chemin et le contenu du skill. Une réponse assistant ordinaire ne repasse pas par cette admission et n’appelle donc pas, à elle seule, le chargement du skill. La généralisation à tous les types de messages reçus (`agent_message`, lots, ACP, etc.) n’a pas été testée. D’après le source, la tâche donnée par un parent et les `agent_message` sont des messages injectés, « never template-expanded or command-parsed » (`session_engine/admission.rs`) : un parent doit donc demander à l’enfant de lire le `SKILL.md`, pas écrire `/skill:foo` dans la tâche. **Le mapping destiné à l’agent doit donc lire directement `foo/SKILL.md` ; `/skill:foo` reste une syntaxe de soumission utilisateur.**
 
 ## 4. Adaptations obligatoires
 
@@ -84,7 +85,7 @@ Les 15 frontmatter fournis déclarent des noms simples comme `brainstorming`, sa
 2. **Noms de skills** : traduire `superpowers:foo` en lecture de `skills/foo/SKILL.md` par l’agent.
 3. **Subagents** : traduire les gabarits en `rlm.spawn`/`spawn_many`, conserver les handles et collecter avec `rlm.collect` et un délai positif (section 3), l’inbox, `agent_message` et des fichiers de rapport. **Limitation** : le `prompt` n’est pas un system prompt et l’API 0.10.10 ne permet pas d’en fournir un différent par enfant à `cwd` identique ; voir la section 11.
 4. **Reprise SDD** : conserver le child et utiliser `agent_message.send(..., receiver_role="child", receiver_name=...)`. Ne pas le supprimer avant la fin du follow-up.
-5. **Contrat “no subagents”** : garder dans le prompt la consigne « You Do Not Dispatch Subagents » des gabarits Superpowers. `subagent_effort="off"` **n’interdit rien** : il n’ajoute aucune consigne de délégation, et un test upstream exige un prompt identique à celui sans ce paramètre. La profondeur maximale est de 2 par défaut, donc un enfant direct peut lancer ses propres enfants. Pour une vraie limite, la régler à 1 avec `/rlm-max-depth 1` dans la session.
+5. **Contrat “no subagents”** : conserver dans le prompt la consigne « You Do Not Dispatch Subagents » des gabarits Superpowers. `subagent_effort="off"` **n’interdit rien** : il n’ajoute aucune consigne de délégation, et un test upstream exige un prompt identique à celui sans ce paramètre. La profondeur maximale vaut 2 par défaut, ce qui permet racine → enfant → petit-enfant. Réglée à 1 **avant le lancement des enfants concernés**, `/rlm-max-depth 1` autorise encore l’enfant direct depuis la racine mais refuse ses spawns RLM ordinaires. C’est un garde-fou de récursivité, **pas une interdiction absolue de toute délégation** : le kind interne `refine` est exempté et ce n’est pas une sandbox.
 6. **Todos** : utiliser le ledger `progress.md`, une checklist ou `TODO.md`. `goal` ne remplace pas une liste de todos.
 7. **Questions utilisateur** : poser une question texte et terminer le tour ; il n’y a pas de questionnaire structuré équivalent à `AskUserQuestion`.
 8. **Web** : utiliser `websearch` pour la recherche et HTTP Python/`curl` pour récupérer une URL.
@@ -165,7 +166,7 @@ Les points suivants n’ont **pas** été validés :
 - l’ouverture réelle du navigateur, les clics et les événements WebSocket ;
 - les publications GitHub, installations de paquets et autres effets externes ;
 - Windows et la survie du companion après redémarrage du daemon ou du kernel, y compris avec `persistent=True` ;
-- une profondeur maximale de 1 pour empêcher les enfants de lancer des subagents ;
+- le comportement de `/rlm-max-depth 1` sur les spawns RLM ordinaires et l’exception `refine`, lus dans le source mais non rejoués ici ; un test upstream, `print_inline_subagents_enforce_the_depth_limit`, couvre le refus du spawn d’un enfant avec `RLM_MAX_DEPTH=1` en mode non interactif, pas la commande slash ;
 - le démarrage d’un enfant libéré par `rlm.collect`, lu dans le source et ses tests mais pas rejoué ici ;
 - le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider.
 
