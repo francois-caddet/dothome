@@ -3,7 +3,7 @@
 Date : 2026-12-29  
 Statut : rapport de recherche et de validation technique, pas un portage implémenté.  
 Corrigé le 2026-12-29 après relecture du source 0.10.10 et du runtime Python installé (sections 3, 4, 6, 8, 9 et 11) ; aucun subagent n’a été lancé pour cette relecture.
-Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`.
+Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`, puis ajout de la section 12 sur les rôles absents.
 
 ## 1. Résumé
 
@@ -168,7 +168,8 @@ Les points suivants n’ont **pas** été validés :
 - Windows et la survie du companion après redémarrage du daemon ou du kernel, y compris avec `persistent=True` ;
 - le comportement de `/rlm-max-depth 1` sur les spawns RLM ordinaires et l’exception `refine`, lus dans le source mais non rejoués ici ; un test upstream, `print_inline_subagents_enforce_the_depth_limit`, couvre le refus du spawn d’un enfant avec `RLM_MAX_DEPTH=1` en mode non interactif, pas la commande slash ;
 - le démarrage d’un enfant libéré par `rlm.collect`, lu dans le source et ses tests mais pas rejoué ici ;
-- le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider.
+- le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider ;
+- les trois rôles de la section 12, planner et relecteurs de plan, lancés avec un fichier de rôle.
 
 Les 15 liens Markdown relatifs non résolus sont tous dans les gabarits PDF/BigQuery/DOCX de `writing-skills/references/anthropic-best-practices.md`. Ce ne sont pas des références runtime cassées.
 
@@ -269,6 +270,25 @@ uv run python -m unittest discover -s test
 ### Limites de cette proposition
 
 Le patch est **proposé, non implémenté et non testé** à la date de ce rapport. Il ne personnalise pas les fichiers `AGENTS.md`/`CLAUDE.md` du `# Project Context`, qui restent découverts depuis le `cwd`. Si un plugin doit aussi recevoir un contexte projet différent, il faut soit l’inclure dans le prompt combiné, soit ajouter un override explicite des context files. Le mapping des alias de modèles `opus`/`sonnet`/`haiku`/`inherit` reste un chantier séparé.
+
+## 12. Rôles absents : planner et relecteurs de plan
+
+Prime-agent 0.10.10 n’a pas d’équivalent de l’agent `Plan`, qui est intégré à Claude Code. `rlm.spawn` ne lance qu’un enfant général ou un enfant `decision`, et aucun mode plan n’a été trouvé dans le source. Le « planner » que le source mentionne est une partie interne du raffinement de la mémoire.
+
+Superpowers n’en a pas besoin : son skill `writing-plans` s’adresse à l’agent principal. **Les règles de l’utilisateur, elles, demandent trois rôles** : un plan écrit par l’agent `Plan`, puis relu par `plan-reviewer` et `spec-correctness-checker`. Ces deux derniers sont des fichiers de `~/.claude/agents/`, que prime-agent ne charge pas.
+
+### Reconstruction proposée, sans le patch de la section 11
+
+1. **Planner** : écrire un fichier de rôle court avec les règles de l’utilisateur : suivre `writing-plans`, ne jamais écrire le code à implémenter, faire ses essais dans le seul dossier prévu pour lui. La tâche donnée à l’enfant lui demande de lire ce fichier, la spec approuvée et le `SKILL.md` de `writing-plans`.
+2. **Relecteurs** : reprendre les deux fichiers existants comme fichiers de rôle, après adaptation de ce qui est propre à Claude Code. Chaque relecteur est un enfant neuf, qui reçoit les chemins du plan et de la spec.
+3. **Révisions** : renvoyer les remarques au même planner avec `agent_message`. La reprise d’un enfant terminé a été validée (section 8).
+4. **Profondeur** : `/rlm-max-depth 1` convient, car la session principale lance directement les trois rôles.
+
+### Limite : aucune restriction d’outils
+
+Dans Claude Code, ces trois agents n’ont ni `Edit` ni `Write`. `rlm.spawn` n’a pas d’option pour restreindre les outils d’un enfant : « ne rien modifier » n’y est qu’une consigne. Le parent peut comparer `git status` et `git diff` avant et après chaque passage, mais ce contrôle ne voit pas les changements hors du dépôt. Une limite plus forte demande une vraie sandbox, qui est un chantier séparé.
+
+Pour le pilote, ces rôles viennent juste après le chargement des règles de l’utilisateur : sans eux, prime-agent ne peut pas suivre son processus de plan.
 
 ## Annexe — preuves de session temporaires
 
