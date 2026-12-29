@@ -171,7 +171,7 @@ Les points suivants n’ont **pas** été validés :
 - le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider ;
 - les trois rôles de la section 12, planner et relecteurs de plan, lancés avec un fichier de rôle ;
 - les hooks de la section 13 dans une vraie session prime-agent : seul le runtime Python a été testé, sans agent ni daemon ;
-- la factory de la section 14, lue dans son guide et son source mais jamais lancée.
+- les deux équivalents des workflows de la section 14, skill Python et factory, lus dans leurs guides et le source mais jamais lancés.
 
 Les 15 liens Markdown relatifs non résolus sont tous dans les gabarits PDF/BigQuery/DOCX de `writing-skills/references/anthropic-best-practices.md`. Ce ne sont pas des références runtime cassées.
 
@@ -327,26 +327,36 @@ Un skill Python **global** est importé à chaque démarrage du kernel, avant le
 - Les scripts de garde existants de `~/.claude/hooks` attendent le JSON des hooks Claude : les adapter plutôt que les réécrire.
 - Pour le pilote, commencer par trois contrôles : `sudo`, chemins protégés et lecteurs audio.
 
-## 14. Workflows : la factory de prime-agent
+## 14. Workflows : skill Python ou factory
 
-L’équivalent le plus proche de l’outil `Workflow` de Claude Code est la **factory**. **Le port de Superpowers n’en a pas besoin** : ses skills n’utilisent jamais l’outil `Workflow`. Aucune mention n’en a été trouvée non plus dans les autres plugins et skills installés, et il n’existe pas de workflow enregistré dans `~/.claude/workflows`.
+**Le port de Superpowers n’a pas besoin de workflows** : ses skills n’utilisent jamais l’outil `Workflow` de Claude Code. Aucune mention n’en a été trouvée non plus dans les autres plugins et skills installés, et il n’existe pas de workflow enregistré dans `~/.claude/workflows`.
 
-### Différences
+### Équivalent direct : un skill Python
 
-- Un workflow Claude Code est un programme JavaScript qui lance des agents, avec des boucles et des conditions libres.
-- Une factory décrit des étapes et les règles de passage de l’une à l’autre. Chaque étape est un subagent ou une fonction Python. Elle gère les étapes parallèles, un agent par élément d’une liste, les nouvelles tentatives et les boucles bornées. Un script de workflow doit donc être réécrit, pas copié.
-- Une exécution peut être arrêtée, ou reprise après une pause. On peut limiter sa durée, le nombre total d’agents et le nombre d’agents simultanés.
-- La factory est désactivée par défaut ; l’utilisateur l’active avec `/factory on`. Son guide complet s’obtient avec `rlm.factory.help()`, même désactivée.
+Un workflow Claude Code est un programme JavaScript qui lance des agents, avec des boucles et des conditions libres. **Son équivalent le plus proche est un skill Python** : le guide de prime-agent indique qu’un tel skill peut lancer lui-même des subagents avec `rlm.spawn` (`skills/skill-creator/references/python-skills.md`). Le script se traduit donc de JavaScript en Python, en gardant sa structure :
 
-### Pourquoi la laisser hors du pilote
+1. lancer les agents avec `rlm.spawn_many` ;
+2. attendre leurs réponses avec `rlm.collect` et un délai positif (section 3) ;
+3. décider de la suite avec des `if` et des `for` ordinaires ;
+4. rendre le résultat à l’agent principal.
 
-1. **Aucune étape n’attend l’accord de l’utilisateur.** Une exécution se met en pause sur un échec ou une limite atteinte, mais le guide indique que les étapes d’attente (`wait`) ne sont pas encore prises en charge. Le processus de l’utilisateur repose sur ses accords.
-2. **Une étape relancée démarre un nouvel agent**, alors que les remarques de relecture doivent revenir au même planner (section 12).
-3. **Chaque sortie déclarée en JSON doit être rendue dans un format exact**, sinon l’étape échoue après un nouvel essai. La fiabilité du modèle local sur ce point n’est pas connue.
+Le skill peut s’arrêter entre deux phases et rendre la main, pour que l’utilisateur donne son accord avant la suivante. Il doit être **global** : prime-agent n’exécute pas le code Python des skills d’un projet.
 
-### Usage possible plus tard
+### La factory
 
-Les travaux sans décision au milieu, par exemple relire chaque fichier modifié puis fusionner les remarques : c’est l’exemple `review-sweep` fourni avec prime-agent. Avec un modèle local, commencer par un seul agent à la fois (`max_parallel` à 1).
+La factory n’est pas un script : c’est une description d’étapes et de règles de passage, que le code Python de prime-agent exécute. Une étape est un subagent ou une fonction Python. Elle apporte ce qu’un skill devrait programmer lui-même : limites de durée et de nombre d’agents, nouvelles tentatives, arrêt et reprise, état conservé après un redémarrage. Elle est désactivée par défaut ; l’utilisateur l’active avec `/factory on`. Son guide s’obtient avec `rlm.factory.help()`, même désactivée.
+
+Ses limites pour le processus de l’utilisateur :
+
+- **Aucune étape n’attend l’accord de l’utilisateur.** Une exécution se met en pause sur un échec ou une limite atteinte, mais le guide indique que les étapes d’attente (`wait`) ne sont pas encore prises en charge.
+- **Une étape relancée démarre un nouvel agent**, alors que les remarques de relecture doivent revenir au même planner (section 12).
+- **Chaque sortie déclarée en JSON doit être rendue dans un format exact**, sinon l’étape échoue après un nouvel essai. La fiabilité du modèle local sur ce point n’est pas connue.
+
+### Choix
+
+- **Skill Python** : le choix par défaut pour un travail qui a sa propre logique ou qui demande un accord au milieu.
+- **Factory** : seulement pour un travail long, sans décision de l’utilisateur, qui doit survivre à un redémarrage.
+- **Pilote** : ni l’un ni l’autre n’est nécessaire. Plus tard, avec un modèle local, commencer par un seul agent à la fois.
 
 ## Annexe — preuves de session temporaires
 
