@@ -1,0 +1,261 @@
+# Superpowers 7.1.0 vers prime-agent 0.10.10 : dépendances et portabilité
+
+Date : 2026-12-29  
+Statut : rapport de recherche et de validation technique, pas un portage implémenté.
+
+## 1. Résumé
+
+**Verdict : je n’ai trouvé aucune dépendance stricte à un outil exclusif de Claude dont l’équivalent fonctionnel manque pour les workflows principaux de Superpowers.**
+
+**Superpowers n’est toutefois pas utilisable tel quel sur prime-agent.** Le format `SKILL.md` est natif, mais plusieurs syntaxes doivent être traduites :
+
+- invocation des skills et références `superpowers:foo` ;
+- bootstrap `using-superpowers`, actuellement assuré par un hook ;
+- dispatchs `Subagent (general-purpose)` et collecte asynchrone des résultats ;
+- todos, qui doivent être tenus dans un ledger ou une checklist Markdown ;
+- paramètres de background Bash et gestion du répertoire courant ;
+- chemins d’installation et dépendances externes.
+
+Le portage est donc **faisable avec un mapping prime-agent explicite**, mais pas sous forme de simple copie des fichiers.
+
+## 2. Périmètre et méthode
+
+Sources évaluées :
+
+- Superpowers **7.1.0**, révision `522986dabe61efd8bee711a6ffe30df679cf6195` ;
+- prime-agent **0.10.10**, tag `v0.10.10` et runtime installé ;
+- les **15 skills** et leurs **81 fichiers** : `SKILL.md`, références, prompts, templates, scripts et assets, soit 467 368 octets inspectés.
+
+Méthode :
+
+1. recherche statique des outils, commandes, imports, variables d’environnement, chemins et services externes ;
+2. comparaison avec le code et l’interface réelle de prime-agent ;
+3. tests de syntaxe et tests upstream des scripts ;
+4. test du serveur de brainstorming via `bash()` ;
+5. test de reprise d’une session de subagent déjà terminée ;
+6. deux revues indépendantes, dont les conclusions ont été comparées aux tests.
+
+L’audit n’a modifié aucun fichier source. Ce rapport est ajouté à la demande de l’utilisateur.
+
+## 3. Outils absents sous leur nom Claude, et leurs équivalents
+
+| Référence Superpowers | Situation sur prime-agent | Adaptation nécessaire |
+|---|---|---|
+| `Skill` | Le format `SKILL.md` est natif, mais pas l’outil `Skill` | Lire le `SKILL.md` avec Python ou utiliser `/skill:foo` |
+| `superpowers:foo` | Namespace non valide pour le paquet fourni | Utiliser `/skill:foo` ou lire `foo/SKILL.md` |
+| `Subagent (general-purpose)` | Pas de type d’agent portant ce nom | Traduire en `rlm.spawn` avec prompt et modèle |
+| `Task` / `TaskOutput` | Pas de retour synchrone équivalent | `rlm.spawn_many`, `rlm.collect`, inbox, `agent_message` et fichiers |
+| `TodoWrite` | Absent | Checklist ou ledger Markdown ; SDD utilise déjà un ledger |
+| `Read` / `Write` / `Grep` / `Glob` | Pas d’outils portant ces noms | `Path.read_text()`, `write_text()`, recherches Python, `grep`/`find` |
+| `Edit` | Équivalent sous un autre nom | `edit` et `apply_patch` |
+| `Bash` | Équivalent sous un autre nom | `bash()` et ses handles |
+| `EnterWorktree` / `create_worktree` | Absents | Utiliser le fallback `git worktree` déjà prévu par Superpowers |
+| `run_in_background`, `is_background`, `block_until_ms` | Paramètres inexistants | Utiliser le handle retourné par `bash()` |
+| `AskUserQuestion` | Absent, mais **zéro occurrence dans Superpowers** | Question texte suivie d’une fin de tour |
+| `WebFetch` / `WebSearch` | Absents sous ces noms, mais **zéro occurrence dans Superpowers** | `websearch`, `httpx`/`requests` ou `curl` si nécessaire |
+
+Les dispatchs de subagents sont asynchrones sous prime-agent : le mapping doit être réécrit, mais la capacité existe.
+
+### Précision sur `superpowers:foo`
+
+Les 15 frontmatter fournis déclarent des noms simples comme `brainstorming`, sans namespace. Le parser de références `/skill:` au milieu d’un message n’accepte que les caractères alphanumériques, `-` et `_`. En tête de message, l’expandeur recherche un nom exact, mais cela ne fait pas de `superpowers:foo` un namespace supporté ou documenté. **La forme à utiliser est donc `/skill:foo`, ou la lecture directe du fichier.**
+
+## 4. Adaptations obligatoires
+
+1. **Bootstrap** : générer un `APPEND_SYSTEM.md` contenant `using-superpowers` et un mapping `prime-agent-tools.md`. Un simple lien vers les skills ne reproduit pas le hook `SessionStart`.
+2. **Noms de skills** : traduire `superpowers:foo` en `foo`, ou lire directement `skills/foo/SKILL.md`.
+3. **Subagents** : traduire les gabarits en `rlm.spawn`/`spawn_many`, conserver les handles et collecter avec `rlm.collect`, l’inbox, `agent_message` et des fichiers de rapport. **Limitation** : le `prompt` n’est pas un system prompt et l’API 0.10.10 ne permet pas d’en fournir un différent par enfant à `cwd` identique ; voir la section 11.
+4. **Reprise SDD** : conserver le child et utiliser `agent_message.send(..., receiver_role="child", receiver_name=...)`. Ne pas le supprimer avant la fin du follow-up.
+5. **Todos** : utiliser le ledger `progress.md`, une checklist ou `TODO.md`. `goal` ne remplace pas une liste de todos.
+6. **Questions utilisateur** : poser une question texte et terminer le tour ; il n’y a pas de questionnaire structuré équivalent à `AskUserQuestion`.
+7. **Web** : utiliser `websearch` pour la recherche et HTTP Python/`curl` pour récupérer une URL.
+8. **Shell** : utiliser les handles `bash()` plutôt que `run_in_background`, et des chemins absolus, `git -C` ou `os.chdir` plutôt que l’état d’un shell précédent.
+9. **Worktrees** : utiliser le fallback Git prévu par `using-git-worktrees`, avec `cwd=` pour les children ou `os.chdir` pour le parent.
+10. **Chemins** : remplacer l’exemple `~/.claude/skills/` par `~/.prime/agent/skills/` ou `.prime/agent/skills/`.
+11. **Arborescence** : conserver les skills voisins pour préserver les références entre scripts SDD.
+12. **Environnement projet** : utiliser l’environnement natif du projet pour npm/pip/poetry/cargo/go, pas le kernel Python de prime-agent.
+
+## 5. Références Claude à ne pas copier
+
+- `using-superpowers/references/claude-code-tools.md` utilise `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` pour une optimisation optionnelle. Il ne faut pas utiliser ce mapping sur prime-agent.
+- `writing-skills/SKILL.md:12` donne `~/.claude/skills/` comme exemple de répertoire personnel. Le chemin doit être adapté.
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` ne sert qu’à désactiver le logo distant. Sous prime-agent, utiliser `SUPERPOWERS_DISABLE_TELEMETRY=1` ou `DISABLE_TELEMETRY=1`.
+- Les mappings Gemini, Codex, Pi, Hermes, Muse et Antigravity sont des références pour d’autres hôtes, pas des dépendances à exécuter sur prime-agent.
+
+## 6. Dépendances externes et cas particuliers
+
+| Dépendance | Évaluation |
+|---|---|
+| **SDD / executing-plans** | Nécessite Bash, Git, `awk`, utilitaires Unix, un commit initial et `.superpowers/sdd` inscriptible. Les tests upstream passent. |
+| **Companion visuel** | Nécessite Node, un processus persistant et un navigateur. Node est absent du `PATH` actuel mais présent dans le Nix store. Le serveur n’utilise que des modules Node intégrés, pas de package npm. |
+| **Graphviz** | `render-graphs.js` nécessite Node et `dot`, ainsi qu’une **copie inscriptible** du skill. Dans le Nix store read-only, il échoue avec `EACCES`. |
+| **Diagnostic GitHub/export** | `gh`, `jq` et `zip` sont absents du `PATH` actuel, mais présents dans le store. Des fallbacks `curl`, `tar`, Python ou MCP GitHub existent pour plusieurs étapes. |
+| **Réponse inline GitHub** | `receiving-code-review` utilise `gh api` sans fallback écrit pour cette branche précise. Il faut fournir `gh` ou effectuer cette action hors du workflow. |
+| **`find-polluter.sh`** | Suppose un projet npm avec `npm test` en dur. Il masque aussi les échecs avec `|| true` : adapter le runner et vérifier les tests séparément. |
+| **Exemple TypeScript** | `condition-based-waiting-example.ts` importe `~/threads/thread-manager` et `~/threads/types`, propres au projet Lace. Ce n’est pas un fichier autonome à exécuter tel quel ; c’est un exemple à adapter. |
+| **Installation des dépendances projet** | Les commandes npm/pip/poetry/cargo/go doivent utiliser l’environnement natif du projet, pas le kernel Python de prime-agent. |
+| **Écriture dans les skills** | `render-graphs.js` écrit dans `<skill>/diagrams`, et `writing-skills` crée ou modifie des skills. Prévoir des copies inscriptibles plutôt que de simples liens read-only. |
+
+Node, npm, `dot`, `gh`, `jq` et `zip` sont absents du `PATH` courant, mais des binaires existent dans `/nix/store`. Ce sont des **dépendances externes à packager ou à expliciter**, pas des capacités prime-agent manquantes. `curl`, `tar` et `xdg-open` sont présents.
+
+## 7. Couverture par famille de skills
+
+| Famille | Conclusion |
+|---|---|
+| `brainstorming` | Portable après mapping. Le builder check a un fallback inline. Le companion visuel est optionnel et nécessite Node/navigateur. |
+| `diagnosing-superpowers` | Portable après mapping des transcripts et des subagents. Le format de session doit être établi à partir des enregistrements réels, sans le déduire d’un autre harness. Les outils GitHub/export sont conditionnels. |
+| `dispatching-parallel-agents`, `requesting-code-review` | Équivalent natif avec `rlm.spawn`/`spawn_many` ; collecte asynchrone à adapter. |
+| `subagent-driven-development` | Faisable, mais c’est l’orchestration la plus complexe : reprise du child, rapports fichiers, modèles et contrat “no subagents”. |
+| `executing-plans`, `finishing-a-development-branch`, `using-git-worktrees`, `test-driven-development`, `verification-before-completion`, `writing-plans` | Principalement Bash/Git/fichiers et commandes de test ; capacités natives ou fallbacks déjà prévus. |
+| `receiving-code-review` | Principalement lecture/édition et interaction utilisateur ; `gh api` est nécessaire pour la branche de réponse inline. |
+| `systematic-debugging` | Principalement shell et runners du projet. `find-polluter.sh` suppose npm ; l’exemple TypeScript dépend de modules Lace. |
+| `using-superpowers` | Mapping des noms, bootstrap et todos à adapter. |
+| `writing-skills` | Subagents disponibles pour les tests ; chemins Prime, copie inscriptible et Graphviz optionnel à gérer. |
+
+## 8. Validations effectuées
+
+| Validation | Résultat |
+|---|---|
+| Recherche statique sur les 81 fichiers | Zéro occurrence de `AskUserQuestion`, `WebFetch`, `WebSearch`, `Grep`, `Glob`, `TaskOutput`, `KillShell`, `NotebookEdit`, `${CLAUDE_PLUGIN_ROOT}`, `EnterPlanMode` et `ExitPlanMode`. `TodoWrite` n’apparaît que dans deux mappings historiques. |
+| Syntaxe Bash | Tous les scripts passent `bash -n`. |
+| Syntaxe JavaScript | `server.cjs`, `helper.js` et `render-graphs.js` passent `node --check` avec Node 24.22.3. |
+| Scripts SDD | `tests/claude-code/test-sdd-workspace.sh` : **PASS**, y compris worktrees, briefs et `review-package`. |
+| Chemins des helpers SDD | `tests/sdd-helper-paths/test-sdd-helper-paths.sh` : **14/14 PASS**. |
+| Graphviz | `tests/writing-skills/test-render-graphs.sh` : **18 passed, 0 failed** avec Node 24.22.3 et Graphviz 15.1.1. |
+| Companion via `bash()` | Handle actif après 2 s, deux réponses HTTP **200**, marqueur HTML servi, `stop-server.sh` exit **0**, puis handle terminé. |
+| Cible read-only | Copie conservant les modes `0555` : `mkdir` échoue avec `EACCES` ; après rendu inscriptible, génération SVG réussie. |
+| Reprise d’un subagent | Message envoyé à une session déjà `completed` : réponse **`RESUME_OK`** dans la même session. |
+| Contrat “no subagents” | `subagent_effort="off"` accepté par un appel réel dans le runtime testé. Sa signature publique varie selon le wrapper : à valider sur la session cible et à doubler d’une instruction dans le prompt. |
+
+Commandes principales rejouables, avec `SUPERPOWERS_SRC` pointant vers la révision verrouillée :
+
+```bash
+bash "$SUPERPOWERS_SRC/tests/claude-code/test-sdd-workspace.sh"
+bash "$SUPERPOWERS_SRC/tests/sdd-helper-paths/test-sdd-helper-paths.sh"
+PATH="$NODE_DIR:$DOT_DIR:$PATH"   bash "$SUPERPOWERS_SRC/tests/writing-skills/test-render-graphs.sh"
+```
+
+Le companion a été testé avec `start-server.sh --foreground` et un `PATH` contenant Node. Cette forme laisse le handle `bash()` propriétaire du processus. Le test HTTP n’inclut ni ouverture de navigateur ni interaction WebSocket.
+
+## 9. Limites de preuve
+
+Les points suivants n’ont **pas** été validés :
+
+- un workflow Superpowers complet piloté par le modèle ;
+- une boucle SDD complète implementer → reviewer → fix-loop ;
+- l’ouverture réelle du navigateur, les clics et les événements WebSocket ;
+- les publications GitHub, installations de paquets et autres effets externes ;
+- Windows et la survie du companion après redémarrage du daemon ou du kernel ;
+- la portabilité de `subagent_effort` à d’autres wrappers ou versions de prime-agent ;
+- le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider.
+
+Les 15 liens Markdown relatifs non résolus sont tous dans les gabarits PDF/BigQuery/DOCX de `writing-skills/references/anthropic-best-practices.md`. Ce ne sont pas des références runtime cassées.
+
+## 10. Recommandation de portage
+
+1. Créer un mapping `prime-agent-tools.md` couvrant skills, fichiers, shell, web, todos, subagents, worktrees et scripts.
+2. Générer le bootstrap dans `APPEND_SYSTEM.md`, sans activer les extensions Pi ou les hooks Claude.
+3. Conserver l’arborescence complète des 15 skills et utiliser des liens individuels avec allowlist dans home-manager.
+4. Prévoir des **copies inscriptibles** pour `render-graphs.js`, `writing-skills` et tout workflow qui écrit à côté d’un skill.
+5. Fournir Node/Graphviz et les outils GitHub nécessaires dans l’environnement d’exécution, sans les installer arbitrairement dans le kernel.
+6. Commencer par les workflows Markdown/Bash/Git, puis SDD, puis le companion visuel.
+7. Exiger un test comportemental de bout en bout avant de considérer le port comme terminé.
+8. Pour les agents qui exigent leur propre system prompt, ne pas utiliser un `APPEND_SYSTEM.md` partagé comme solution per-enfant : choisir entre une approximation dans `prompt` et le patch décrit en section 11.
+
+**Conclusion opérationnelle : les skills restent portables après mapping, mais le mapping strict des agents avec system prompt propre est bloqué par l’API 0.10.10 à `cwd` partagé. Les autres blocages identifiés sont précis : syntaxes Claude, bootstrap absent, dépendances hors `PATH`, écritures dans le Nix store read-only et patch de system prompt décrit en section 11.**
+
+## 11. Patch proposé : un system prompt propre à chaque sous-agent
+
+### Constat et recommandation
+
+Dans prime-agent 0.10.10, `rlm.spawn()` et `rlm.create_session()` n’exposent ni `system_prompt` ni `append_system_prompt`. Le `prompt` de `spawn` devient un message de tâche `[task from parent]`, pas un system prompt. À `cwd` identique, les fichiers `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md` et `CLAUDE.md` sont découverts depuis des chemins partagés : ils ne permettent donc pas de donner un `agents/foo.md` différent à chaque enfant.
+
+Je recommande un **premier patch minimal qui expose les réglages déjà supportés par le daemon**, sans changer le resource loader :
+
+```python
+await rlm.spawn(
+    task_prompt,
+    name="reviewer",
+    cwd=project_dir,  # Peut être identique à celui du parent.
+    system_prompt=None,
+    append_system_prompt=combined_bootstrap_and_agent_prompt,
+)
+```
+
+Sémantique proposée, identique à celle de la création de session existante :
+
+- `None` : paramètre omis sur le wire, comportement actuel inchangé ;
+- `system_prompt: str | None` : transmis comme `systemPrompt` ; une valeur non vide remplace les couches statiques prime-agent tout en conservant la queue dynamique, tandis que `""` supprime le `SYSTEM.md` découvert et retombe sur les couches built-in ;
+- `append_system_prompt: str | None` : transmis comme `appendSystemPrompt` sur `rlm.run`, puis converti en liste de une chaîne pour le `Create` du worker ;
+- une chaîne vide est transmise, pas traitée comme `None` ; comme pour l’existant, une liste explicite, même `[""]`, supprime la découverte de `APPEND_SYSTEM.md` ;
+- le prompt de tâche et son étiquette `[task from parent]` restent inchangés ;
+- les overrides sont refusés avec `kind="decision"`, dont le moteur dédié les ignorerait.
+
+**Choix wire :** `appendSystemPrompt` reste une **chaîne sur `rlm.run`**, car l’API publique proposée ne prend qu’une chaîne. Sa conversion en liste n’a lieu qu’à la frontière `Create` du worker. Si une API `list[str]` est ajoutée plus tard, les deux sauts devront être changés ensemble.
+
+**Point essentiel pour Superpowers :** un `appendSystemPrompt` explicite remplace la découverte du fichier au lieu de s’y ajouter. L’appelant doit donc fournir lui-même le **bootstrap + mapping Prime + prompt de l’agent**. Pour une intégration home-manager, le plus sûr est de générer ce contenu combiné lors de la conversion, plutôt que de supposer que l’agent retrouvera toujours le prompt effectif de son parent. Le hook Pi n’est de toute façon pas exécuté.
+
+### Fichiers à modifier pour ce patch minimal
+
+| Fichier | Modification proposée |
+|---|---|
+| `prime-agent-runtime/src/rlm/__init__.py` | Ajouter `system_prompt` et `append_system_prompt` à `spawn()`, `_spawn()` et `_RLMNamespace.spawn` ; les sérialiser en `systemPrompt` et `appendSystemPrompt`, en omettant seulement `None`. |
+| même fichier | Ajouter les deux clés à `_SPAWN_MANY_KWARGS` et à `_validate_spawn_spec`, pour que `spawn_many` les accepte et les valide avant tout lancement. |
+| `crates/pa-core/src/session_engine/rlm_host.rs` | Ajouter deux `Option<String>` à `RlmSpawnRequest`, les autoriser dans `spawn_request_from_payload`, valider les types, les transmettre et refuser les overrides avec `kind="decision"`. |
+| `crates/pa-daemon/src/rlm_children/host.rs` | Passer les deux options de la requête à `create_child`. |
+| `crates/pa-daemon/src/rlm_children/lifecycle.rs` | Écrire `systemPrompt` dans la config `Create` et convertir `append_system_prompt` en `appendSystemPrompt: [valeur]`, y compris pour une chaîne vide. |
+| `crates/pa-cli/src/print_rlm.rs`, `print_runtime.rs` et `print_runtime/faux.rs` | Propager les overrides via `ChildEngineOverrides` et le `SessionEngineConfig` headless, y compris dans la variante faux, **sans muter le `recipe` Arc partagé**. |
+| `crates/pa-core/src/prompts/layers/core.md` et tests | Documenter la signature et mettre à jour les littéraux `RlmSpawnRequest` ainsi que les tests Python/Rust. |
+
+Pour ce patch minimal, **aucun changement n’est nécessaire** dans `worker/create.rs`, `agent_engine/config.rs`, `agent_engine/lifecycle.rs`, `resources/mod.rs` ou `prompts/system_prompt.rs` : les réglages y sont déjà consommés. `supervisor/worker_lifecycle.rs` contient déjà `systemPrompt` et `appendSystemPrompt` dans les clés durables rejouées après un redémarrage.
+
+`rlm.create_session()` peut recevoir les mêmes options dans un second patch pour garder une API cohérente, mais il ne faut pas l’inclure dans le patch minimal destiné aux sous-agents.
+
+### Option additive en seconde étape
+
+Si la composition manuelle du bootstrap devient trop fragile, on pourra ajouter un nouveau réglage `additionalAppendSystemPrompt`, distinct de l’existant. Il faudrait alors le traverser jusqu’à `CreateSessionResources`, `SessionEngineConfig` et `ResourceLoaderOptions`, puis l’ajouter **après** la découverte dans `resources/mod.rs`. Il faudrait aussi l’ajouter à la persistance du worker et au chemin headless.
+
+Cette option préserverait automatiquement le bootstrap avant d’ajouter le prompt de l’enfant. Elle est plus invasive ; **je ne la mettrais pas dans le premier patch**.
+
+### Coût mécanique et compatibilité
+
+Ce n’est pas un patch d’une ligne. La réception daemon existe déjà, mais il faut traverser le wrapper Python, la requête Rust, la création de session et le chemin headless. On compte **43 occurrences de `RlmSpawnRequest {` dans 15 fichiers**, entre définition, constructions de production et tests ; les littéraux concernés devront recevoir explicitement les nouvelles valeurs `None`.
+
+Les nouveaux kwargs doivent être refusés clairement par un ancien host plutôt que ignorés silencieusement. Le runtime Python et le daemon patchés doivent être déployés ensemble. Home-manager peut porter le patch et reconstruire le paquet, mais ne peut pas fournir cette sémantique avec la seule configuration actuelle.
+
+### Tests nécessaires avant de l’utiliser pour Superpowers
+
+1. **Tests Python** dans `prime-agent-runtime/test` : forwarding camelCase, omission de `None`, transmission de `""`, types invalides et acceptation par `spawn_many`.
+2. **Tests du parser Rust** : nouvelles clés acceptées, comportement inchangé sans elles, types invalides refusés et overrides refusés avec `kind="decision"`.
+3. **Test daemon e2e à `cwd` identique** : le projet contient `BOOTSTRAP_MARKER` dans `APPEND_SYSTEM.md`. Un enfant sans option doit le recevoir. Un enfant avec `append_system_prompt="ROLE_MARKER"` doit recevoir le rôle et **ne plus recevoir le bootstrap découvert**, conformément à la sémantique existante.
+4. **Test du cas Superpowers** : passer `BOOTSTRAP_MARKER + MAPPING_PRIME_MARKER + ROLE_A_MARKER` à un enfant et `BOOTSTRAP_MARKER + MAPPING_PRIME_MARKER + ROLE_B_MARKER` à un second. Chacun doit recevoir le bootstrap, le mapping Prime et son seul rôle ; le parent ne doit recevoir aucun des deux rôles.
+5. Vérifier que le message initial reste `[task from parent]`, que `systemPrompt` remplace bien les couches statiques tout en gardant la queue dynamique, et que les réglages survivent au rejeu du worker.
+6. Répéter les tests d’isolation en mode headless et avec `spawn_many`, y compris un e2e inline faux avec `{"systemPrompt":true}`, sans muter le `recipe` Arc partagé.
+7. Terminer par une boucle SDD réelle avec un implementer et un reviewer ayant des prompts combinés différents dans le même projet.
+
+Commandes de validation à exécuter dans l’environnement natif des sources, pas dans le kernel prime-agent :
+
+```bash
+cargo test -p pa-core
+cargo test -p pa-daemon
+cargo test -p pa-cli
+cd prime-agent-runtime
+uv run python -m unittest discover -s test
+```
+
+### Limites de cette proposition
+
+Le patch est **proposé, non implémenté et non testé** à la date de ce rapport. Il ne personnalise pas les fichiers `AGENTS.md`/`CLAUDE.md` du `# Project Context`, qui restent découverts depuis le `cwd`. Si un plugin doit aussi recevoir un contexte projet différent, il faut soit l’inclure dans le prompt combiné, soit ajouter un override explicite des context files. Le mapping des alias de modèles `opus`/`sonnet`/`haiku`/`inherit` reste un chantier séparé.
+
+## Annexe — preuves de session temporaires
+
+Les rapports de travail détaillés produits pendant l’audit sont disponibles dans l’environnement de session :
+
+- `/tmp/superpowers-dependency-audit.md` ;
+- `/tmp/prime-superpowers-tool-mapping.md` ;
+- `/tmp/superpowers-root-evidence.md` ;
+- `/tmp/superpowers-prime-smoke-result.json` ;
+- `/tmp/superpowers-completed-resume-probe.json` ;
+- `/tmp/prime-subagent-effort-probe.json`.
+
+Ces fichiers sont temporaires ; les conclusions nécessaires au portage sont consignées dans le présent document.
