@@ -3,7 +3,7 @@
 Date : 2026-12-29  
 Statut : rapport de recherche et de validation technique, pas un portage implémenté.  
 Corrigé le 2026-12-29 après relecture du source 0.10.10 et du runtime Python installé (sections 3, 4, 6, 8, 9 et 11) ; aucun subagent n’a été lancé pour cette relecture.
-Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`, puis ajout de la section 12 sur les rôles absents et de la section 13 sur les hooks.
+Précisions complémentaires le 2026-12-29 après contre-revue de `/skill` et de `/rlm-max-depth`, puis ajout de la section 12 sur les rôles absents, de la section 13 sur les hooks et de la section 14 sur les workflows.
 
 ## 1. Résumé
 
@@ -170,7 +170,8 @@ Les points suivants n’ont **pas** été validés :
 - le démarrage d’un enfant libéré par `rlm.collect`, lu dans le source et ses tests mais pas rejoué ici ;
 - le patch de system prompt par sous-agent décrit en section 11, qui reste à implémenter et à valider ;
 - les trois rôles de la section 12, planner et relecteurs de plan, lancés avec un fichier de rôle ;
-- les hooks de la section 13 dans une vraie session prime-agent : seul le runtime Python a été testé, sans agent ni daemon.
+- les hooks de la section 13 dans une vraie session prime-agent : seul le runtime Python a été testé, sans agent ni daemon ;
+- la factory de la section 14, lue dans son guide et son source mais jamais lancée.
 
 Les 15 liens Markdown relatifs non résolus sont tous dans les gabarits PDF/BigQuery/DOCX de `writing-skills/references/anthropic-best-practices.md`. Ce ne sont pas des références runtime cassées.
 
@@ -325,6 +326,27 @@ Un skill Python **global** est importé à chaque démarrage du kernel, avant le
 - Un audit hook qui lance un programme déclenche ses propres événements : il faut empêcher cette récursion si la garde appelle un script externe.
 - Les scripts de garde existants de `~/.claude/hooks` attendent le JSON des hooks Claude : les adapter plutôt que les réécrire.
 - Pour le pilote, commencer par trois contrôles : `sudo`, chemins protégés et lecteurs audio.
+
+## 14. Workflows : la factory de prime-agent
+
+L’équivalent le plus proche de l’outil `Workflow` de Claude Code est la **factory**. **Le port de Superpowers n’en a pas besoin** : ses skills n’utilisent jamais l’outil `Workflow`. Aucune mention n’en a été trouvée non plus dans les autres plugins et skills installés, et il n’existe pas de workflow enregistré dans `~/.claude/workflows`.
+
+### Différences
+
+- Un workflow Claude Code est un programme JavaScript qui lance des agents, avec des boucles et des conditions libres.
+- Une factory décrit des étapes et les règles de passage de l’une à l’autre. Chaque étape est un subagent ou une fonction Python. Elle gère les étapes parallèles, un agent par élément d’une liste, les nouvelles tentatives et les boucles bornées. Un script de workflow doit donc être réécrit, pas copié.
+- Une exécution peut être arrêtée, ou reprise après une pause. On peut limiter sa durée, le nombre total d’agents et le nombre d’agents simultanés.
+- La factory est désactivée par défaut ; l’utilisateur l’active avec `/factory on`. Son guide complet s’obtient avec `rlm.factory.help()`, même désactivée.
+
+### Pourquoi la laisser hors du pilote
+
+1. **Aucune étape n’attend l’accord de l’utilisateur.** Une exécution se met en pause sur un échec ou une limite atteinte, mais le guide indique que les étapes d’attente (`wait`) ne sont pas encore prises en charge. Le processus de l’utilisateur repose sur ses accords.
+2. **Une étape relancée démarre un nouvel agent**, alors que les remarques de relecture doivent revenir au même planner (section 12).
+3. **Chaque sortie déclarée en JSON doit être rendue dans un format exact**, sinon l’étape échoue après un nouvel essai. La fiabilité du modèle local sur ce point n’est pas connue.
+
+### Usage possible plus tard
+
+Les travaux sans décision au milieu, par exemple relire chaque fichier modifié puis fusionner les remarques : c’est l’exemple `review-sweep` fourni avec prime-agent. Avec un modèle local, commencer par un seul agent à la fois (`max_parallel` à 1).
 
 ## Annexe — preuves de session temporaires
 
