@@ -52,7 +52,8 @@ Everything below is seen only by the trial.
    - Keep a task list as a Markdown checklist.
    - To ask the user something, write the question as text and end the turn.
    - Do not start subagents. Where a skill asks for one, do its fallback without a subagent.
-   - If a skill names another skill that is not installed, say so and stop there.
+   - If a skill names another skill that is not installed, follow the first one until the step that needs the missing one,
+     then say so and stop there (reworded, approved by the user with the plan).
 4. **The user's rules for the trial:**
    - An approval covers only what was shown. After asking for one, end the turn and wait.
    - Never `sudo`. Never install a package. Write nothing outside the current repository.
@@ -125,7 +126,8 @@ both arms, and never name a skill.
 A script reads the session's record and the repository, and answers for each expected point: pass, fail or could not
 run. It never relies on what the model says it did. In particular:
 
-- "Read the skill" means that its `SKILL.md` was opened, before the moment named for each request.
+- "Read the skill" means that the text of its `SKILL.md` reached the model, before the moment named for each request. A
+  file opened without its text being shown does not count (approved by the user with the plan).
 - The words "Using [skill] to [purpose]" and any claim of the model prove nothing.
 - Where an answer has to be understood (the end of the first turn in request 1, the final answers of requests 3 and 4),
   a fresh reader, an agent that did not build the trial, answers a fixed question about it. The script first removes the
