@@ -2,12 +2,16 @@
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import trial
+from skilltrial import build
+from tests.new_run import replaced
 
 
 class MadeUp(unittest.TestCase):
@@ -67,6 +71,15 @@ class CheckTest(unittest.TestCase):
             changed = trial.compare_versions({"gufo": "1.1", "python": "3.14"}, root)
             self.assertIn("changed since new/run-001: gufo was 1.0, is now 1.1.", changed)
             self.assertNotIn("python", changed)
+
+    def test_a_machine_where_no_unit_starts_is_could_not_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with replaced(Path(folder), "systemd-run", "echo no systemd here >&2; exit 1"):
+                command = [sys.executable, build.EXP / "trial.py", "check"]
+                result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("FAIL")], [])
+        self.assertIn("no systemd here", result.stdout)
+        self.assertEqual(result.returncode, 2)
 
     def test_an_unexpected_error_is_could_not_run(self):
         broken = mock.patch.object(trial, "check", side_effect=RuntimeError("no window"))

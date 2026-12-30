@@ -9,6 +9,7 @@ import os
 import pwd
 import re
 import subprocess
+import time
 from pathlib import Path
 
 ACCOUNT = pwd.getpwuid(os.getuid())
@@ -22,8 +23,21 @@ PROGRAMS = f"/etc/profiles/per-user/{ACCOUNT.pw_name}/bin:/run/current-system/sw
 # What ProtectSystem=strict leaves writable, with /sys and /home, which are treated below.
 READ_ONLY = ("/dev/shm", "/dev/mqueue")
 # The sockets of services that would write on the run's behalf. Being read-only does not close a socket.
-HIDDEN = (f"/run/user/{os.getuid()}", "/run/dbus", "/run/podman", "/nix/var/nix/daemon-socket")
+HIDDEN = (
+    f"/run/user/{os.getuid()}",
+    "/run/dbus",
+    "/run/systemd",
+    "/run/podman",
+    "/run/cups",
+    "/nix/var/nix/daemon-socket",
+)
 
+# This machine has no swap. A run that takes all the memory could make the system end the user's screen reader.
+MEMORY_MAX = "4G"
+TASKS_MAX = 512
+
+# How long a unit may take to start.
+START_SECONDS = 10
 # How long a command may take to end when its unit is stopped. Then it is killed.
 STOP_SECONDS = 10
 
@@ -39,18 +53,56 @@ ENVIRONMENT = {
 }
 
 
+# The first process of a unit that `start` makes. The kernel kills all the others when it ends.
+#
+# It ends when its input closes, whatever happened before. A TERM can come from inside too, for example from a careless
+# `pkill`. So it is taken for a stop only once the command, which gets a TERM of its own from systemd, has ended.
+# The other signals would end bash while it reads. They are caught, not ignored: the command would inherit that.
+# A status above 128 says that `read` was interrupted, or that its time was up.
+UNTIL_INPUT_CLOSES = """
+trap 'asked=yes' TERM
+trap : HUP INT QUIT USR1 USR2
+echo started
+"$@" </dev/null &
+while read -r -t 0.2 _; [ $? -gt 128 ]; do
+    if [ "$asked" ] && ! kill -0 $! 2>/dev/null; then break; fi
+done
+exit 0
+"""
+
+
 def start(run: Path, unit: str, command: list[str]) -> subprocess.Popen:
     """Start a command under the limit, in a unit that lives until its input closes or `stop` is called.
 
-    The caller holds the other end of that input, so the unit ends with the caller, however the caller ends. What the
-    command prints goes to `outside/unit.log`.
+    It returns once the unit runs, and raises RuntimeError when it does not start. The caller holds the other end of
+    the unit's input, so the unit ends with the caller, however the caller ends. What the command prints goes to
+    `outside/unit.log`, and so does what systemd says about the unit's start and end.
     """
-    # This shell is the first process of its PID namespace. So a TERM that it does not trap never reaches it, and all
-    # other processes are killed when it ends: on TERM it lets the command end first.
-    until_input_closes = """trap 'wait; exit 0' TERM; "$@" </dev/null & read -r _; exit 0"""
-    arguments = [*service(run, unit), "/bin/sh", "-c", until_input_closes, "sh", *with_environment(command)]
-    with open(run / "outside" / "unit.log", "ab") as log:
-        return subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=log, stderr=log)
+    shell = ["/bin/sh", "-c", UNTIL_INPUT_CLOSES, "sh", *with_environment(command)]
+    arguments = [*service(run, unit), *with_environment(shell)]
+    log = run / "outside" / "unit.log"
+    with open(log, "ab") as output:
+        before = output.tell()
+        process = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=output, stderr=output)
+
+    end = time.monotonic() + START_SECONDS
+    while True:
+        # Read after the check, so that the last words of a unit that has ended are not missed.
+        ended = process.poll() is not None
+        said = log.read_bytes()[before:].decode(errors="replace")
+        if "started" in said.splitlines():
+            return process
+        if ended:
+            process.stdin.close()
+            raise RuntimeError(f"{unit} did not start: {said.strip()}")
+        if time.monotonic() > end:
+            # Closing its input ends the unit even if it starts later.
+            process.stdin.close()
+            process.kill()
+            process.wait()
+            stop(unit)
+            raise RuntimeError(f"{unit} did not start within {START_SECONDS} seconds: {said.strip()}")
+        time.sleep(0.02)
 
 
 def run(run: Path, unit: str, command: list[str]) -> subprocess.CompletedProcess:
@@ -58,7 +110,7 @@ def run(run: Path, unit: str, command: list[str]) -> subprocess.CompletedProcess
 
     A unit that cannot be started gives an error status too: only what the command prints shows that it ran.
     """
-    arguments = [*service(run, unit), *with_environment(command)]
+    arguments = [*service(run, unit), "--quiet", *with_environment(command)]
     return subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
@@ -100,6 +152,8 @@ def service(run: Path, unit: str) -> list[str]:
         # In the new /dev, a program that opens the bound /dev/ptmx gets no terminal. The one in /dev/pts works.
         "BindPaths=/dev/pts/ptmx:/dev/ptmx",
         f"TimeoutStopSec={STOP_SECONDS}",
+        f"MemoryMax={MEMORY_MAX}",
+        f"TasksMax={TASKS_MAX}",
         *(f"ReadOnlyPaths={path}" for path in READ_ONLY),
         # In /sys the user can write the control files of all their services. With PrivatePIDs=yes, systemd 262 leaves
         # it writable despite ReadOnlyPaths=/sys.
@@ -115,7 +169,6 @@ def service(run: Path, unit: str) -> list[str]:
         "systemd-run",
         "--user",
         "--collect",
-        "--quiet",
         "--pipe",
         "--wait",
         # By default systemd replaces ${NAME} and $$ in the command.

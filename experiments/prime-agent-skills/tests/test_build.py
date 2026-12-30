@@ -114,7 +114,9 @@ class MakeRunTest(RunTestCase):
     def test_switches_are_off(self):
         run = self.make_run("run")
         status = limit.run(run, f"prime-agent-trial-test-{uuid.uuid4().hex}", ["prime-agent", "telemetry", "status"])
-        self.assertIn("Telemetry is off", status.stdout, status.stderr)
+        if not status.stdout:
+            raise RuntimeError(f"nothing ran under the limit: {status.stderr}")
+        self.assertIn("Telemetry is off", status.stdout)
         # PI_OFFLINE, set by the limit, gives that answer whatever the settings say.
         settings = json.loads((run / "inside" / "cfg" / "settings.json").read_text())
         for name in ("telemetry", "agentTraces", "factory"):

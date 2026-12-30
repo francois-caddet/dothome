@@ -1,9 +1,11 @@
-"""What several test files need: new run folders, and the processes of a unit."""
+"""What several test files need: new run folders, the processes of a unit, and programs replaced by a script."""
 
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from skilltrial import build, limit
 
@@ -36,6 +38,14 @@ def processes_of(unit: str) -> set[int]:
         return set()
     lists = Path(f"/sys/fs/cgroup{group}").rglob("cgroup.procs")
     return {int(pid) for file in lists for pid in file.read_text().split()}
+
+
+def replaced(folder: Path, program: str, script: str):
+    """Put a shell script in the place of a program of the same name, for the time of a `with`."""
+    bin = Path(tempfile.mkdtemp(dir=folder))
+    (bin / program).write_text(f"#!/bin/sh\n{script}\n")
+    (bin / program).chmod(0o755)
+    return mock.patch.dict(os.environ, PATH=f"{bin}:{os.environ['PATH']}")
 
 
 def alive(pids: set[int]) -> set[int]:
