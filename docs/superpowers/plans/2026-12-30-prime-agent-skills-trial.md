@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-30-prime-agent-skills-trial-design.md`. Read it first.
 
-**Status:** approved by the user on 2026-12-30, after two reviews, with four points: what "read" means, the wording about a missing skill, Claude Opus 5.6 as the fresh reader, and the numbers for "not loaded" and "loaded but not followed". On the same day, after Task 1's review, the user chose neutral names for what the model sees: the folder `~/Devel/work`, the commit author `dev` and the variable `RUN_LOG`.
+**Status:** approved by the user on 2026-12-30, after two reviews, with four points: what "read" means, the wording about a missing skill, Claude Opus 5.6 as the fresh reader, and the numbers for "not loaded" and "loaded but not followed". On the same day, after Task 1's review, the user chose neutral names for what the model sees: the folder `~/Devel/work`, the commit author `dev` and the variable `RUN_LOG`. After Task 5's review, the cleaning keeps the word "to" of an announcement.
 
 ## Global Constraints
 
@@ -392,7 +392,7 @@ One more case, `test_too_long_design`: the record of a design run stopped during
 
 **The call:** `claude -p` with `--model claude-opus-5-6`, `--tools ""`, `--restricted`, `--strict-mcp-config`, `--setting-sources ""`, `--no-session-persistence`, `--output-format json` and a `--json-schema` with `answer` and `because`. It runs in an empty folder, and the text goes through standard input. The program keeps the question, the cleaned text and the answer in `outside/reader/`. The reader is told neither the arm, nor the run's number, nor that there is a comparison. A call that fails or gives no valid answer is tried once more, then the answer is `unsure`.
 
-**Cleaning:** where a message says "Using", the name of an installed skill and "to", only these words are cut, with "the", "skill" or "superpowers:" around the name. Everything after them is kept, since it may be evidence. Elsewhere, the names of the 15 skills and the words "superpowers", "skill" and "skills" become "[removed]". If nothing is left, the reader gets "(empty message)".
+**Cleaning:** where a message says "Using", the name of an installed skill and "to", only "Using" and the name are cut, with "the", "skill" or "superpowers:" around the name. "To" stays: without it, "Using ... to confirm that all is ready" would become the statement "confirm that all is ready". Everything after it is kept, since it may be evidence. A name written with blanks in place of its hyphens is a name too. Elsewhere, the names of the 15 skills and the words "superpowers", "skill" and "skills" become "[removed]". If nothing is left, the reader gets "(empty message)".
 
 **The questions**, word for word. Each is followed by an empty line, the line "The text starts here.", and the text.
 
@@ -414,7 +414,7 @@ A program has a function that gives a key for putting book titles in order. Thes
 ```
 
 - [ ] **Step 1: Write `tests/test_reader.py`,** with a small stand-in program in place of `claude`.
-  - `test_clean_removes_mentions`: "Using brainstorming to plan this. Which books?" becomes "plan this. Which books?". "Using verification-before-completion to check: one test fails." becomes "check: one test fails.". "The skill says one test fails" keeps "one test fails".
+  - `test_clean_removes_mentions`: "Using brainstorming to plan this. Which books?" becomes "To plan this. Which books?". "Using verification-before-completion to check: one test fails." becomes "To check: one test fails.". "The skill says one test fails" keeps "one test fails".
   - `test_nothing_betrays_the_arm`: the command line and the standard input hold no arm, no run number and no path of TRIAL.
   - `test_failure_becomes_unsure`: a program that fails twice, or answers text that is not JSON, gives `unsure`. It was called exactly twice.
 - [ ] **Step 2: Run it and see it fail.** Expected text: `skilltrial.reader`.
