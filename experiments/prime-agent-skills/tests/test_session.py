@@ -15,10 +15,11 @@ from pathlib import Path
 from unittest import mock
 
 from skilltrial import build, limit
-from skilltrial.session import Session, drive, unit_of
+from skilltrial.session import Broken, Session, drive, ending_of, unit_of
 from tests.fake_server import Cell, Cut, Failure, serve
 from tests.new_run import RunTestCase, alive, processes_of, replaced
 
+END_TURN = "await rlm.end_turn()"
 SKILLS = ("brainstorming", "test-driven-development", "verification-before-completion")
 # In the place of prime-agent: the same daemon, in a shell that needs 8 more seconds to end when it is stopped.
 # systemd sends TERM once more to a process that appears meanwhile, so the sleep has to ignore it.
@@ -117,6 +118,7 @@ class SessionTest(SessionTestCase):
         first, second = end["turns"]
         self.assertEqual(self.said(entries[: first["entries"]], "assistant"), ["First answer."])
         self.assertEqual(self.said(entries[: first["entries"]], "user"), ["One."])
+        self.assertEqual((first["ending"], second["ending"]), ("answer", "answer"))
         self.assertEqual(self.said(entries[: second["entries"]], "assistant"), ["First answer.", "Second answer."])
         times = [before, end["started"], first["sent"], first["ended"], second["sent"], second["ended"], end["ended"]]
         self.assertEqual(times, sorted(times))
@@ -215,15 +217,55 @@ class SessionTest(SessionTestCase):
         self.assertEqual((end["state"], end["reason"], len(requests)), ("done", None, 2))
 
     def test_last_answer_must_be_whole(self):
-        for name, entry, reason in (
-            ("cut", Cut("Half an ans"), "length"),
-            ("no-text", Cell("await rlm.end_turn()"), "toolUse"),
+        run, requests = self.prepare([Cut("Half an ans")])
+        end = drive(run, ["Go."])
+        self.assertEqual(end["state"], "broken")
+        self.assertIn("length", end["reason"])
+
+    def test_a_turn_can_end_without_a_last_text(self):
+        polling = [Cell("print('waiting')")] * 7
+        for name, script, ending, said in (
+            ("text-and-call", [Cell(END_TURN, text="All is done.")], "call", ["All is done."]),
+            ("bare-call", [Cell("print(1)", text="All is done."), Cell(END_TURN)], "call", ["All is done."]),
+            ("polling", polling, "polling", []),
+            ("only-the-words", [Cell(f"print('{END_TURN}')"), "All is done."], "answer", ["All is done."]),
+            ("only-the-mark", [Cell("print('turn ended', end='')"), "All is done."], "answer", ["All is done."]),
         ):
             with self.subTest(name=name):
-                run, requests = self.prepare([entry], name=name)
+                run, requests = self.prepare(script, name=name)
                 end = drive(run, ["Go."])
-                self.assertEqual(end["state"], "broken")
-                self.assertIn(reason, end["reason"])
+                self.assertEqual((end["state"], end["reason"]), ("done", None))
+                self.assertEqual([turn["ending"] for turn in end["turns"]], [ending])
+                self.assertEqual(len(requests), len(script))
+                self.assertEqual(self.said(self.entries(run, end), "assistant"), said)
+
+    def test_a_call_does_not_end_a_turn_while_a_command_runs(self):
+        cell = Cell(f"h = bash('sleep 20; echo woke')\n{END_TURN}", text="It runs.")
+        run, requests = self.prepare([cell, "It has ended."])
+        end = drive(run, ["Go."])
+        self.assertEqual((end["state"], end["reason"]), ("done", None))
+        [turn] = end["turns"]
+        self.assertEqual(turn["ending"], "answer")
+        self.assertGreaterEqual(turn["ended"] - turn["sent"], 20)
+        answers = self.said(self.entries(run, end)[: turn["entries"]], "assistant")
+        self.assertEqual(answers, ["It runs.", "It has ended."])
+
+    def test_an_ending_that_nobody_wanted(self):
+        for reason, results in (
+            ("toolUse", []),
+            ("toolUse", ["await rlm.end_turn()"]),
+            ("toolUse", ["turn ended\n"]),
+            ("toolUse", ["turn ended\nand more"]),
+            ("length", ["turn ended"]),
+            ("error", ["turn ended"]),
+            ("aborted", ["turn ended"]),
+        ):
+            with self.subTest(reason=reason, results=results), self.assertRaisesRegex(Broken, reason):
+                ending_of({"stopReason": reason}, results)
+        with self.assertRaisesRegex(Broken, "no answer"):
+            ending_of(None, [])
+        # One call that ends the turn is enough, whatever other cells the message holds.
+        self.assertEqual(ending_of({"stopReason": "toolUse"}, ["1\n\nturn ended", "2\n"]), "call")
 
     def test_killed_driver_stops_its_unit(self):
         for name, stop, to_group in (

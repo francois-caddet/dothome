@@ -26,6 +26,11 @@ CLOSE_SECONDS = 15
 # Between two questions about the commands that still run.
 POLL_SECONDS = 2
 
+# prime-agent adds one of these lines to the result of a cell after which it ends the turn: crates/pa-core/src/tools/
+# ipython.rs. The flag `terminate` that goes with it is neither sent nor recorded.
+ENDED_BY_CALL = "turn ended"
+ENDED_FOR_POLLING = "[harness notice] Ended turn automatically after "
+
 
 class Broken(Exception):
     """This session says nothing about the model. The message gives the reason."""
@@ -98,6 +103,26 @@ def drive(run: Path, messages: list[str], limit_s: float = LIMIT_SECONDS) -> dic
     return end
 
 
+def ending_of(answer: dict | None, results: list[str]) -> str:
+    """Return how a turn ended, from the model's last message and the results of the cells in it.
+
+    `answer`: with a text. `call`: the model called `rlm.end_turn()`. `polling`: prime-agent ended the turn, because the
+    model asked again and again whether something had ended. Raise Broken when nobody wanted this end.
+    """
+    if answer is None:
+        raise Broken("the model gave no answer")
+    if answer["stopReason"] == "stop":
+        return "answer"
+    if answer["stopReason"] == "toolUse":
+        for result in results:
+            last_line = result.rpartition("\n")[2]
+            if last_line == ENDED_BY_CALL:
+                return "call"
+            if last_line.startswith(ENDED_FOR_POLLING):
+                return "polling"
+    raise Broken(f"the last answer ended with {answer['stopReason']}, and not on purpose")
+
+
 def result_of_unit(log: Path) -> str | None:
     """Return systemd's word for how a unit ended, such as `oom-kill`, or None when it says nothing unusual."""
     if not log.exists():
@@ -120,6 +145,7 @@ class Session:
         self.id: str | None = None
         self.file: str | None = None
         self.last_answer: dict | None = None
+        self.last_results: list[str] = []
         self.turn = 0
         self.copied = 0
         self.started: float | None = None
@@ -196,8 +222,9 @@ class Session:
             sent = time.time()
             self.ask("prompt_and_wait", until, message=message)
             self.wait_for_quiet(until)
-            self.check_answer()
-            self.turns.append({"sent": sent, "ended": time.time(), "entries": self.count_entries()})
+            ending = ending_of(self.last_answer, self.last_results)
+            entries = self.count_entries()
+            self.turns.append({"sent": sent, "ended": time.time(), "ending": ending, "entries": entries})
             self.copy("turn")
 
     def wait_for_quiet(self, until: float) -> None:
@@ -223,12 +250,6 @@ class Session:
                 return False
             raise
         return any(activity["status"] == "running" for activity in activities)
-
-    def check_answer(self) -> None:
-        if self.last_answer is None:
-            raise Broken("the model gave no answer")
-        if self.last_answer["stopReason"] != "stop":
-            raise Broken(f"the last answer ended with {self.last_answer['stopReason']}, not with stop")
 
     def count_entries(self) -> int:
         try:
@@ -327,9 +348,10 @@ class Session:
         if frame["type"] == "session_event" and frame["activeSessionId"] == self.id:
             event = frame["event"]
             if event["type"] == "tool_execution_end":
+                self.last_results += [part["text"] for part in event["result"]["content"][:1] if part["type"] == "text"]
                 self.copy("cell", event["toolCallId"])
             elif event["type"] == "message_end" and event["message"]["role"] == "assistant":
-                self.last_answer = event["message"]
+                self.last_answer, self.last_results = event["message"], []
         return frame
 
     def copy(self, kind: str, tool_call: str | None = None) -> None:

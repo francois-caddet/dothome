@@ -8,7 +8,12 @@ TOKENS = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}
 
 
 class Cell(str):
-    """An answer that calls prime-agent's one tool with this code."""
+    """An answer that calls prime-agent's one tool with this code, after a text if one is given."""
+
+    def __new__(cls, code: str, text: str = ""):
+        cell = super().__new__(cls, code)
+        cell.text = text
+        return cell
 
 
 class Cut(str):
@@ -61,7 +66,8 @@ def stream(entry: str, number: int, model: str) -> bytes:
     delta, reason = {"content": entry}, "length" if isinstance(entry, Cut) else "stop"
     if isinstance(entry, Cell):
         function = {"name": "python_repl", "arguments": json.dumps({"code": entry})}
-        delta = {"tool_calls": [{"index": 0, "id": f"call/{number}", "type": "function", "function": function}]}
+        call = {"index": 0, "id": f"call/{number}", "type": "function", "function": function}
+        delta = {"content": entry.text or None, "tool_calls": [call]}
         reason = "tool_calls"
     chunks = [
         {"choices": [{"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None}]},
