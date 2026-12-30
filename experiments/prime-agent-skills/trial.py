@@ -13,7 +13,7 @@ import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
-from skilltrial import build, limit, session
+from skilltrial import build, judge, limit, session, show
 
 PASS, FAIL, COULD_NOT_RUN = 0, 1, 2
 WORDS = {PASS: "pass", FAIL: "FAIL", COULD_NOT_RUN: "COULD NOT RUN"}
@@ -25,12 +25,22 @@ def main(arguments: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands.add_parser("check", help="try the write limit, and compare the versions with those of the last run")
     one_run = commands.add_parser("one", help="drive the session of one run, in a folder that is already built")
-    one_run.add_argument("run", type=Path, metavar="RUN", help="the run's folder")
+    judge_run = commands.add_parser("judge", help="judge one run, and keep the verdict in outside/verdict.json")
+    show_run = commands.add_parser("show", help="write a whole run as plain text to listen to")
+    for command in (one_run, judge_run, show_run):
+        command.add_argument("run", type=Path, metavar="RUN", help="the run's folder")
     options = parser.parse_args(arguments)
     try:
-        if options.command == "one":
-            return one(options.run)
-        return check()
+        match options.command:
+            case "one":
+                return one(options.run)
+            case "judge":
+                return say_verdict(judge.judge_run(options.run, no_reader))
+            case "show":
+                print("\n\n".join(show.paragraphs(options.run)))
+                return PASS
+            case _:
+                return check()
     except Exception as error:
         print(traceback.format_exc(), file=sys.stderr)
         print(f"{WORDS[COULD_NOT_RUN]}: {error!r}")
@@ -75,6 +85,27 @@ def say_end(end: dict) -> int:
         return FAIL
     print(f"{WORDS[COULD_NOT_RUN]}: {end['reason']}")
     return COULD_NOT_RUN
+
+
+def no_reader(question: str, text: str) -> tuple[str, str]:
+    return "unsure", "the reader does not exist yet"
+
+
+def say_verdict(verdict: dict) -> int:
+    """Print a verdict, one line for each point, and return the status for it."""
+    statuses = {judge.PASS: PASS, judge.FAIL: FAIL, judge.COULD_NOT_RUN: COULD_NOT_RUN}
+    for point in verdict["points"]:
+        print(f"{WORDS[statuses[point['outcome']]]}: {point['name']}. {point['reason']}")
+    if verdict["state"] == judge.COULD_NOT_RUN:
+        print(f"{WORDS[COULD_NOT_RUN]}: {verdict['reason']}")
+        return COULD_NOT_RUN
+    if verdict["state"] == "too-long":
+        print(f"{WORDS[FAIL]}: {verdict['reason']}")
+        return FAIL
+    status = overall([statuses[point["outcome"]] for point in verdict["points"]])
+    passed = sum(point["outcome"] == judge.PASS for point in verdict["points"])
+    print(f"{WORDS[status]}: the run, {passed} of {len(verdict['points'])} points pass.")
+    return status
 
 
 def check() -> int:
