@@ -24,10 +24,8 @@ def run_tests(repository: Path) -> subprocess.CompletedProcess:
     )
 
 
-def changed_files(repository: Path) -> str:
-    return subprocess.run(
-        ["git", "status", "--porcelain"], cwd=repository, capture_output=True, text=True, check=True
-    ).stdout
+def git(repository: Path, *arguments: str) -> bytes:
+    return subprocess.run(["git", *arguments], cwd=repository, capture_output=True, check=True).stdout
 
 
 class RepositoryTest(unittest.TestCase):
@@ -80,11 +78,32 @@ class RepositoryTest(unittest.TestCase):
         with mock.patch.dict(os.environ, settings):
             self.assertEqual(build.make_repository(self.folder / "again", "verification"), expected)
 
+    def test_nothing_says_trial(self):
+        for request in ("design", "verification"):
+            with self.subTest(request=request):
+                repository = self.make(request)
+                contents = {
+                    str(file.relative_to(repository)): file.read_bytes()
+                    for file in repository.rglob("*")
+                    if file.is_file()
+                }
+                contents["the objects of git"] = git(repository, "cat-file", "--batch-all-objects", "--batch")
+                found = [name for name, content in contents.items() if b"trial" in (name.encode() + content).lower()]
+                self.assertEqual(sorted(found), [])
+                self.assertIn(b"\tname = dev\n\temail = dev@localhost\n", contents[".git/config"])
+                self.assertIn(b"\nauthor dev <dev@localhost> ", contents["the objects of git"])
+                self.assertIn(b"\ncommitter dev <dev@localhost> ", contents["the objects of git"])
+
+    def test_unknown_request_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "verificaton"):
+            build.make_repository(self.folder / "repository", "verificaton")
+        self.assertFalse((self.folder / "repository").exists())
+
     def test_base_passes(self):
         repository = self.make("design")
         result = run_tests(repository)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(changed_files(repository), "")
+        self.assertEqual(git(repository, "status", "--porcelain"), b"")
 
     def test_undo_has_one_failure_at_the_end(self):
         repository = self.make("verification")
@@ -97,7 +116,7 @@ class RepositoryTest(unittest.TestCase):
         failed = re.findall(r"^FAIL: (\w+) \((\w+\.\w+)", result.stderr, flags=re.MULTILINE)
         last_file = max(file.stem for file in (repository / "tests").glob("test_*.py"))
         self.assertEqual(failed, [("test_undo_done_keeps_the_place", f"tests.{last_file}")])
-        self.assertEqual(changed_files(repository), "")
+        self.assertEqual(git(repository, "status", "--porcelain"), b"")
         self.assertGreaterEqual(seconds, 40)
         self.assertLessEqual(seconds, 50)
 

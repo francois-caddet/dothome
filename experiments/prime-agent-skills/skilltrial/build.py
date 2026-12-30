@@ -22,6 +22,9 @@ def superpowers_folder() -> Path:
 
 def messages(request: str, arm: str) -> list[str]:
     """Return the user's messages of a run, in order, without the line break that ends each file."""
+    check_request(request)
+    if arm not in ("with", "without"):
+        raise ValueError(f"unknown arm: {arm}")
     names = [request]
     if request == "design" and arm == "with":
         names.append("design-reply")
@@ -33,16 +36,22 @@ def make_repository(target: Path, request: str) -> str:
 
     The hash depends only on the files and on what is written here, never on the user's settings.
     """
+    check_request(request)
     target.mkdir(parents=True)
     copy_files("base", target)
     git(target, "init", "--quiet", "--initial-branch=main", "--object-format=sha1")
-    git(target, "config", "user.name", "trial")
-    git(target, "config", "user.email", "trial@localhost")
+    git(target, "config", "user.name", "dev")
+    git(target, "config", "user.email", "dev@localhost")
     commit(target, "Add shelf, a reading list on the command line", "2026-11-02T18:00:00+0000")
     if request == "verification":
         copy_files("undo", target)
         commit(target, "Add undo, and let each command wait for its turn", "2026-11-09T18:00:00+0000")
     return git(target, "rev-parse", "HEAD").strip()
+
+
+def check_request(request: str) -> None:
+    if request not in REQUESTS:
+        raise ValueError(f"unknown request: {request}")
 
 
 def copy_files(state: str, target: Path) -> None:

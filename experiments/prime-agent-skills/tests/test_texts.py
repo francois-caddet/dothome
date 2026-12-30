@@ -61,3 +61,12 @@ class RequestsTest(unittest.TestCase):
                     expected.append(request_text("design-reply"))
                 with self.subTest(request=request, arm=arm):
                     self.assertEqual(build.messages(request, arm), expected)
+
+    def test_unknown_request_or_arm_is_refused(self):
+        for request, arm, unknown in (
+            ("design", "wiht", "wiht"),
+            ("verificaton", "with", "verificaton"),
+            ("design-reply", "with", "design-reply"),
+        ):
+            with self.subTest(request=request, arm=arm), self.assertRaisesRegex(ValueError, unknown):
+                build.messages(request, arm)

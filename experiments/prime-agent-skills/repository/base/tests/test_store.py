@@ -1,20 +1,8 @@
-import os
-import tempfile
-import unittest
-from pathlib import Path
-from unittest import mock
-
 from shelf import store
+from tests import ShelfTestCase
 
 
-class StoreTest(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        settings = mock.patch.dict(os.environ, SHELF_FILE=str(Path(folder.name) / "shelf.json"))
-        settings.start()
-        self.addCleanup(settings.stop)
-
+class StoreTest(ShelfTestCase):
     def test_no_file_is_an_empty_shelf(self):
         self.assertEqual(store.load(), {"to_read": [], "done": []})
 
