@@ -107,12 +107,21 @@ def make_run(
         "skills_sha256": None,
     }
     if arm == "with":
-        facts["startup_sha256"] = sha256(inside / "cfg" / "APPEND_SYSTEM.md")
-        facts["skills_sha256"] = {
-            skill: sha256(inside / "cfg" / "skills" / skill / "SKILL.md") for skill in SKILL_OF.values()
-        }
+        facts |= added_text(inside / "cfg" / "APPEND_SYSTEM.md", inside / "cfg" / "skills")
     write_json(outside / "facts.json", facts)
     return facts
+
+
+def installed(startup: Path) -> dict:
+    """Return the versions, the startup text and the skills as they are now, as the facts of a run have them."""
+    return {"versions": versions()} | added_text(startup, superpowers_folder() / "skills")
+
+
+def added_text(startup: Path, skills: Path) -> dict:
+    return {
+        "startup_sha256": sha256(startup),
+        "skills_sha256": {skill: sha256(skills / skill / "SKILL.md") for skill in SKILL_OF.values()},
+    }
 
 
 def settings_of(model: str, thinking: str) -> dict:

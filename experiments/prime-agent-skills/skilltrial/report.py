@@ -169,6 +169,10 @@ def many(number: int, thing: str) -> str:
     return f"{number} {thing}{'' if number == 1 else 's'}"
 
 
+def were(number: int) -> str:
+    return "was" if number == 1 else "were"
+
+
 # The parts of the text.
 
 
@@ -202,18 +206,36 @@ def about_skill(runs: list[dict], request: str) -> list[str]:
         "unclear": f"The result for the skill {skill} is unclear: {share(found['both'], with_text)} with the added "
         "text pass both behaviour and loading.",
     }
-    said = [sentences[name] for name in found["results"]]
+    # A run that was too long passes nothing, whatever the model had done until then.
+    long = too_long(with_runs)
+    read = sum(run["state"] == "too-long" and skill in run["measures"]["skills"] for run in with_runs)
+    causes = {}
+    if read:
+        causes["not loaded"] = (
+            f"The time may be one reason why loading passes in so few runs for {skill}: the text of the skill had "
+            f"reached the model in {many(read, 'run')} with the added text that {were(read)} too long."
+        )
+    if long:
+        causes["loaded but not followed"] = (
+            f"The time may be one reason why behaviour passes in so few runs for {skill}: {long} of the "
+            f"{with_text - found['behaviour']} runs with the added text that fail it {were(long)} too long."
+        )
+    said = [text[name] for name in found["results"] for text in (sentences, causes) if name in text]
     if not said:
         said = [f"The rules need five runs in each arm, and this batch has {with_text}. So there is no result."]
     if not {"matters", "already good"} & set(found["results"]):
         said.append(f"The two arms compared for {skill}: {good_with} the added text, and in {good_without} it.")
-    for each, arm in ((with_runs, "with"), (without_runs, "without")):
-        if long := too_long(each):
-            was = "was" if long == 1 else "were"
-            kept = ", but a first turn that had ended still counts" if request == "design" else ""
+    kept = ", but a first turn that had ended still counts" if request == "design" else ""
+    for number, total, arm in ((long, with_text, "with"), (too_long(without_runs), without, "without")):
+        if number:
             said.append(
-                f"For {skill}, {share(long, len(each))} {arm} the added text {was} too long. That counts as not "
-                f"passed{kept}."
+                f"For {skill}, {share(number, total)} {arm} the added text {were(number)} too long. That counts as "
+                f"not passed{kept}."
+            )
+        if number and arm == "with":
+            said.append(
+                f"The text of the skill {skill} had reached the model before the time ended in {share(read, long)} "
+                f"with the added text that {were(long)} too long."
             )
     return [
         f"## The skill {skill}",
@@ -300,7 +322,8 @@ def what_happened(folder: Path, runs: list[dict]) -> list[str]:
         ),
         "A run that was too long counts as not passed. For design, a first turn that had ended still counts.",
         f"Runs that could not be judged and were repeated: {states[judge.COULD_NOT_RUN]}.",
-        f"Runs that were interrupted and done again: {states[batch.INTERRUPTED]}.",
+        "Runs that were done again because they were interrupted, or because something had changed: "
+        f"{states[batch.INTERRUPTED]}.",
         f"The runs of these folders did not pass everything: {', '.join(failed) or 'none'}.",
         f"The folders of the runs are in {folder}, under names such as run-001.",
     ]
@@ -328,6 +351,8 @@ def words() -> list[str]:
         "The added text is the startup text together with the three skills.",
         "Behaviour passes when a run passes every point about what the model did.",
         "Loading passes when the text of the skill reached the model in time.",
+        "A run that was too long passes neither behaviour nor loading, even when the text of the skill had reached the "
+        "model.",
         "A skill works when at least 4 of 5 runs with the added text pass both behaviour and loading.",
         "The added text matters when behaviour passes in at least 3 more runs with it than without it.",
         "The model is already good when behaviour passes in at least 4 of 5 runs of each arm.",

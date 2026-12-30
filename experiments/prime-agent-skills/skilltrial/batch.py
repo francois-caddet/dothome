@@ -3,7 +3,8 @@
 `order.json` is all that the batch remembers: a list of places, in the order of the plan. Each has its `request`, `arm`
 and `round`, and in `runs` the folders that were made for it, in order. The `state` of a folder is null until something
 is known. `judged` and `too-long` are final, and that run counts. After `could not run`, with its `reason`, and after
-`interrupted`, the place gets another folder.
+`interrupted`, the place gets another folder. A run is `interrupted` when the batch was stopped during it, and also when
+a version, the startup text or a skill has changed since it began.
 
 The file is replaced as a whole, a folder is noted before it is made, and a run counts only once its files are on the
 disk. So whenever the batch stops, the same command finds out from the file and the folders what is left to do.
@@ -257,14 +258,18 @@ class Batch:
         for name in names:
             earlier = conditions(read_json(self.folder / name / "outside" / "facts.json") or {})
             known = {what: (value, name) for what, value in earlier.items()} | known
-        found = []
-        for what, new in conditions(facts).items():
-            old, name = known[what]
-            if new != old:
-                # A text is known by its hash, which says nothing to the ear.
-                values = "has changed" if "text" in what else f"was {old}, is now {new}"
-                found.append(f"{what} {values}, compared with {name}")
-        return found
+        return [
+            f"{difference(what, old, new)}, compared with {name}"
+            for what, new in conditions(facts).items()
+            for old, name in [known[what]]
+            if new != old
+        ]
+
+    def changes_since(self, run: Path) -> list[str]:
+        """Say what is no longer as the facts of a run have it, as far as this run had it at all."""
+        now = conditions(build.installed(self.settings["startup"]))
+        facts = conditions(read_json(run / "outside" / "facts.json") or {})
+        return [difference(what, old, now[what]) for what, old in facts.items() if what in now and now[what] != old]
 
     def drive(self, run: Path, which: str) -> str:
         """Drive the session of a run under the GPU lock. Return what to say if it has left no `end.json`."""
@@ -297,6 +302,9 @@ class Batch:
 
     def settle(self, run: Path, without_end: str) -> tuple[str, str | None]:
         """Judge a run whose session is over. Return its state and the reason for it."""
+        # First of all: a change can have broken the session too, for example when the server was started again.
+        if changes := self.changes_since(run):
+            return INTERRUPTED, f"Something has changed since this run began: {'; '.join(changes)}."
         if read_end(run) is None:
             return judge.COULD_NOT_RUN, without_end
         verdict = judge.judge_run(run, self.ask(run))
@@ -320,6 +328,11 @@ def conditions(facts: dict) -> dict[str, str]:
     found |= {"the startup text": facts.get("startup_sha256")}
     found |= {f"the text of the skill {skill}": sha256 for skill, sha256 in (facts.get("skills_sha256") or {}).items()}
     return {what: value for what, value in found.items() if value is not None}
+
+
+def difference(what: str, old: str, new: str) -> str:
+    # A text is known by its hash, which says nothing to the ear.
+    return f"{what} has changed" if "text" in what else f"{what} was {old}, is now {new}"
 
 
 def wait_for(job: subprocess.Popen, run: Path, log: Path) -> str | None:

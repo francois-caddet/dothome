@@ -34,7 +34,8 @@ It also stops by itself, with a sentence that says why:
 
 - when a run could not be judged, nor its repeat;
 - when the reader gave no answer twice, five minutes apart;
-- when a version, the model, the startup text or a skill is no longer that of the first run;
+- when a version, the model, the startup text or a skill is no longer that of the first run. A run during which a
+  version, the startup text or a skill changed does not count, and is done again;
 - when the GPU lock cannot be taken, or less than 5 GB are free on the disk.
 
 **Options.** `--model` takes another model of the same server. `--startup` takes a file with another startup text.

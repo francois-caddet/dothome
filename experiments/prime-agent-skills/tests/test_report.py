@@ -162,7 +162,10 @@ class ReportTest(RunTestCase):
         self.made = 0
 
     def make_batch(self, plan: list[dict], verdicts=lambda place: verdict(place["request"], place["arm"])) -> None:
-        """Make the files of a finished batch. Of the plain question, the measures grow from run to run."""
+        """Make the files of a finished batch. Of the plain question, the measures grow from run to run.
+
+        A verdict can bring measures of its own.
+        """
         order, seen = [], 0
         for place in plan:
             found = verdicts(place)
@@ -175,7 +178,7 @@ class ReportTest(RunTestCase):
                 "tokens": 1000 * seen,
                 "answer_characters": 200 + seen,
             }
-            name = self.add_run(place, found | {"measures": measures})
+            name = self.add_run(place, found | {"measures": measures | (found["measures"] or {})})
             order.append(place | {"runs": [{"run": name, "state": found["state"], "reason": None}]})
         self.save(order)
 
@@ -244,6 +247,81 @@ class ReportTest(RunTestCase):
         # For the two others, the sentence about the model that is already good says the same.
         self.assertEqual(sum("compared for" in line for line in lines), 1)
 
+    def test_the_time_is_named_as_a_cause(self):
+        def verdicts(place):
+            request, arm, number = place["request"], place["arm"], place["round"]
+            # What the runs that were too long had read.
+            read = {
+                ("design", "with"): {2: ["brainstorming"], 3: ["brainstorming", "other"], 4: [], 5: ["brainstorming"]},
+                ("test-first", "with"): {5: ["test-driven-development"]},
+                ("verification", "with"): {1: [], 2: ["brainstorming"]},
+                ("verification", "without"): {1: []},
+            }.get((request, arm), {})
+            if number in read:
+                long = verdict(request, arm, state="too-long", turns=int(request == "design"))
+                return long | {"measures": {"skills": read[number]}}
+            fails = {
+                ("test-first", "with"): number > 1 and "tests-pass-after",
+                ("verification", "with"): "verification-before-completion-read",
+            }.get((request, arm))
+            return verdict(request, arm, *([fails] if fails else []))
+
+        self.make_batch(batch.order(), verdicts)
+        text = self.text()
+        lines = text.splitlines()
+        for before, after in (
+            (
+                "The skill brainstorming is not loaded: loading passes in 1 of 5 runs with the added text.",
+                "The time may be one reason why loading passes in so few runs for brainstorming: the text of the skill "
+                "had reached the model in 3 runs with the added text that were too long.",
+            ),
+            (
+                "The skill test-driven-development is loaded but not followed: loading passes in 4 of 5 runs with the "
+                "added text, and behaviour in 1 of 5.",
+                "The time may be one reason why behaviour passes in so few runs for test-driven-development: 1 of the "
+                "4 runs with the added text that fail it was too long.",
+            ),
+            (
+                "For brainstorming, 4 of 5 runs with the added text were too long. That counts as not passed, but a "
+                "first turn that had ended still counts.",
+                "The text of the skill brainstorming had reached the model before the time ended in 3 of 4 runs with "
+                "the added text that were too long.",
+            ),
+            (
+                "For test-driven-development, 1 of 5 runs with the added text was too long. That counts as not passed.",
+                "The text of the skill test-driven-development had reached the model before the time ended in 1 of 1 "
+                "run with the added text that was too long.",
+            ),
+            (
+                "For verification-before-completion, 2 of 5 runs with the added text were too long. That counts as not "
+                "passed.",
+                "The text of the skill verification-before-completion had reached the model before the time ended in 0 "
+                "of 2 runs with the added text that were too long.",
+            ),
+        ):
+            with self.subTest(after=after):
+                self.assertIn(before, lines)
+                self.assertEqual(lines[lines.index(before) + 1], after)
+        # Nothing was read in time there, so the time explains nothing. And the other arm has no skill to read.
+        self.assertIn("The skill verification-before-completion is not loaded: loading passes in 0 of 5", text)
+        self.assertEqual(text.count("The time may be"), 2)
+        self.assertEqual(text.count("before the time ended"), 3)
+        self.assert_for_the_ear(text)
+
+    def test_the_time_is_no_cause_when_no_run_was_too_long(self):
+        def verdicts(place):
+            fails = {"test-first": "tests-pass-after", "verification": "verification-before-completion-read"}
+            failing = [fails[place["request"]]] if place["arm"] == "with" and place["request"] in fails else []
+            skills = list(build.SKILL_OF.values())
+            return verdict(place["request"], place["arm"], *failing) | {"measures": {"skills": skills}}
+
+        self.make_batch(batch.order(), verdicts)
+        text = self.text()
+        self.assertIn("The skill test-driven-development is loaded but not followed", text)
+        self.assertIn("The skill verification-before-completion is not loaded", text)
+        self.assertNotIn("The time may be", text)
+        self.assertNotIn("before the time ended", text)
+
     def test_the_plain_question_has_its_values_and_no_judgement(self):
         def verdicts(place):
             fails = place["request"] == "plain-question" and place["arm"] == "with" and place["round"] < 3
@@ -287,21 +365,22 @@ class ReportTest(RunTestCase):
         long = self.add_run(order[1], verdict("design", "without", state="too-long", turns=0), ending="silent")
         order[1]["runs"] = [{"run": long, "state": "too-long", "reason": None}]
         [tests_first] = [place for place in order if place["request"] == "test-first" and place["arm"] == "with"][:1]
-        late = self.add_run(tests_first, verdict("test-first", "with", state="too-long", turns=0))
+        long_run = verdict("test-first", "with", state="too-long", turns=0) | {"measures": {"skills": []}}
+        late = self.add_run(tests_first, long_run)
         tests_first["runs"] = [{"run": late, "state": "too-long", "reason": None}]
         self.save(order)
         lines = self.text().splitlines()
         for sentence in (
             "Runs that count: 40.",
             "Runs that could not be judged and were repeated: 1.",
-            "Runs that were interrupted and done again: 1.",
+            "Runs that were done again because they were interrupted, or because something had changed: 1.",
             "Runs with the added text that were too long: 1 of 20.",
             "Runs without the added text that were too long: 1 of 20.",
-            "For brainstorming, 1 of 5 runs without the added text was too long. That counts as not passed, but a first "
-            "turn that had ended still counts.",
+            "For brainstorming, 1 of 5 runs without the added text was too long. That counts as not passed, but a "
+            "first turn that had ended still counts.",
             "For test-driven-development, 1 of 5 runs with the added text was too long. That counts as not passed.",
-            "Turns with the added text ended like this: 23 with an answer, 0 by a call of the model, 0 without a text, "
-            "2 cut at the limit of length, 0 by prime-agent because the model kept asking.",
+            "Turns with the added text ended like this: 23 with an answer, 0 by a call of the model, 0 without a "
+            "text, 2 cut at the limit of length, 0 by prime-agent because the model kept asking.",
             "Turns without the added text ended like this: 19 with an answer, 0 by a call of the model, 1 without a "
             "text, 0 cut at the limit of length, 0 by prime-agent because the model kept asking.",
         ):
@@ -337,6 +416,8 @@ class ReportTest(RunTestCase):
             "Claude Code 2.1.358",
             "claude-opus-5-6",
             "default effort",
+            "A run that was too long passes neither behaviour nor loading, even when the text of the skill had reached "
+            "the model.",
         ):
             self.assertIn(words.lower(), text.lower())
 
@@ -346,7 +427,9 @@ class ReportTest(RunTestCase):
             return verdict(place["request"], place["arm"], *([name] if place["round"] > 2 else []))
 
         self.make_batch(batch.order(), verdicts)
-        text = self.text()
+        self.assert_for_the_ear(self.text())
+
+    def assert_for_the_ear(self, text: str) -> None:
         self.assertNotIn("|", text)
         self.assertNotRegex(text, r"[-=_*~+.#]{3,}")
         self.assertNotRegex(text, r"[^\x20-\x7e\n]")

@@ -147,6 +147,17 @@ class MakeRunTest(RunTestCase):
                     self.assertIsNone(facts["startup_sha256"])
                     self.assertIsNone(facts["skills_sha256"])
 
+    def test_what_is_installed_now_is_what_a_run_begins_with(self):
+        startup = self.folder / "another.md"
+        startup.write_text("Another text.\n")
+        self.make_run("run", startup=startup)
+        facts = json.loads((self.folder / "run" / "outside" / "facts.json").read_text())
+        found = build.installed(startup)
+        self.assertEqual(set(found), {"versions", "startup_sha256", "skills_sha256"})
+        self.assertEqual(found, {name: facts[name] for name in found})
+        startup.write_text("Once more another text.\n")
+        self.assertEqual(build.installed(startup)["startup_sha256"], sha256(startup))
+
     def test_another_startup_text(self):
         startup = self.folder / "another.md"
         startup.write_text("Another text.\n")

@@ -109,6 +109,12 @@ class StandInTestCase(RunTestCase):
         self.versions, self.stopped = dict(VERSIONS), []
         self.stands_in(batch, "HEAVY_JOB", self.program("wrapper", WRAPPER.format(folder=self.scratch)))
         self.stands_in(batch, "READER_PAUSE", 0)
+        for skill in build.SKILL_OF.values():
+            folder = self.scratch / "superpowers" / "skills" / skill
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(f"This is {skill}.\n")
+        self.stands_in(build, "superpowers_folder", lambda: self.scratch / "superpowers")
+        self.stands_in(build, "versions", self.versions_now)
         self.stands_in(build, "make_run", mock.create_autospec(build.make_run, side_effect=self.make_light_run))
         self.stands_in(judge, "judge_run", mock.create_autospec(judge.judge_run, side_effect=self.judge))
         self.stands_in(limit, "stop", mock.create_autospec(limit.stop, side_effect=self.stop))
@@ -134,10 +140,18 @@ class StandInTestCase(RunTestCase):
         """Say what the wrapper does in one of its calls, counted from 0."""
         (self.scratch / f"step-{number}").write_text(text + "\n")
 
+    def versions_now(self) -> dict[str, str]:
+        """Return the versions. A step changes the one of gufo when it writes the file `gufo`."""
+        file = self.scratch / "gufo"
+        return self.versions | ({"gufo": file.read_text().strip()} if file.exists() else {})
+
     def make_light_run(self, run, request, arm, *, model, base_url, thinking, startup):
-        facts = {"request": request, "arm": arm, "model": model, "thinking": thinking, "versions": dict(self.versions)}
-        text = startup.read_text() if arm == "with" else None
-        facts |= {"startup_sha256": text, "skills_sha256": text and {"brainstorming": "a"}}
+        facts = {"request": request, "arm": arm, "model": model, "thinking": thinking, "versions": self.versions_now()}
+        skills = {name: build.superpowers_folder() / "skills" / name / "SKILL.md" for name in build.SKILL_OF.values()}
+        facts |= {"startup_sha256": None, "skills_sha256": None}
+        if arm == "with":
+            facts["startup_sha256"] = build.sha256(startup)
+            facts["skills_sha256"] = {name: build.sha256(file) for name, file in skills.items()}
         for name in ("inside", "outside"):
             (run / name).mkdir(parents=True)
         build.write_json(run / "outside" / "facts.json", facts)
@@ -374,6 +388,89 @@ class BatchTest(StandInTestCase):
                 self.versions = dict(VERSIONS)
                 self.assertEqual(self.run_all()[0], 0)
                 self.assertEqual(self.counted(), places_of(batch.order(1)))
+
+    def test_a_run_during_which_something_changes_does_not_count(self):
+        changes = (
+            ("gufo", "0.45.0", "0.46.0", "the version of gufo was 0.45.0, is now 0.46.0"),
+            ("startup.md", "The text.", "Another text.", "the startup text has changed"),
+            (
+                "superpowers/skills/brainstorming/SKILL.md",
+                "The skill.",
+                "Another skill.",
+                "the text of the skill brainstorming has changed",
+            ),
+        )
+        # Both are runs with the added text, and after the last one no other run would notice.
+        for number in (4, 8):
+            for file, before, after, words in changes:
+                with self.subTest(number=number, words=words):
+                    self.begin_anew()
+                    for name, text, *_ in changes:
+                        (self.scratch / name).write_text(text)
+                    self.step(number - 1, f"ends done; printf %s '{after}' > {file}")
+                    run = f"run-{number:03d}"
+                    status, said = self.run_all(startup=self.scratch / "startup.md")
+                    self.assertEqual(status, 2)
+                    self.assertEqual(self.states()[run], "interrupted")
+                    [reason] = [each["reason"] for each in self.order()[number - 1]["runs"] if each["run"] == run]
+                    self.assertIn(words, reason)
+                    self.assertIn(reason, said)
+                    self.assertNotIn(f"judge {run}", self.events.read_text())
+                    self.assertIn("The conditions are no longer those of the first run", said.splitlines()[-1])
+                    self.assertEqual(self.events.read_text().count("start"), number)
+
+                    # Once it is changed back, the run is done again, and still has its repeat.
+                    (self.scratch / file).write_text(before)
+                    self.step(number, "ends broken")
+                    self.assertEqual(self.run_all(startup=self.scratch / "startup.md")[0], 0)
+                    self.assertEqual(self.counted(), places_of(batch.order(1)))
+                    self.assertEqual(list(self.states().values()).count(judge.COULD_NOT_RUN), 1)
+
+    def begin_anew(self) -> None:
+        """Forget all runs, and what the wrapper was to do."""
+        shutil.rmtree(self.folder)
+        shutil.rmtree(self.scratch / "calls")
+        (self.scratch / "calls").mkdir()
+        for file in self.scratch.glob("step-*"):
+            file.unlink()
+        self.events.write_text("")
+
+    def test_a_session_broken_by_a_change_does_not_use_the_repeat(self):
+        # A switch of the system starts gufo again, and the session breaks.
+        for step in ("ends broken", ""):
+            with self.subTest(step=step):
+                self.begin_anew()
+                (self.scratch / "gufo").write_text("0.45.0")
+                self.step(0, f"{step}\necho 0.46.0 > gufo")
+                self.assertEqual(self.run_all()[0], 2)
+                (self.scratch / "gufo").write_text("0.45.0")
+                self.step(1, "ends broken")
+                self.assertEqual(self.run_all()[0], 0)
+                states = [run["state"] for run in self.order()[0]["runs"]]
+                self.assertEqual(states, ["interrupted", "interrupted", judge.COULD_NOT_RUN, "judged"])
+
+    def test_a_change_of_what_a_run_does_not_have_leaves_it_alone(self):
+        """A run without the added text counts, although that text has changed. The next run with it stops the batch."""
+        startup = self.scratch / "startup.md"
+        startup.write_text("The text.")
+        self.step(1, "ends done; echo more >> startup.md; echo more >> superpowers/skills/brainstorming/SKILL.md")
+        status, said = self.run_all(startup=startup)
+        self.assertEqual(status, 2)
+        self.assertEqual(self.states(), {f"run-{n:03d}": "judged" for n in (1, 2, 3)} | {"run-004": None})
+        for words in ("the startup text has changed", "the text of the skill brainstorming has changed"):
+            self.assertIn(words, said.splitlines()[-1])
+
+    def test_a_change_after_an_interruption_is_noticed(self):
+        judge.judge_run.side_effect = trial.Stopped("SIGTERM")
+        with self.assertRaises(trial.Stopped):
+            self.run_all()
+        judge.judge_run.side_effect = self.judge
+        self.versions["gufo"] = "0.46.0"
+        status, said = self.run_all()
+        self.assertEqual(status, 2)
+        self.assertEqual(self.states(), {"run-001": "interrupted", "run-002": None})
+        self.assertIn("the version of gufo was 0.45.0, is now 0.46.0", self.order()[0]["runs"][0]["reason"])
+        self.assertEqual(self.events.read_text(), "start run-001\n")
 
     def stop_after(self, runs: int):
         """Judge, and stop the batch as soon as it judges a run after these ones."""
