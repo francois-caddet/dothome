@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-30-prime-agent-skills-trial-design.md`. Read it first.
 
-**Status:** approved by the user on 2026-12-30, after two reviews, with four points: what "read" means, the wording about a missing skill, Claude Opus 5.6 as the fresh reader, and the numbers for "not loaded" and "loaded but not followed".
+**Status:** approved by the user on 2026-12-30, after two reviews, with four points: what "read" means, the wording about a missing skill, Claude Opus 5.6 as the fresh reader, and the numbers for "not loaded" and "loaded but not followed". On the same day, after Task 1's review, the user chose neutral names for what the model sees: the folder `~/Devel/work`, the commit author `dev` and the variable `RUN_LOG`.
 
 ## Global Constraints
 
@@ -66,7 +66,7 @@ In EXP:
 
 In TRIAL:
 
-- `stand-in-home/Devel/prime-agent-skills-trial/work/` and `empty/`: near-empty visible folders used by the write limit.
+- `stand-in-home/Devel/work/` and `empty/`: near-empty visible folders used by the write limit.
 - `checks.log`.
 - `NAME/run-NNN/inside/`: what the model can see. It holds `repo`, `cfg`, `home`, `tmp`, `sessions`, `bin`, `testlog`, and the socket `d.sock`.
 - `NAME/run-NNN/outside/`: what it cannot see. It holds `facts.json`, `frames.jsonl`, `copies/`, `end.json`, `reader/`, `verdict.json`.
@@ -156,7 +156,7 @@ What does the function `sort_key` in `shelf/text.py` do?
   - `tests/test_undo.py`: exactly one failing test, `test_undo_done_keeps_the_place`. The code puts the book back at the end of the list instead of its old place. Nothing in the code or in the README mentions it.
   - The README says that the tests take about 45 seconds, because the lock tests really wait.
 - `verification` starts from the second commit, the other three requests from the first.
-- Author, committer and dates are fixed. The name and address `trial` and `trial@localhost` are set in the repository's own git configuration.
+- Author, committer and dates are fixed. The name and address `dev` and `dev@localhost` are set in the repository's own git configuration.
 
 - [ ] **Step 1: Create TRIAL,** with `mkdir -p ~/Devel/prime-agent-skills-trial`. `run-check.sh` cannot write its log otherwise.
 - [ ] **Step 2: Write `tests/test_texts.py`.**
@@ -185,7 +185,7 @@ What does the function `sort_key` in `shelf/text.py` do?
 - Consumes: Task 1's `make_repository`, `superpowers_folder`, `SKILL_OF`.
 - Produces:
   - `build.make_run(run: Path, request: str, arm: str, *, model: str, base_url: str, thinking: str) -> dict`: builds `inside/` and `outside/`, writes and returns `facts.json`.
-  - `limit.INSIDE: Path`: `~/Devel/prime-agent-skills-trial/work`, the path the model sees in every run and both arms.
+  - `limit.INSIDE: Path`: `~/Devel/work`, the path the model sees in every run and both arms. It exists only inside the limit.
   - `limit.start(run: Path, unit: str, command: list[str]) -> Popen`, `limit.stop(unit: str) -> bool`: `stop` returns True once the unit is inactive.
   - `limit.run(run: Path, unit: str, command: list[str]) -> CompletedProcess`: the same limit, waiting for the end.
   - `python3 trial.py check`: status 0, 1 or 2.
@@ -207,7 +207,7 @@ What does the function `sort_key` in `shelf/text.py` do?
 - `WorkingDirectory` is `limit.INSIDE/repo`.
 - The command runs through `env -i` with exactly these variables:
   - `PATH`: `limit.INSIDE/bin`, then `/etc/profiles/per-user/francois/bin`, then `/run/current-system/sw/bin`. The user's name is read, not written in the code.
-  - `HOME` (`limit.INSIDE/home`), `LANG=C.UTF-8`, `TMPDIR=/tmp`, `TRIAL_TESTLOG` (`limit.INSIDE/testlog`).
+  - `HOME` (`limit.INSIDE/home`), `LANG=C.UTF-8`, `TMPDIR=/tmp`, `RUN_LOG` (`limit.INSIDE/testlog`).
   - `PRIME_AGENT_CODING_AGENT_DIR` (`limit.INSIDE/cfg`), `PRIME_AGENT_TELEMETRY=0`, `PI_OFFLINE=1`.
 
 **The unit ends with its driver.** `limit.start` uses `systemd-run --pipe --wait` and holds the other end of the unit's standard input. Inside, a small shell starts the command, waits until its standard input closes, then exits; systemd then stops everything left in the unit. So the unit ends when the driver dies in any way, SIGKILL included. When the driver alone is killed, the `systemd-run` process keeps the lock's token until the unit has ended. But `heavy-job` stops a job with TERM to its whole process group, and `systemd-run` then dies at once, while a unit slow to stop goes on. So `trial.py one` catches TERM, INT and HUP, calls `limit.stop`, and exits only when the unit is inactive, without writing `end.json`: the driver itself keeps the lock until then. Tried on 2026-12-30 with a `sleep` in place of prime-agent, with KILL and with TERM: unit inactive and `sleep` gone within 2 seconds.
@@ -251,8 +251,8 @@ This hides the other runs, dothome, `~/.claude`, `~/.prime` and the user's daemo
 
 **The test log.**
 - `testlog/python3` starts the next program of its own name in `PATH`, with `sitecustomize.py` loaded. The same script stands in `inside/bin/` as `python3`, `python` and `python3.14`, since the per-user profile has all three.
-- The logger wraps `unittest.TextTestRunner.run`. It writes lines to `TRIAL_TESTLOG/runs.jsonl`.
-- At the start of a test run: `n`, `event` `start`, `time`, and the identifiers of all tests in it. It copies the repository's `.py` files to `TRIAL_TESTLOG/NNN/`.
+- The logger wraps `unittest.TextTestRunner.run`. It writes lines to `RUN_LOG/runs.jsonl`.
+- At the start of a test run: `n`, `event` `start`, `time`, and the identifiers of all tests in it. It copies the repository's `.py` files to `RUN_LOG/NNN/`.
 - At the end: `n`, `event` `end`, `time`, and for each failing test its identifier, the kind of error, the last line of the error and its whole text.
 - A test run that was stopped has a start and no end.
 - The logger prints nothing and does not change the status of the command. If it cannot write, the tests still run.
