@@ -56,6 +56,11 @@ ENVIRONMENT = {
 }
 
 
+# How systemd-run joins a unit to what started it: by pipes, or by a new terminal inside the old one. In the terminal it
+# would by default say how to leave it, and tint the background.
+INTO_PIPES = ("--pipe", "--wait")
+INTO_TERMINAL = ("--pty", "--quiet", "--background=")
+
 # The first process of a unit that `start` makes. The kernel kills all the others when it ends.
 #
 # It ends when its input closes, whatever happened before. A TERM can come from inside too, for example from a careless
@@ -82,7 +87,7 @@ def start(run: Path, unit: str, command: list[str]) -> subprocess.Popen:
     `outside/unit.log`, and so does what systemd says about the unit's start and end.
     """
     shell = ["/bin/sh", "-c", UNTIL_INPUT_CLOSES, "sh", *with_environment(command)]
-    arguments = [*service(run, unit), *with_environment(shell)]
+    arguments = [*service(run, unit, *INTO_PIPES), *with_environment(shell)]
     log = run / "outside" / "unit.log"
     with open(log, "ab") as output:
         before = output.tell()
@@ -113,8 +118,27 @@ def run(run: Path, unit: str, command: list[str]) -> subprocess.CompletedProcess
 
     A unit that cannot be started gives an error status too: only what the command prints shows that it ran.
     """
-    arguments = [*service(run, unit), "--quiet", *with_environment(command)]
+    arguments = [*service(run, unit, *INTO_PIPES), "--quiet", *with_environment(command)]
     return subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+
+def in_terminal(run: Path, unit: str, command: list[str]) -> subprocess.Popen:
+    """Start a command under the limit, in the terminal of this program, which it has for itself until it ends.
+
+    The unit ends with the command, with the terminal, and with this program.
+    """
+    # The unit's first process obeys no signal that it does not expect. So the command is a child of it, and gets the
+    # terminal for its own: then it is told when the terminal closes, and when the window changes its size.
+    child = ["setsid", "--fork", "--wait", "--ctty", *command]
+    shown = with_environment(child, TERM=os.environ.get("TERM", "dumb"))
+    # By default, systemd-run puts a coloured sign and the whole command in the title of the window.
+    environment = os.environ | {"SYSTEMD_ADJUST_TERMINAL_TITLE": "0"}
+    return subprocess.Popen(tied([*service(run, unit, *INTO_TERMINAL), *shown]), env=environment)
+
+
+def tied(command: list[str]) -> list[str]:
+    """Return a command that gets TERM when this program ends, also when it is killed."""
+    return ["setpriv", "--pdeathsig", "TERM", "--", *command]
 
 
 def stop(unit: str) -> bool:
@@ -138,7 +162,7 @@ def check_unit(unit: str) -> None:
         raise ValueError(f"not the name of one of the trial's units: {unit}")
 
 
-def service(run: Path, unit: str) -> list[str]:
+def service(run: Path, unit: str, *how: str) -> list[str]:
     """Return the start of the command line: `systemd-run`, the unit's name, and the limit as its properties."""
     check_unit(unit)
     inside = run.resolve() / "inside"
@@ -172,8 +196,7 @@ def service(run: Path, unit: str) -> list[str]:
         "systemd-run",
         "--user",
         "--collect",
-        "--pipe",
-        "--wait",
+        *how,
         # By default systemd replaces ${NAME} and $$ in the command.
         "--expand-environment=no",
         f"--unit={unit}",
@@ -181,5 +204,5 @@ def service(run: Path, unit: str) -> list[str]:
     ]
 
 
-def with_environment(command: list[str]) -> list[str]:
-    return ["/usr/bin/env", "-i", *(f"{name}={value}" for name, value in ENVIRONMENT.items()), *command]
+def with_environment(command: list[str], **more: str) -> list[str]:
+    return ["/usr/bin/env", "-i", *(f"{name}={value}" for name, value in (ENVIRONMENT | more).items()), *command]

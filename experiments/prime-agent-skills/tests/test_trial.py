@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import trial
-from skilltrial import build, limit
+from skilltrial import batch, build, limit, reader, report
 from tests.new_run import replaced
 
 
@@ -138,3 +138,104 @@ class OneTest(unittest.TestCase):
                     stop.assert_called_once()
                     [unit] = stop.call_args.args
                     self.assertEqual(f"{unit} still runs" in said, not stopped)
+
+
+class BatchCommandsTest(unittest.TestCase):
+    """The commands `run`, `pilot` and `report`, without any run."""
+
+    def main(self, *arguments: str, check: int = 0, batch_status: int = 0, **stand_ins) -> tuple[int, list[str]]:
+        """Return the status of a command and the lines that it printed. `self.did` holds the calls of the stand-ins."""
+        self.did = mock.Mock()
+        self.did.check.return_value, self.did.run_all.return_value = check, batch_status
+        self.did.write.return_value = Path(__file__).parent / "none"
+        self.did.configure_mock(**stand_ins)
+        lines = []
+        with (
+            mock.patch.object(trial, "check", self.did.check),
+            mock.patch.object(batch, "run_all", self.did.run_all),
+            mock.patch.object(report, "write", self.did.write),
+            mock.patch.object(report, "times", self.did.times),
+            mock.patch("signal.signal"),
+            mock.patch("builtins.print", side_effect=lambda text="", **_: lines.extend(str(text).splitlines())),
+        ):
+            status = trial.main(list(arguments))
+        return status, lines
+
+    def settings(self, **changes) -> dict:
+        startup = build.EXP / "startup" / "APPEND_SYSTEM.md"
+        settings = {"model": build.MODEL, "base_url": build.BASE_URL, "startup": startup, "holder": "user"}
+        return settings | {"ask": reader.for_run} | changes
+
+    def test_run_does_everything(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "report.md"
+            file.write_text("The skill works.\n")
+            status, lines = self.main("run", "--name", "counted", **{"write.return_value": file})
+        self.assertEqual(status, 0)
+        run_all = mock.call.run_all("counted", batch.order(5), **self.settings())
+        self.assertEqual(self.did.mock_calls, [mock.call.check(), run_all, mock.call.write("counted")])
+        self.assertIn("The skill works.", lines)
+        self.assertEqual(lines[-1], f"pass: the report of the batch counted is in {file}.")
+
+    def test_run_takes_another_model_and_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            text = Path(folder) / "text.md"
+            text.write_text("Another text.")
+            arguments = ("--model", "other", "--startup", os.path.relpath(text), "--holder", "me")
+            for command, plan in (("run", batch.order()), ("pilot", batch.pilot_order())):
+                self.main(command, "--name", "n", *arguments)
+                settings = self.settings(model="other", startup=text.resolve(), holder="me")
+                self.did.run_all.assert_called_once_with("n", plan, **settings)
+
+    def test_run_stops_where_something_is_wrong(self):
+        for stand_ins, status, done, words in (
+            ({"check": 1}, 1, ["check"], "FAIL: the check"),
+            ({"check": 2}, 2, ["check"], "COULD NOT RUN: the check"),
+            ({"batch_status": 2}, 2, ["check", "run_all"], None),
+            ({"write.side_effect": batch.Stop("No.")}, 2, ["check", "run_all", "write"], "COULD NOT RUN: No."),
+        ):
+            with self.subTest(stand_ins=stand_ins):
+                found, lines = self.main("run", "--name", "counted", **stand_ins)
+                self.assertEqual(found, status)
+                self.assertEqual([name for name, _, _ in self.did.mock_calls], done)
+                if words:
+                    self.assertIn(words, lines[-1])
+                self.assertFalse([line for line in lines if line.startswith("pass")])
+
+    def test_a_bad_name_is_told_before_the_check(self):
+        status, lines = self.main("run", "--name", "two words")
+        self.assertEqual((status, self.did.mock_calls), (2, []))
+        self.assertIn("COULD NOT RUN: The name 'two words' cannot be used", lines[-1])
+
+    def test_pilot_tells_the_times(self):
+        status, lines = self.main("pilot", "--name", "first", **{"times.return_value": ["It took long."]})
+        self.assertEqual(status, 0)
+        run_all = mock.call.run_all("first", batch.pilot_order(), **self.settings())
+        self.assertEqual(self.did.mock_calls, [run_all, mock.call.times("first")])
+        self.assertIn("It took long.", lines)
+        self.assertRegex(lines[-1], "^pass: ")
+        status, lines = self.main("pilot", "--name", "first", batch_status=2)
+        self.assertEqual((status, self.did.times.called), (2, False))
+
+    def test_report_is_told_and_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "report.md"
+            file.write_text("The skill works.\n")
+            status, lines = self.main("report", "--name", "counted", **{"write.return_value": file})
+            self.assertEqual((status, lines[0]), (0, "The skill works."))
+        status, lines = self.main("report", "--name", "counted", **{"write.side_effect": batch.Stop("Not finished.")})
+        self.assertEqual((status, lines), (2, ["COULD NOT RUN: Not finished."]))
+
+    def test_a_signal_is_told(self):
+        stopped = {"run_all.side_effect": trial.Stopped("SIGHUP")}
+        for command in ("run", "pilot"):
+            status, lines = self.main(command, "--name", "counted", **stopped)
+            self.assertEqual(status, 2)
+            self.assertIn("COULD NOT RUN: stopped by SIGHUP. The same command goes on where it stopped.", lines)
+
+    def test_a_signal_ends_the_check_too(self):
+        """unittest takes what a test raises for a result, unless it is a KeyboardInterrupt."""
+        test = MadeUp("breaks")
+        with mock.patch.object(MadeUp, "breaks", side_effect=trial.Stopped("SIGTERM")):
+            with self.assertRaises(trial.Stopped):
+                trial.try_point(test)
