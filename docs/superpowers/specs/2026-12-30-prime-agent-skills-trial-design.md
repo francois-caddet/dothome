@@ -1,6 +1,6 @@
 # Three Superpowers skills on prime-agent: a trial with the local model
 
-Date: 2026-12-30. Status: waiting for the user's approval. Corrected the same day after a builder's check.
+Date: 2026-12-30. Status: approved by the user the same day (`2ed44de`), with the points marked (my call).
 Background: `docs/research/2026-12-29-superpowers-prime-agent-tool-dependencies.md`, called "the report" below.
 
 Points marked "(my call)" were chosen by the author of this spec, not by the user.
