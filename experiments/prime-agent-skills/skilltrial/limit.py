@@ -1,5 +1,7 @@
 """The write limit: a run sees its own folder in place of the user's home, and can write nowhere else.
 
+It sees no process but its own, and no device but the plain ones and the terminals.
+
 It is a systemd user service, so stopping the unit stops everything that it started.
 """
 
@@ -17,10 +19,13 @@ INSIDE = HOME / "Devel" / "work"
 # The programs installed for the user, then the system's.
 PROGRAMS = f"/etc/profiles/per-user/{ACCOUNT.pw_name}/bin:/run/current-system/sw/bin"
 
-# What ProtectSystem=strict leaves writable. In /sys the user can write the control files of all their services.
-READ_ONLY = ("/dev/shm", "/dev/mqueue", "/sys")
+# What ProtectSystem=strict leaves writable, with /sys and /home, which are treated below.
+READ_ONLY = ("/dev/shm", "/dev/mqueue")
 # The sockets of services that would write on the run's behalf. Being read-only does not close a socket.
 HIDDEN = (f"/run/user/{os.getuid()}", "/run/dbus", "/run/podman", "/nix/var/nix/daemon-socket")
+
+# How long a command may take to end when its unit is stopped. Then it is killed.
+STOP_SECONDS = 10
 
 ENVIRONMENT = {
     "PATH": f"{INSIDE}/bin:{PROGRAMS}",
@@ -40,7 +45,9 @@ def start(run: Path, unit: str, command: list[str]) -> subprocess.Popen:
     The caller holds the other end of that input, so the unit ends with the caller, however the caller ends. What the
     command prints goes to `outside/unit.log`.
     """
-    until_input_closes = '"$@" </dev/null & read -r _; exit 0'
+    # This shell is the first process of its PID namespace. So a TERM that it does not trap never reaches it, and all
+    # other processes are killed when it ends: on TERM it lets the command end first.
+    until_input_closes = """trap 'wait; exit 0' TERM; "$@" </dev/null & read -r _; exit 0"""
     arguments = [*service(run, unit), "/bin/sh", "-c", until_input_closes, "sh", *with_environment(command)]
     with open(run / "outside" / "unit.log", "ab") as log:
         return subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=log, stderr=log)
@@ -87,7 +94,16 @@ def service(run: Path, unit: str) -> list[str]:
     properties = [
         "ProtectSystem=strict",
         "NoNewPrivileges=yes",
+        # Without it, a signal sent inside reaches the user's other processes.
+        "PrivatePIDs=yes",
+        "PrivateDevices=yes",
+        # In the new /dev, a program that opens the bound /dev/ptmx gets no terminal. The one in /dev/pts works.
+        "BindPaths=/dev/pts/ptmx:/dev/ptmx",
+        f"TimeoutStopSec={STOP_SECONDS}",
         *(f"ReadOnlyPaths={path}" for path in READ_ONLY),
+        # In /sys the user can write the control files of all their services. With PrivatePIDs=yes, systemd 262 leaves
+        # it writable despite ReadOnlyPaths=/sys.
+        "BindReadOnlyPaths=/sys",
         f"BindPaths={inside}/tmp:/tmp",
         f"BindPaths={inside}:{INSIDE}",
         # ProtectSystem=strict leaves /home writable: only this keeps the run away from the user's files.
