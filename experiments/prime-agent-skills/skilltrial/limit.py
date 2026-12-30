@@ -46,6 +46,9 @@ ENVIRONMENT = {
     "HOME": f"{INSIDE}/home",
     "LANG": "C.UTF-8",
     "TMPDIR": "/tmp",
+    # In a login shell, /etc/profile of NixOS replaces PATH unless this says that it was done before. The new PATH would
+    # have no Python at all.
+    "__NIXOS_SET_ENVIRONMENT_DONE": "1",
     "RUN_LOG": f"{INSIDE}/testlog",
     "PRIME_AGENT_CODING_AGENT_DIR": f"{INSIDE}/cfg",
     "PRIME_AGENT_TELEMETRY": "0",

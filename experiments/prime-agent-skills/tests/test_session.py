@@ -1,6 +1,7 @@
 """Whole sessions: the real prime-agent under the limit, with a fake server in the place of the model."""
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -14,9 +15,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from skilltrial import build, limit
+from skilltrial import build, limit, session
 from skilltrial.session import Broken, Session, drive, ending_of, unit_of
-from tests.fake_server import Cell, Cut, Failure, serve
+from tests.fake_server import Cell, Cut, CutThought, Failure, Silence, Thought, serve
 from tests.new_run import RunTestCase, alive, processes_of, replaced
 
 END_TURN = "await rlm.end_turn()"
@@ -169,18 +170,24 @@ class SessionTest(SessionTestCase):
             {"activities": [{"status": "finished"}, {"status": "running"}]},
             {"outstandingBackgroundJobs": 0},
             {"activities": [{"status": "finished"}, {"status": "finished"}]},
+            # The end of a command can wake the model just after a quiet answer.
+            {"outstandingBackgroundJobs": 1},
+            {"outstandingBackgroundJobs": 0},
+            {"activities": []},
+            {"outstandingBackgroundJobs": 0},
+            {"activities": []},
         ]
 
         def ask(command, until, **fields):
             asked.append(command)
             return answers[len(asked) - 1]
 
-        session = Session(run, None)
-        with mock.patch.object(session, "ask", ask), mock.patch.object(session, "pause") as pause:
-            session.wait_for_quiet(0)
+        waiting = Session(run, None)
+        with mock.patch.object(waiting, "ask", ask), mock.patch.object(waiting, "pause") as pause:
+            waiting.wait_for_quiet(0)
         wait, commands = "wait_for_headless_completion", "list_kernel_bash"
-        self.assertEqual(asked, [wait, wait, commands, wait, commands])
-        self.assertEqual(pause.call_count, 2)
+        self.assertEqual(asked, [wait, *[wait, commands] * 2, wait, *[wait, commands] * 2])
+        self.assertEqual(pause.call_count, 5)
 
     def test_time_limit(self):
         run, requests = self.prepare([Cell("await bash('sleep 60')")])
@@ -195,32 +202,101 @@ class SessionTest(SessionTestCase):
         self.assertEqual(self.said(self.entries(run, end), "user"), ["Go."])
 
     def test_time_limit_covers_all_messages(self):
-        cells = [Cell("import time; time.sleep(2)"), "First answer.", Cell("await bash('sleep 60')")]
+        cells = [Cell("import time; time.sleep(1)"), "First answer.", Cell("await bash('sleep 60')")]
         run, requests = self.prepare(cells)
-        end = drive(run, ["One.", "Two."], limit_s=7)
+        end = drive(run, ["One.", "Two."], limit_s=9)
         self.assertEqual((end["state"], len(end["turns"])), ("too-long", 1))
-        self.assertGreater(end["turns"][0]["ended"] - end["started"], 2)
-        self.assertTrue(7 <= end["ended"] - end["started"] < 9, end)
+        self.assertGreater(end["turns"][0]["ended"] - end["started"], 1)
+        self.assertTrue(9 <= end["ended"] - end["started"] < 11, end)
 
     def test_server_error(self):
         run, requests = self.prepare([])
         end = drive(run, ["Go."])
         self.assertEqual(end["state"], "broken")
         self.assertIn("500 the script has ended", end["reason"])
-        self.assertEqual(end["turns"], [])
+        self.assertEqual((end["turns"], end["retries"]), ([], {"errors": 3, "silent": 0}))
         self.assertEqual(state_of(unit_of(run)), "inactive")
+
+    def test_a_server_that_fails_is_not_too_long(self):
+        for name, script in (("waits-to-retry", []), ("no-answer-to-the-retry", [Failure("busy"), Silence()])):
+            with self.subTest(name=name):
+                run, requests = self.prepare(script, name=name)
+                end = drive(run, ["Go."], limit_s=5)
+                self.assertEqual(end["state"], "broken")
+                self.assertIn("not finished after 5 seconds", end["reason"])
+                self.assertIn(f"500 {script[0] if script else 'the script has ended'}", end["reason"])
+                self.assertGreater(end["retries"]["errors"], 0)
+
+    def test_a_server_that_says_nothing_shows(self):
+        run, requests = self.prepare([Silence()])
+        end = drive(run, ["Go."], limit_s=5)
+        self.assertEqual((end["state"], end["retries"]), ("too-long", {"errors": 0, "silent": 0}))
+        self.assertTrue(end["started"] <= end["last_frame"] < end["ended"] - 3, end)
+
+    def test_a_retry_after_silence_at_the_limit_is_too_long(self):
+        run, requests = self.prepare([""] * 4)
+        end = drive(run, ["Go."], limit_s=4)
+        self.assertEqual(end["state"], "too-long")
+        self.assertEqual(end["retries"]["errors"], 0)
+        self.assertGreater(end["retries"]["silent"], 0)
+
+    def test_when_the_server_is_failing(self):
+        def row(kind: str, **message) -> dict:
+            return {"type": kind, "message": {"role": "assistant", "content": [], **message}}
+
+        failed = row("message_end", stopReason="error", errorMessage="busy")
+        retry = {"type": "auto_retry_start", "errorMessage": "busy"}
+        silent = {"type": "auto_retry_start", "errorMessage": "The model ended its reply with no visible answer"}
+        writes = row("message_update")
+        whole = row("message_end", stopReason="stop")
+        for name, events, failing in (
+            ("an error", [failed], "busy"),
+            ("waiting", [failed, retry], "busy"),
+            ("asked again", [failed, retry, row("message_start")], "busy"),
+            ("the model writes again", [failed, retry, row("message_start"), writes], None),
+            ("a whole answer", [failed, retry, whole], None),
+            ("a silent answer", [whole, silent], None),
+        ):
+            with self.subTest(name=name):
+                run = self.make_run(name.replace(" ", "-"), base_url="http://localhost:1/v1")
+                listening = Session(run, io.BytesIO())
+                for event in events:
+                    frame = {"type": "session_event", "activeSessionId": None, "event": event}
+                    listening.lines.append(json.dumps(frame).encode())
+                    listening.receive(0)
+                self.assertEqual(listening.failing, failing)
 
     def test_an_error_that_passes_is_no_error(self):
         # prime-agent asks again after an error.
         run, requests = self.prepare([Failure("busy"), "An answer."])
         end = drive(run, ["Go."])
         self.assertEqual((end["state"], end["reason"], len(requests)), ("done", None, 2))
+        self.assertEqual(end["retries"], {"errors": 1, "silent": 0})
 
-    def test_last_answer_must_be_whole(self):
-        run, requests = self.prepare([Cut("Half an ans")])
+    def test_a_model_that_says_nothing_or_too_much(self):
+        # prime-agent asks again three times after an answer without text.
+        cell = Cell("print(1)", text="All is done.")
+        for name, script, ending, silent in (
+            ("silent", [""] * 4, "silent", 3),
+            ("only-thinking", [Thought("I think.")] * 4, "silent", 3),
+            ("silent-after-a-cell", [cell, *[""] * 4], "silent", 3),
+            ("cut", [Cut("Half an ans")], "cut", 0),
+            ("cut-thinking", [CutThought("I think and")], "cut", 0),
+        ):
+            with self.subTest(name=name):
+                run, requests = self.prepare([*script, "Second answer."], name=name)
+                end = drive(run, ["One.", "Two."])
+                self.assertEqual((end["state"], end["reason"]), ("done", None))
+                self.assertEqual([turn["ending"] for turn in end["turns"]], [ending, "answer"])
+                self.assertEqual(end["retries"], {"errors": 0, "silent": silent})
+                self.assertEqual(self.said(self.entries(run, end), "user"), ["One.", "Two."])
+
+    def test_a_woken_model_that_says_nothing(self):
+        # prime-agent accepts an empty answer to the notice of an ended command.
+        run, requests = self.prepare([Cell("h = bash('sleep 2')"), "It runs.", ""])
         end = drive(run, ["Go."])
-        self.assertEqual(end["state"], "broken")
-        self.assertIn("length", end["reason"])
+        self.assertEqual((end["state"], len(requests)), ("done", 3))
+        self.assertEqual([turn["ending"] for turn in end["turns"]], ["silent"])
 
     def test_a_turn_can_end_without_a_last_text(self):
         polling = [Cell("print('waiting')")] * 7
@@ -256,7 +332,6 @@ class SessionTest(SessionTestCase):
             ("toolUse", ["await rlm.end_turn()"]),
             ("toolUse", ["turn ended\n"]),
             ("toolUse", ["turn ended\nand more"]),
-            ("length", ["turn ended"]),
             ("error", ["turn ended"]),
             ("aborted", ["turn ended"]),
         ):
@@ -264,6 +339,13 @@ class SessionTest(SessionTestCase):
                 ending_of({"stopReason": reason}, results)
         with self.assertRaisesRegex(Broken, "no answer"):
             ending_of(None, [])
+        for content, ending in (
+            ([{"type": "text", "text": "Done."}], "answer"),
+            ([{"type": "thinking", "thinking": "I think."}], "silent"),
+            ([{"type": "text", "text": " \n"}], "silent"),
+            ([], "silent"),
+        ):
+            self.assertEqual(ending_of({"stopReason": "stop", "content": content}, []), ending)
         # One call that ends the turn is enough, whatever other cells the message holds.
         self.assertEqual(ending_of({"stopReason": "toolUse"}, ["1\n\nturn ended", "2\n"]), "call")
 
@@ -322,6 +404,64 @@ class SessionTest(SessionTestCase):
         self.assertEqual(end["turns"], [])
         self.assert_nothing_left(run, pids)
 
+    def test_a_lost_worker_is_not_the_model(self):
+        # The model has given the word back, so no turn fails when prime-agent loses the worker.
+        run, requests = self.prepare([Cell("h = bash('sleep 15')"), "It runs."])
+        future, pids = self.in_background(run, ["Go."])
+        if not wait_until(lambda: len(requests) == 2, 10):
+            raise RuntimeError("the model did not give the word back")
+        time.sleep(1)
+        [worker] = [pid for pid in pids if b"prime-agent\0worker" in Path(f"/proc/{pid}/cmdline").read_bytes()]
+        os.kill(worker, signal.SIGKILL)
+        end = future.result(30)
+        self.assertEqual(end["state"], "broken")
+        self.assertIn("lost the session's worker", end["reason"])
+        self.assert_nothing_left(run, pids)
+
+    def test_a_kernel_ended_by_the_model_is_the_model(self):
+        run, requests = self.prepare([Cell("import os; os._exit(1)"), "The end."])
+        end = drive(run, ["Go."])
+        self.assertEqual((end["state"], end["reason"]), ("done", None))
+
+    def test_the_log_of_the_daemon(self):
+        run = self.make_run("run", base_url="http://localhost:1/v1")
+        logs = run / "inside" / "cfg" / "logs"
+        log = logs / "d.sock.684382e0.log"
+        with self.assertRaises(FileNotFoundError):
+            session.lost_worker(run, 0)
+        logs.mkdir()
+        with self.assertRaises(FileNotFoundError):
+            session.lost_worker(run, 0)
+        begin = "supervisor started pid 2\n"
+        lost = "[2026-12-30T15:39:56.718Z] session worker d4742d70631a exited unexpectedly; restarting in 250ms\n"
+        when = 1798645196.718
+        for text, before, answer in (
+            (lost, when + 1, True),
+            # Stopping the unit ends the worker too.
+            (lost, when - 1, False),
+            (lost.replace("exited unexpectedly", "stopped intentionally"), when + 1, False),
+            ("the model wrote: " + lost, when + 1, False),
+            ("[9999-99-99T99:99:99.999Z] session worker x exited unexpectedly\n\udcff", when + 1, False),
+            ("", when + 1, False),
+        ):
+            with self.subTest(text=text, before=before):
+                log.write_bytes((begin + text).encode(errors="surrogateescape"))
+                self.assertIs(session.lost_worker(run, before), answer)
+        # The daemon makes a new file when the old one is gone.
+        log.write_text(lost.replace("exited unexpectedly", "stopped intentionally"))
+        with self.assertRaisesRegex(OSError, "beginning"):
+            session.lost_worker(run, when)
+        log.unlink()
+        log.symlink_to("/etc/hostname")
+        with self.assertRaises(OSError):
+            session.lost_worker(run, when)
+
+    def test_a_log_that_cannot_be_read_is_broken(self):
+        run, requests = self.prepare([Cell("import os; os.rename('../cfg/logs', '../cfg/gone')"), "Done."])
+        end = drive(run, ["Go."])
+        self.assertEqual(end["state"], "broken")
+        self.assertIn("the log of prime-agent cannot be read", end["reason"])
+
     def test_out_of_memory_is_named(self):
         run, requests = self.prepare([Cell("much = b'x' * 900_000_000")])
         with mock.patch.object(limit, "MEMORY_MAX", "500M"):
@@ -370,7 +510,9 @@ class SessionTest(SessionTestCase):
         self.assertIn(build.messages("design", "with")[0], json.dumps(first["with"]["messages"][-1]))
 
     def test_copies_follow_the_cells(self):
-        commit = "import subprocess\nsubprocess.run('git add . && git commit -qm More', shell=True, check=True)"
+        # The second cell waits, so that the copy after the first one is made before the commit.
+        commit = "subprocess.run('git add . && git commit -qm More', shell=True, check=True)"
+        commit = f"import subprocess, time\ntime.sleep(1)\n{commit}"
         run, requests = self.prepare([Cell("open('new.txt', 'w').write('x')"), Cell(commit), "Done."])
         end = drive(run, ["Go."])
         self.assertEqual(end["state"], "done", end["reason"])
@@ -396,10 +538,13 @@ class SessionTest(SessionTestCase):
         self.assertEqual([copy["left_out"] for copy in (start, first, second, last)], [[], [], [], []])
 
     def test_test_runs_are_logged(self):
-        run, requests = self.prepare([Cell("await bash('python3 -m unittest tests.test_text')"), "Done."])
+        run_tests = "python3 -m unittest tests.test_text"
+        cells = [Cell(f"await bash({command!r})") for command in (run_tests, f"bash -lc '{run_tests}'")]
+        run, requests = self.prepare([*cells, "Done."])
         self.assertEqual(drive(run, ["Go."])["state"], "done")
         lines = (run / "inside" / "testlog" / "runs.jsonl").read_text().splitlines()
-        start, end = [json.loads(line) for line in lines]
+        self.assertEqual(len(lines), 4)
+        start, end = [json.loads(line) for line in lines[:2]]
         self.assertEqual((start["event"], end["event"], end["failing"]), ("start", "end", []))
         self.assertEqual(end["ran"], len(start["tests"]))
         self.assertTrue((run / "inside" / "testlog" / "001" / "shelf" / "text.py").exists())
@@ -410,7 +555,8 @@ class SessionTest(SessionTestCase):
         build.copy_skill("brainstorming", too_many / "inside" / "cfg" / "skills" / "brainstorming")
         missing = self.make_run("missing", arm="with", base_url=base_url)
         shutil.rmtree(missing / "inside" / "cfg" / "skills" / "test-driven-development")
-        with mock.patch("skilltrial.session.READY_SECONDS", 3):
+        # On a busy machine, prime-agent can need more than 3 seconds to make the session.
+        with mock.patch("skilltrial.session.READY_SECONDS", 8):
             for run, skill in ((too_many, "brainstorming"), (missing, "test-driven-development")):
                 with self.subTest(run=run.name):
                     end = drive(run, ["Go."])
@@ -425,7 +571,7 @@ class SessionTest(SessionTestCase):
         (run / "inside" / "bin" / "prime-agent").chmod(0o755)
         with mock.patch("skilltrial.session.READY_SECONDS", 1):
             end = drive(run, ["Go."])
-        self.assertEqual((end["state"], end["session"]), ("broken", None))
+        self.assertEqual((end["state"], end["session"], end["last_frame"]), ("broken", None, None))
         self.assertIn("d.sock", end["reason"])
         run = self.make_run("no-unit", base_url="http://localhost:1/v1")
         with replaced(self.folder, "systemd-run", "echo no units today >&2; exit 1"):

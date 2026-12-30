@@ -20,12 +20,24 @@ class Cut(str):
     """A text that ends because the server's limit of length is reached."""
 
 
+class Thought(str):
+    """An answer that holds only the model's thinking, and no text."""
+
+
+class CutThought(Thought):
+    """Thinking that ends because the server's limit of length is reached."""
+
+
+class Silence(str):
+    """No answer at all. The request stays open."""
+
+
 class Failure(str):
     """An error 500 with this message, instead of an answer."""
 
 
 def serve(script: list[str]) -> tuple[str, list[dict]]:
-    """Start a server that gives one entry of a script to each request: a text, a Cell, a Cut or a Failure.
+    """Start a server that gives one entry of a script to each request: a text or one of the classes above.
 
     Return its address and the list of requests, which grows. A request after the end of the script is a Failure too.
     The server ends with the program.
@@ -43,6 +55,8 @@ def serve(script: list[str]) -> tuple[str, list[dict]]:
                 requests.append(body)
                 number = len(requests)
             entry = script[number - 1] if number <= len(script) else Failure("the script has ended")
+            if isinstance(entry, Silence):
+                threading.Event().wait()
             if isinstance(entry, Failure):
                 self.answer(500, "application/json", json.dumps({"error": {"message": entry}}).encode())
             else:
@@ -63,7 +77,8 @@ def serve(script: list[str]) -> tuple[str, list[dict]]:
 
 def stream(entry: str, number: int, model: str) -> bytes:
     """Return an answer in the streaming form of OpenAI's chat completions."""
-    delta, reason = {"content": entry}, "length" if isinstance(entry, Cut) else "stop"
+    delta = {"reasoning_content" if isinstance(entry, Thought) else "content": entry}
+    reason = "length" if isinstance(entry, Cut | CutThought) else "stop"
     if isinstance(entry, Cell):
         function = {"name": "python_repl", "arguments": json.dumps({"code": entry})}
         call = {"index": 0, "id": f"call/{number}", "type": "function", "function": function}

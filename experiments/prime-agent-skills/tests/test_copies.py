@@ -166,6 +166,16 @@ class CopiesTest(unittest.TestCase):
                     copies.head(self.repository)
                 self.assertNotIn("a secret", str(raised.exception))
 
+    def test_names_in_a_folder(self):
+        (self.folder / "a" / "b").mkdir(parents=True)
+        (self.folder / "a" / "b" / "file").write_text("text")
+        (self.folder / "link").symlink_to(self.folder / "a")
+        self.assertEqual(copies.names_in(self.folder, "a", "b"), ["file"])
+        for parts in (("link",), ("link", "b"), ("a", "none"), ("a", "b", "file")):
+            with self.subTest(parts=parts):
+                with self.assertRaises(OSError):
+                    copies.names_in(self.folder, *parts)
+
     def test_read_file_follows_no_link(self):
         (self.folder / "a").mkdir()
         (self.folder / "a" / "file").write_text("text")

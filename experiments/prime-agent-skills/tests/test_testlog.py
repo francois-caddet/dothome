@@ -65,6 +65,8 @@ class LogTest(RunTestCase):
         self.write_test(
             "test_kinds.py",
             """\
+import subprocess
+import sys
 import unittest
 
 
@@ -84,6 +86,10 @@ class KindsTest(unittest.TestCase):
         except KeyError:
             raise Busy
 
+    def test_other_program(self):
+        ran = subprocess.run([sys.executable, "-c", "import nowhere"], capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
     def test_parts(self):
         for part in (1, 2):
             with self.subTest(part=part):
@@ -101,12 +107,13 @@ class KindsTest(unittest.TestCase):
         # Named on the command line, a module with a syntax error ends Python before any test run.
         self.inside("FORCE_COLOR=1 python3 -m unittest discover -s tests -t . -p 'test_[bk]*.py'")
         start, end = self.logged()
-        self.assertEqual(len(start["tests"]), 6)
+        self.assertEqual(len(start["tests"]), 7)
         failing = {entry["test"].removeprefix("tests.test_kinds.KindsTest."): entry for entry in end["failing"]}
         self.assertEqual(
             {name: entry["kind"] for name, entry in failing.items()},
             {
                 "test_long_message": "AssertionError",
+                "test_other_program": "AssertionError",
                 "test_own_error": "tests.test_kinds.Busy",
                 "test_parts (part=2)": "AssertionError",
                 "test_passes_against_expectation": "unexpected success",
@@ -131,6 +138,8 @@ class KindsTest(unittest.TestCase):
                 ("python -m unittest", small),
                 ("python3.14 -m unittest", small),
                 ("python3 -m unittest discover -s tests -t .", small),
+                # /etc/profile sets PATH again, unless it is told that this has been done.
+                ("bash -lc 'python3 -m unittest'", small),
                 ("python3 tests/test_x.py", "__main__.SmallTest.test_sum"),
                 ("PYTHONPATH=. python3 tests/test_x.py", "__main__.SmallTest.test_sum"),
                 ("""python3 -c 'import subprocess, sys; subprocess.run([sys.executable, "-m", "unittest"])'""", small),

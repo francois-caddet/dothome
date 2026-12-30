@@ -107,7 +107,8 @@ def describe(name, text):
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
     # The line that names the error is the first one that is not indented after the last list of calls. The message can
     # go on for many lines after it. A module that cannot be loaded gives its own error there, after unittest's.
-    after_calls = text.rpartition("Traceback (most recent call last):\n")[2].splitlines()
+    # A list of calls that begins inside a line belongs to another program, whose output is part of the message.
+    after_calls = re.split(r"^Traceback \(most recent call last\):\n", text, flags=re.MULTILINE)[-1].splitlines()
     line = next((line for line in after_calls if line[:1].strip()), "")
     return {"test": name, "kind": line.partition(":")[0], "line": line, "text": text}
 

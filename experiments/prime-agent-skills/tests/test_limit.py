@@ -218,6 +218,7 @@ class LimitTest(RunTestCase):
             "PRIME_AGENT_TELEMETRY": "0",
             "RUN_LOG": f"{work}/testlog",
             "TMPDIR": "/tmp",
+            "__NIXOS_SET_ENVIRONMENT_DONE": "1",
         }
         # Names are compared first: a value of the user's session must not get into a log.
         result = limit.run(self.this_run, new_name(), ["env", "--null"])

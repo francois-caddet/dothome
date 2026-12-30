@@ -8,6 +8,8 @@ repository's own configuration, which can name programs.
 import os
 import re
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 LEFT_ASIDE = (".git", "__pycache__")
@@ -18,13 +20,25 @@ OPEN_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 def read_file(root: Path, *parts: str, limit: int | None = None) -> bytes:
     """Return the content of a plain file under a folder. Raise OSError for anything else, and for a link on the way."""
+    with open_folder(root, *parts[:-1]) as folder:
+        return read_at(folder, parts[-1], limit)[0]
+
+
+def names_in(root: Path, *parts: str) -> list[str]:
+    """Return the names in a folder under another. Raise OSError when it is no folder, and for a link on the way."""
+    with open_folder(root, *parts) as folder:
+        return os.listdir(folder)
+
+
+@contextmanager
+def open_folder(root: Path, *parts: str) -> Iterator[int]:
     folder = os.open(root, OPEN_FOLDER)
     try:
-        for part in parts[:-1]:
+        for part in parts:
             inner = os.open(part, OPEN_FOLDER, dir_fd=folder)
             os.close(folder)
             folder = inner
-        return read_at(folder, parts[-1], limit)[0]
+        yield folder
     finally:
         os.close(folder)
 

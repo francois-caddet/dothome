@@ -10,6 +10,7 @@ import socket
 import subprocess
 import time
 from collections import deque
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
 
@@ -30,6 +31,13 @@ POLL_SECONDS = 2
 # ipython.rs. The flag `terminate` that goes with it is neither sent nor recorded.
 ENDED_BY_CALL = "turn ended"
 ENDED_FOR_POLLING = "[harness notice] Ended turn automatically after "
+
+# What prime-agent says when the model's last message has no text that can be seen, after it has asked three times more:
+# crates/pa-core/src/session_engine/provider_retry.rs. All its other errors are taken for faults of the machinery.
+SILENT = "The model ended its reply with no visible answer"
+
+# A line of the daemon's log: crates/pa-daemon/src/supervisor/supervision.rs.
+LOST_WORKER = re.compile(rb"^\[([0-9:.T-]{23})Z\] session worker \S+ exited unexpectedly", re.MULTILINE)
 
 
 class Broken(Exception):
@@ -68,9 +76,12 @@ def drive(run: Path, messages: list[str], limit_s: float = LIMIT_SECONDS) -> dic
             except TimeUp:
                 turn = f"turn {len(session.turns) + 1} of {len(messages)}"
                 state, reason = "too-long", f"not finished after {limit_s:g} seconds, in {turn}"
+                if session.failing:
+                    state, reason = "broken", f"{reason}, while the server was failing: {session.failing}"
             except Broken as error:
                 state, reason = "broken", str(error)
-            ended = time.time()
+            # Before the last commands: their answers are frames too, and `abort` can look like an error.
+            ended, last_frame, retries = time.time(), session.last_frame, dict(session.retries)
             try:
                 session.close()
             except (Broken, TimeUp) as error:
@@ -84,6 +95,13 @@ def drive(run: Path, messages: list[str], limit_s: float = LIMIT_SECONDS) -> dic
     record = session.record()
     if state == "done" and record is None:
         state, reason = "broken", "the session's file cannot be read"
+    try:
+        if lost_worker(run, ended):
+            lost = "prime-agent lost the session's worker, and with it all that ran"
+            state, reason = "broken", f"{reason}; {lost}" if reason else lost
+    except OSError as error:
+        if state != "broken":
+            state, reason = "broken", f"the log of prime-agent cannot be read: {copies.reason_of(error)}"
     if state == "broken" and (result := result_of_unit(outside / "unit.log")):
         reason = f"{reason}; the unit ended with the result {result}"
     if not stopped:
@@ -95,7 +113,9 @@ def drive(run: Path, messages: list[str], limit_s: float = LIMIT_SECONDS) -> dic
         "limit_s": limit_s,
         "started": session.started,
         "ended": ended,
+        "last_frame": last_frame,
         "turns": session.turns,
+        "retries": retries,
         "tokens": session.tokens,
         "session": record,
     }
@@ -106,13 +126,17 @@ def drive(run: Path, messages: list[str], limit_s: float = LIMIT_SECONDS) -> dic
 def ending_of(answer: dict | None, results: list[str]) -> str:
     """Return how a turn ended, from the model's last message and the results of the cells in it.
 
-    `answer`: with a text. `call`: the model called `rlm.end_turn()`. `polling`: prime-agent ended the turn, because the
-    model asked again and again whether something had ended. Raise Broken when nobody wanted this end.
+    `answer`: with a text that can be seen. `silent`: with none. `cut`: at the limit of length. `call`: the model called
+    `rlm.end_turn()`. `polling`: prime-agent ended the turn, because the model asked again and again whether something
+    had ended. Raise Broken for an end that is neither the model's doing nor prime-agent's.
     """
     if answer is None:
         raise Broken("the model gave no answer")
     if answer["stopReason"] == "stop":
-        return "answer"
+        visible = any(part["type"] == "text" and part["text"].strip() for part in answer["content"])
+        return "answer" if visible else "silent"
+    if answer["stopReason"] == "length":
+        return "cut"
     if answer["stopReason"] == "toolUse":
         for result in results:
             last_line = result.rpartition("\n")[2]
@@ -121,6 +145,25 @@ def ending_of(answer: dict | None, results: list[str]) -> str:
             if last_line.startswith(ENDED_FOR_POLLING):
                 return "polling"
     raise Broken(f"the last answer ended with {answer['stopReason']}, and not on purpose")
+
+
+def lost_worker(run: Path, before: float) -> bool:
+    """Say whether the daemon noted, before a moment, that the session's worker had ended by itself.
+
+    It then starts a new one, and says so nowhere else. Later notes do not count: the end of the unit ends the worker
+    too. Raise OSError when the log cannot be read, or is not whole.
+    """
+    folder = ("cfg", "logs")
+    names = [name for name in copies.names_in(run / "inside", *folder) if re.fullmatch(r"d\.sock\.\w+\.log", name)]
+    if not names:
+        raise FileNotFoundError("there is no log")
+    # Compared as texts, so that a time that does not exist does no harm: the model could write in this file.
+    latest = datetime.fromtimestamp(before, UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:23].encode()
+    logs = [copies.read_file(run / "inside", *folder, name, limit=copies.MAX_FILE) for name in names]
+    # The daemon makes a new file when the old one is gone.
+    if not all(log.startswith(b"supervisor started ") for log in logs):
+        raise OSError("its beginning is missing")
+    return any(when <= latest for log in logs for when in LOST_WORKER.findall(log))
 
 
 def result_of_unit(log: Path) -> str | None:
@@ -146,6 +189,10 @@ class Session:
         self.file: str | None = None
         self.last_answer: dict | None = None
         self.last_results: list[str] = []
+        self.last_frame: float | None = None
+        # The server's last error, until the model writes again.
+        self.failing: str | None = None
+        self.retries = {"errors": 0, "silent": 0}
         self.turn = 0
         self.copied = 0
         self.started: float | None = None
@@ -220,7 +267,11 @@ class Session:
             self.turn += 1
             self.last_answer = None
             sent = time.time()
-            self.ask("prompt_and_wait", until, message=message)
+            try:
+                self.ask("prompt_and_wait", until, message=message)
+            except Refused as error:
+                if error.error != SILENT:
+                    raise
             self.wait_for_quiet(until)
             ending = ending_of(self.last_answer, self.last_results)
             entries = self.count_entries()
@@ -231,13 +282,16 @@ class Session:
         """Wait until no command runs any more and the model has answered to the end of each.
 
         `prompt_and_wait` returns while a command still runs. Its end wakes the model for one more answer, up to 30
-        seconds later.
+        seconds later. Two quiet answers in a row are needed: a command can end, and wake the model, while prime-agent
+        makes the first.
         """
+        quiet = 0
         while True:
             status = self.ask("wait_for_headless_completion", until, waitForRlmQuiescence=True)
-            if status.get("lastTurnError"):
+            if status.get("lastTurnError") not in (None, SILENT):
                 raise Broken(f"a turn ended with an error: {status['lastTurnError']}")
-            if status["outstandingBackgroundJobs"] == 0 and not self.command_runs(until):
+            quiet = 0 if status["outstandingBackgroundJobs"] or self.command_runs(until) else quiet + 1
+            if quiet == 2:
                 return
             self.pause(POLL_SECONDS, until)
 
@@ -245,7 +299,7 @@ class Session:
         try:
             activities = self.ask("list_kernel_bash", until)["activities"]
         except Refused as error:
-            # No cell has run yet.
+            # No cell has run yet, or one has ended the kernel.
             if error.error == "Kernel is not running":
                 return False
             raise
@@ -343,7 +397,8 @@ class Session:
             self.lines.extend(lines)
 
         line = self.lines.popleft()
-        self.frames.write(b'{"time": %.6f, "frame": %s}\n' % (time.time(), line))
+        self.last_frame = time.time()
+        self.frames.write(b'{"time": %.6f, "frame": %s}\n' % (self.last_frame, line))
         frame = json.loads(line)
         if frame["type"] == "session_event" and frame["activeSessionId"] == self.id:
             event = frame["event"]
@@ -352,6 +407,15 @@ class Session:
                 self.copy("cell", event["toolCallId"])
             elif event["type"] == "message_end" and event["message"]["role"] == "assistant":
                 self.last_answer, self.last_results = event["message"], []
+                failed = event["message"]["stopReason"] == "error"
+                self.failing = event["message"].get("errorMessage") or "an error without words" if failed else None
+            elif event["type"] == "message_update":
+                self.failing = None
+            elif event["type"] == "auto_retry_start":
+                silent = event["errorMessage"] == SILENT
+                self.retries["silent" if silent else "errors"] += 1
+                if not silent:
+                    self.failing = event["errorMessage"]
         return frame
 
     def copy(self, kind: str, tool_call: str | None = None) -> None:
