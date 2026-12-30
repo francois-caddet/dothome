@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import trial
-from skilltrial import build
+from skilltrial import build, limit
 from tests.new_run import replaced
 
 
@@ -87,3 +87,54 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(trial.main(["check"]), 2)
         self.assertIn("COULD NOT RUN", str(said.call_args_list))
         self.assertIn("no window", str(said.call_args_list))
+
+
+class OneTest(unittest.TestCase):
+    def one(self, **drive) -> tuple[int, str]:
+        """Run the command `one` with a stand-in for the driver. Return its status and what it printed."""
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "outside").mkdir()
+            (run / "outside" / "facts.json").write_text(json.dumps({"request": "design", "arm": "with"}))
+            replaced_drive = mock.patch("skilltrial.session.drive", **drive)
+            with replaced_drive as driver, mock.patch("signal.signal"), mock.patch("builtins.print") as said:
+                status = trial.main(["one", folder])
+        driver.assert_called_once_with(run, build.messages("design", "with"))
+        return status, str(said.call_args_list)
+
+    def test_a_state_gives_a_status(self):
+        for state, reason, status, words in (
+            ("done", None, 0, "pass: the session has ended after 2 seconds, turns: 1"),
+            ("too-long", "not finished after 1200 seconds", 1, "FAIL: too long, not finished after 1200 seconds"),
+            ("broken", "the daemon died", 2, "COULD NOT RUN: the daemon died"),
+        ):
+            with self.subTest(state=state):
+                end = {"state": state, "reason": reason, "started": 1.0, "ended": 3.5, "turns": [{}]}
+                found, said = self.one(return_value=end)
+                self.assertEqual(found, status)
+                self.assertIn(words, said)
+
+    def test_an_error_of_the_driver_is_could_not_run(self):
+        status, said = self.one(side_effect=FileExistsError("used before"))
+        self.assertEqual(status, 2)
+        self.assertIn("COULD NOT RUN", said)
+        self.assertIn("used before", said)
+
+    def test_a_signal_is_could_not_run(self):
+        end = {"state": "done", "reason": None, "started": 1.0, "ended": 3.5, "turns": [{}]}
+        for moment, drive in (
+            ("while it drives", {"side_effect": trial.Stopped("SIGTERM")}),
+            ("after its end", {"return_value": end}),
+        ):
+            for stopped in (True, False):
+                with (
+                    self.subTest(moment=moment, stopped=stopped),
+                    mock.patch.object(limit, "stop", return_value=stopped) as stop,
+                    mock.patch.object(trial, "say_end", side_effect=trial.Stopped("SIGTERM")),
+                ):
+                    status, said = self.one(**drive)
+                    self.assertEqual(status, 2)
+                    self.assertIn("COULD NOT RUN: stopped by SIGTERM", said)
+                    stop.assert_called_once()
+                    [unit] = stop.call_args.args
+                    self.assertEqual(f"{unit} still runs" in said, not stopped)

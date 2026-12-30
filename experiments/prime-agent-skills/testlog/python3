@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Start the next program of this name in PATH, with the sitecustomize.py of this folder loaded.
+self=$(realpath -- "$0")
+here=${self%/*}
+name=${self##*/}
+
+set -f
+IFS=:
+for folder in $PATH; do
+    program=$folder/$name
+    if [ -x "$program" ] && [ ! -d "$program" ] && ! [ "$folder" -ef "$here" ]; then
+        case ":$PYTHONPATH:" in
+        *":$here:"*) ;;
+        *) export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" ;;
+        esac
+        exec "$program" "$@"
+    fi
+done
+echo "$name: command not found" >&2
+exit 127

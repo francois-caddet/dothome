@@ -81,6 +81,7 @@ def make_run(
     outside.mkdir(parents=True)
     for name in ("cfg", "home", "tmp", "sessions", "bin", "testlog"):
         (inside / name).mkdir(parents=True)
+    copy_test_log(inside / "bin")
     commit_made = make_repository(inside / "repo", request)
     write_json(inside / "cfg" / "settings.json", settings_of(model, thinking))
     write_json(inside / "cfg" / "models.json", models_of(model, base_url))
@@ -142,6 +143,13 @@ def models_of(model: str, base_url: str) -> dict:
             }
         }
     }
+
+
+def copy_test_log(bin: Path) -> None:
+    """Put the test log in the first folder of the run's PATH, under every name that Python has there."""
+    shutil.copy(EXP / "testlog" / "sitecustomize.py", bin)
+    for name in ("python3", "python", "python3.14"):
+        shutil.copy(EXP / "testlog" / "python3", bin / name)
 
 
 def copy_skill(name: str, target: Path) -> None:

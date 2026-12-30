@@ -1,0 +1,73 @@
+"""A local server with the interface of gufo. It answers from a script and keeps the body of every request."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOKENS = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}
+
+
+class Cell(str):
+    """An answer that calls prime-agent's one tool with this code."""
+
+
+class Cut(str):
+    """A text that ends because the server's limit of length is reached."""
+
+
+class Failure(str):
+    """An error 500 with this message, instead of an answer."""
+
+
+def serve(script: list[str]) -> tuple[str, list[dict]]:
+    """Start a server that gives one entry of a script to each request: a text, a Cell, a Cut or a Failure.
+
+    Return its address and the list of requests, which grows. A request after the end of the script is a Failure too.
+    The server ends with the program.
+    """
+    requests = []
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *arguments):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            with lock:
+                requests.append(body)
+                number = len(requests)
+            entry = script[number - 1] if number <= len(script) else Failure("the script has ended")
+            if isinstance(entry, Failure):
+                self.answer(500, "application/json", json.dumps({"error": {"message": entry}}).encode())
+            else:
+                self.answer(200, "text/event-stream", stream(entry, number, body["model"]))
+
+        def answer(self, status, kind, content):
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}/v1", requests
+
+
+def stream(entry: str, number: int, model: str) -> bytes:
+    """Return an answer in the streaming form of OpenAI's chat completions."""
+    delta, reason = {"content": entry}, "length" if isinstance(entry, Cut) else "stop"
+    if isinstance(entry, Cell):
+        function = {"name": "python_repl", "arguments": json.dumps({"code": entry})}
+        delta = {"tool_calls": [{"index": 0, "id": f"call/{number}", "type": "function", "function": function}]}
+        reason = "tool_calls"
+    chunks = [
+        {"choices": [{"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": None}]},
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]},
+        {"choices": [], "usage": TOKENS},
+    ]
+    common = {"id": f"answer-{number}", "object": "chat.completion.chunk", "created": 0, "model": model}
+    lines = [json.dumps(common | chunk) for chunk in chunks] + ["[DONE]"]
+    return "".join(f"data: {line}\n\n" for line in lines).encode()

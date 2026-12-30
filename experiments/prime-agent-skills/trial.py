@@ -6,29 +6,75 @@ Every command ends with status 0 for pass, 1 for fail and 2 for COULD NOT RUN.
 
 import argparse
 import json
+import signal
 import sys
 import traceback
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
-from skilltrial import build, limit
+from skilltrial import build, limit, session
 
 PASS, FAIL, COULD_NOT_RUN = 0, 1, 2
 WORDS = {PASS: "pass", FAIL: "FAIL", COULD_NOT_RUN: "COULD NOT RUN"}
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     commands.add_parser("check", help="try the write limit, and compare the versions with those of the last run")
+    one_run = commands.add_parser("one", help="drive the session of one run, in a folder that is already built")
+    one_run.add_argument("run", type=Path, metavar="RUN", help="the run's folder")
     options = parser.parse_args(arguments)
     try:
-        return {"check": check}[options.command]()
+        if options.command == "one":
+            return one(options.run)
+        return check()
     except Exception as error:
         print(traceback.format_exc(), file=sys.stderr)
         print(f"{WORDS[COULD_NOT_RUN]}: {error!r}")
         return COULD_NOT_RUN
+
+
+class Stopped(BaseException):
+    """A signal asked this program to end. The message is the signal's name."""
+
+
+def stop_on_signal(number: int, _) -> None:
+    # heavy-job can send the same signal more than once. What is left to do takes seconds, and must not be cut short.
+    # The programs started from here on ignore these signals too.
+    for each in STOP_SIGNALS:
+        signal.signal(each, signal.SIG_IGN)
+    raise Stopped(signal.Signals(number).name)
+
+
+def one(run: Path) -> int:
+    """Drive the session of one run. `outside/end.json` holds the result; the status only says how the session ended."""
+    try:
+        for each in STOP_SIGNALS:
+            signal.signal(each, stop_on_signal)
+        facts = json.loads((run / "outside" / "facts.json").read_text(encoding="utf-8"))
+        return say_end(session.drive(run, build.messages(facts["request"], facts["arm"])))
+    except Stopped as signal_name:
+        # Once more, for a signal that came while the unit was being stopped.
+        unit = session.unit_of(run)
+        left = "" if limit.stop(unit) else f", and {unit} still runs"
+        print(f"{WORDS[COULD_NOT_RUN]}: stopped by {signal_name}{left}")
+        return COULD_NOT_RUN
+
+
+def say_end(end: dict) -> int:
+    """Print how a session ended, and return the status for it."""
+    if end["state"] == "done":
+        turns, seconds = len(end["turns"]), end["ended"] - end["started"]
+        print(f"{WORDS[PASS]}: the session has ended after {seconds:.0f} seconds, turns: {turns}")
+        return PASS
+    if end["state"] == "too-long":
+        print(f"{WORDS[FAIL]}: too long, {end['reason']}")
+        return FAIL
+    print(f"{WORDS[COULD_NOT_RUN]}: {end['reason']}")
+    return COULD_NOT_RUN
 
 
 def check() -> int:
