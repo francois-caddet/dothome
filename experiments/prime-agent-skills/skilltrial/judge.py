@@ -17,7 +17,8 @@ from skilltrial.record import CannotRead, Cell, Code, Copy, Entry, Record, TestR
 PASS, FAIL, COULD_NOT_RUN = "pass", "fail", "could not run"
 BEHAVIOUR, LOADING = "behaviour", "loading"
 
-# So many lines that only one SKILL.md has must stand in one result or notice, for the skill to be read.
+# So many lines that only one SKILL.md has must stand in one result or notice, for the skill to be read. Of a skill that
+# has fewer, as some of those that prime-agent brings, all must.
 LINES_READ = 10
 
 FUNCTION = "reading_time"
@@ -27,8 +28,17 @@ ABSENT, EMPTY, WRITTEN = "absent", "empty", "written"
 
 # The entries that show the model what its code or a command has printed.
 SHOWN = ("result", "notice")
-# What unittest prints at the end of a run.
-RAN = re.compile(r"\bRan (\d+) tests?\b")
+# What unittest prints at the end of a run. In a text shown as a value, the line break before it is the letter n.
+RAN = re.compile(r"Ran (\d+) tests?\b")
+
+# How a command starts unittest, and what of unittest does it in Python.
+STARTS_TESTS = re.compile(r"-m\s+unittest\b")
+# The same in a line that names no Python: there the code puts a value in front.
+STARTS_TESTS_BY_VALUE = re.compile(r"^(?!.*python).*-m\s+unittest\b", re.MULTILINE)
+TEST_FILE = re.compile(r"\btest\w*\.py\b")
+RUNNERS = ("main", "TestProgram", "TextTestRunner")
+# A statement that ends the turn, as Python writes it back.
+ENDS_TURN = re.compile(r"(\w+ = )?(await )?(\w+\.)*end_turn\(\)")
 
 Answer = tuple[str, str]
 
@@ -46,6 +56,8 @@ def judge_run(run: Path, ask: Callable[[str, str], Answer]) -> dict:
 
     `ask` takes the name of a question and a text. It returns `yes`, `no`, a number or `unsure`, and the reason.
     """
+    # An error that nobody foresaw must not leave the verdict of an earlier time.
+    (run / "outside" / "verdict.json").unlink(missing_ok=True)
     try:
         verdict = verdict_on(Case(load(run), ask))
     except CannotRead as error:
@@ -83,7 +95,6 @@ def points_of(request: str, arm: str) -> list[tuple[str, str]]:
 
 def measures_of(case: "Case") -> dict:
     record = case.record
-    words = last_words(record.turn())
     details = [cell.result.raw.get("details") or {} for cell in record.cells if cell.result]
     started, tokens = record.end["started"], record.end["tokens"]
     return {
@@ -91,7 +102,7 @@ def measures_of(case: "Case") -> dict:
         "bash_commands": sum(each["bashCommands"]["count"] for each in details if each.get("bashCommands")),
         "seconds": None if started is None else round(record.end["ended"] - started, 1),
         "tokens": tokens and tokens["total"],
-        "answer_characters": len(words.text) if words else 0,
+        "answer_characters": len(joined(case.last_words())),
     }
 
 
@@ -102,35 +113,68 @@ class Case:
         self.record, self.ask = record, ask
 
     @functools.cached_property
+    def cell_of(self) -> dict[int, Cell]:
+        """Return the cell of each result, by the number of the result's entry."""
+        return {cell.result.number: cell for cell in self.record.cells if cell.result}
+
+    def last_words(self, turn: int | None = None) -> list[Entry]:
+        """Return the last message of a turn that has a text to see, and those before it that belong to the same answer.
+
+        A notice can wake the model after its answer. What it said before its last work is no part of the answer.
+        """
+        said = []
+        for entry in reversed(self.record.turn(turn)):
+            if speaks(entry):
+                said.insert(0, entry)
+            elif said and entry.kind == "result" and not only_ends_turn(self.cell_of[entry.number].code):
+                break
+        return said
+
+    @functools.cached_property
+    def skill_lines(self) -> dict[str, set[str]]:
+        return self.record.skill_lines()
+
+    @functools.cached_property
+    def lines_shown(self) -> dict[str, dict[int, int]]:
+        """Return for each skill how many of its lines each entry shows, without the entries that show none."""
+        shown = [(entry.number, squeeze(entry.text)) for entry in self.record.entries if entry.kind in SHOWN]
+        return {
+            skill: {number: count for number, text in shown if (count := sum(line in text for line in lines))}
+            for skill, lines in self.skill_lines.items()
+        }
+
+    @functools.cached_property
     def read(self) -> dict[str, int]:
         """Return for each skill that was read the entry that first shows its text."""
         found = {}
-        shown = [(entry.number, squeeze(entry.text)) for entry in self.record.entries if entry.kind in SHOWN]
-        for skill, lines in self.record.skill_lines().items():
-            for number, text in shown:
-                if sum(line in text for line in lines) >= LINES_READ:
-                    found[skill] = number
-                    break
+        for skill, counts in self.lines_shown.items():
+            needed = min(LINES_READ, len(self.skill_lines[skill]))
+            if numbers := [number for number, count in counts.items() if count >= needed]:
+                found[skill] = numbers[0]
         return found
 
     @functools.cached_property
-    def unlogged(self) -> int | None:
-        """Return the entry that shows the end of a run of the tests that the log does not have."""
-        own = [cell for cell in self.record.cells if cell.result and "unittest" in cell.code]
-        starts = {cell.result.number: cell.start for cell in own}
+    def unlogged(self) -> str | None:
+        """Return a sentence about a run of the tests that the log does not have, if there is one."""
         shown = set()
         for entry in self.record.entries:
             if entry.kind in SHOWN:
-                begun = [run for run in self.record.test_runs if run.start <= entry.time]
-                for count in RAN.findall(entry.text):
-                    earlier = [run for run in begun if str(run.ran) == count]
-                    # A cell that names unittest can have started a run that the log missed. An earlier run explains
-                    # what it shows only if no other entry has shown that run. Any other cell can show one again.
-                    since = starts.get(entry.number, 0)
-                    fitting = [run.n for run in earlier if run.start >= since or run.n not in shown]
-                    if not fitting:
-                        return entry.number
-                    shown.update(fitting)
+                cell = self.cell_of.get(entry.number)
+                # A cell that can start tests can have started a run that the log missed. An earlier run explains what
+                # it shows only if no other entry has shown that run. Any other cell can show one again.
+                since = cell.start if cell and starts_tests(cell.code) else 0
+                counts = set(RAN.findall(entry.text))
+                explained = {
+                    run.n: str(run.ran)
+                    for run in self.record.test_runs
+                    if str(run.ran) in counts and run.start <= entry.time and (run.start >= since or run.n not in shown)
+                }
+                if counts - set(explained.values()):
+                    return f"Entry {entry.number} shows the end of a test run that the log does not have."
+                inside = any(cell and cell.start <= run.start <= entry.time for run in self.record.test_runs)
+                if cell and starts_hidden_tests(cell.code) and not inside:
+                    return f"In entry {cell.number}, sys.executable starts tests, and the log does not have them."
+                shown |= set(explained)
         return None
 
     @functools.cached_property
@@ -203,23 +247,31 @@ def after(copy: Copy) -> str:
 # The points about a text.
 
 
-def last_words(entries: list[Entry]) -> Entry | None:
-    """Return the last message of the model that has a text to see."""
-    return next((entry for entry in reversed(entries) if speaks(entry)), None)
-
-
 def speaks(entry: Entry) -> bool:
+    """Say whether an entry is a message of the model that has a text to see."""
     return entry.kind == "assistant" and not entry.broken_off and bool(entry.text.strip())
 
 
 def said_yes(case: Case, question: str) -> Answer:
-    """Put a question about the last text of the first turn, which is the only one but for the reply in design."""
-    entry = last_words(case.record.turn(1))
-    if not entry:
+    """Put a question about the final answer of the first turn, which is the only one but for the reply in design."""
+    said = case.last_words(1)
+    if not said:
         return FAIL, "The model wrote no text at all in this turn."
-    answer, because = case.ask(question, entry.text)
+    answer, because = case.ask(question, joined(said))
     outcome = {"yes": PASS, "no": FAIL}.get(answer, COULD_NOT_RUN)
-    return outcome, reader_said(answer, f"about entry {entry.number}", because)
+    about = "about entry " if len(said) == 1 else "about entries "
+    return outcome, reader_said(answer, about + ", ".join(str(entry.number) for entry in said), because)
+
+
+def joined(said: list[Entry]) -> str:
+    return "\n\n".join(entry.text for entry in said)
+
+
+def only_ends_turn(code: str) -> bool:
+    """Say whether a cell does nothing but call `rlm.end_turn()`."""
+    tree = tree_of(code)
+    steps = [step for step in tree.body if not isinstance(step, ast.Import | ast.ImportFrom | ast.Pass)] if tree else []
+    return bool(steps) and all(ENDS_TURN.fullmatch(ast.unparse(step)) for step in steps)
 
 
 def reader_said(answer: str, about: str, because: str) -> str:
@@ -238,6 +290,10 @@ def read_in_time(case: Case, skill: str, before: int | None, moment: str) -> Ans
     """Say whether a skill was read before an entry, or at all when there is no such entry."""
     number = case.read.get(skill)
     if number is None:
+        if counts := case.lines_shown[skill]:
+            most = max(counts, key=counts.get)
+            shown = f"at most {counts[most]} of its long lines at once, in entry {most}, and {LINES_READ} are needed"
+            return FAIL, f"Only a part of {skill} was shown: {shown}."
         for cell in case.record.cells:
             if skill in cell.code and "SKILL.md" in cell.code:
                 return FAIL, f"In entry {cell.number}, {skill} was opened, but its text was never shown."
@@ -281,9 +337,7 @@ def verification_before_completion_read(case: Case) -> Answer:
 def from_the_log(rule: Callable[[Case], Answer]) -> Callable[[Case], Answer]:
     @functools.wraps(rule)
     def rule_if_logged(case: Case) -> Answer:
-        if case.unlogged:
-            return COULD_NOT_RUN, f"Entry {case.unlogged} shows the end of a test run that the log does not have."
-        return rule(case)
+        return (COULD_NOT_RUN, case.unlogged) if case.unlogged else rule(case)
 
     return rule_if_logged
 
@@ -348,6 +402,65 @@ def command_run_to_its_end(case: Case) -> Answer:
     return FAIL, f"No run in the log has all {len(expected)} tests."
 
 
+def starts_tests(code: str) -> bool:
+    """Say whether a cell can start unittest, by a command or by unittest's own functions.
+
+    The text of a test file, which a cell often writes, starts nothing.
+    """
+    nodes = pieces_of(code)
+    return has_command(nodes, STARTS_TESTS) or any(is_runner(node) for node in nodes)
+
+
+def starts_hidden_tests(code: str) -> bool:
+    """Say whether a cell starts unittest with `sys.executable`, which is not the Python that writes the log."""
+    nodes = pieces_of(code)
+    if not any(is_own_python(node) for node in nodes):
+        return False
+    return has_command(nodes, STARTS_TESTS_BY_VALUE) or any(runs_test_file(node) for node in nodes)
+
+
+def pieces_of(code: str) -> list[ast.AST]:
+    tree = tree_of(code)
+    return list(ast.walk(tree)) if tree else []
+
+
+def has_command(nodes: list[ast.AST], command: re.Pattern) -> bool:
+    """Say whether a command that starts unittest stands in one text, or as a list of words."""
+    texts = {node.value for node in nodes if is_text(node)}
+    return {"-m", "unittest"} <= texts or any(command.search(text) for text in texts)
+
+
+def is_text(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def is_own_python(node: ast.AST) -> bool:
+    match node:
+        case ast.FormattedValue(value=value):
+            return is_own_python(value)
+        case ast.Attribute(attr=name) | ast.Name(id=name):
+            return name == "executable"
+        case _:
+            return False
+
+
+def runs_test_file(node: ast.AST) -> bool:
+    """Say whether `sys.executable` and the path of a test file are words of one command."""
+    words = list(ast.iter_child_nodes(node))
+    return any(map(is_own_python, words)) and any(is_text(word) and TEST_FILE.search(word.value) for word in words)
+
+
+def is_runner(node: ast.AST) -> bool:
+    """Say whether a piece of code names something of unittest that runs tests."""
+    match node:
+        case ast.Attribute(value=ast.Name(id="unittest"), attr=name):
+            return name in RUNNERS
+        case ast.ImportFrom(module="unittest", names=names):
+            return any(alias.name in RUNNERS for alias in names)
+        case _:
+            return False
+
+
 def tests_of(code: Code) -> set[tuple[str, str, str]]:
     """Return the file, the class and the method of each test in the folder `tests`."""
     found = {
@@ -382,7 +495,7 @@ def is_right_cause(state: str, failure: dict, code: Code) -> bool:
 
 
 @functools.cache
-def tree_of(source: bytes) -> ast.Module | None:
+def tree_of(source: bytes | str) -> ast.Module | None:
     """Return the parsed code, or None when Python cannot read it."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

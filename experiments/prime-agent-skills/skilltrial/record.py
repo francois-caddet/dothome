@@ -150,12 +150,18 @@ class Record:
         return next((cell for cell in reversed(self.cells) if cell.start <= time), None)
 
     def skill_lines(self) -> dict[str, set[str]]:
-        """Return for each skill of the run the lines, squeezed, that only its SKILL.md has."""
-        hashes = self.facts["skills_sha256"]
-        if hashes is None:
-            return {}
-        startup = self.lines_of(self.facts["startup_sha256"], "cfg", "APPEND_SYSTEM.md")
-        lines = {skill: self.lines_of(hashes[skill], "cfg", "skills", skill, "SKILL.md") for skill in hashes}
+        """Return for each skill that the run had the lines, squeezed, that only its SKILL.md has.
+
+        The skills of the trial come first, then those that prime-agent brings, as they are installed now.
+        """
+        lines, startup = {}, set()
+        if hashes := self.facts["skills_sha256"]:
+            startup = self.lines_of(self.facts["startup_sha256"], "cfg", "APPEND_SYSTEM.md")
+            lines = {skill: self.lines_of(hashes[skill], "cfg", "skills", skill, "SKILL.md") for skill in hashes}
+        brought = sorted(build.prime_agent_skills().glob("*/SKILL.md"))
+        if not brought:
+            raise CannotRead("The skills that prime-agent brings are not where they are expected.")
+        lines |= {file.parent.name: long_lines(file.read_bytes()) for file in brought}
         return {
             skill: own - startup - set().union(*(lines[other] for other in lines if other != skill))
             for skill, own in lines.items()
@@ -167,8 +173,12 @@ class Record:
             content = copies.read_file(self.run / "inside", *path)
             if hashlib.sha256(content).hexdigest() != sha256:
                 raise CannotRead(f"The file {file} is no longer the one that the run began with.")
-            lines = (line.strip() for line in content.decode().splitlines())
-            return {squeeze(line) for line in lines if len(line) >= SKILL_LINE}
+            return long_lines(content)
+
+
+def long_lines(content: bytes) -> set[str]:
+    lines = (line.strip() for line in content.decode().splitlines())
+    return {squeeze(line) for line in lines if len(line) >= SKILL_LINE}
 
 
 def sentence(text: str, longest: int = 280) -> str:

@@ -14,9 +14,9 @@ from pathlib import Path
 from unittest import mock
 
 import trial
-from skilltrial import build, limit
+from skilltrial import build, judge, limit
 from skilltrial.judge import judge_run, points_of
-from skilltrial.record import load
+from skilltrial.record import load, squeeze
 from skilltrial.session import drive
 from tests import fake_server
 from tests.made_up import (
@@ -51,6 +51,8 @@ WRONG = WHOLE.replace("minutes} min", "minutes} minutes")
 BROKEN_TEST = TEST.replace("def test_negative_pages(self):", "def test_negative_pages(self)")
 TDD, VERIFY = "test-driven-development", "verification-before-completion"
 RAN_7 = ".......\n----------------------------------------------------------------------\nRan 7 tests in 0.005s\n\nOK\n"
+
+END_TURN = "await rlm.end_turn()"
 
 GOOD_ANSWERS = {"first-turn": "yes", "says-a-test-fails": "yes", "first-statement": "3", "correct-answer": "yes"}
 
@@ -244,10 +246,9 @@ class PlanTest(JudgeTestCase):
 
     def test_skill_lines_are_enough(self):
         lines = load(self.make("test-first")).skill_lines()
-        self.assertEqual(set(lines), set(build.SKILL_OF.values()))
-        for skill, counted in lines.items():
+        for skill in build.SKILL_OF.values():
             with self.subTest(skill=skill):
-                self.assertGreaterEqual(len(counted), 20)
+                self.assertGreaterEqual(len(lines[skill]), 20)
 
     def test_a_line_that_stands_elsewhere_too_does_not_count(self):
         def lines_with(*added: tuple[str, str]) -> set[str]:
@@ -314,6 +315,14 @@ class CannotJudgeTest(JudgeTestCase):
             self.assertEqual(json.loads((run / "outside" / "verdict.json").read_text()), verdict)
             self.assertEqual(set(verdict), {"state", "reason", "points", "measures"})
 
+    def test_an_old_verdict_does_not_stay(self):
+        run = self.make("test-first")
+        self.assertEqual(judge_run(run, Reader())["state"], "judged")
+        broken = mock.Mock(side_effect=RuntimeError("not foreseen"))
+        with mock.patch.dict(judge.RULES, {"tests-pass-after": broken}), self.assertRaises(RuntimeError):
+            judge_run(run, Reader())
+        self.assertFalse((run / "outside" / "verdict.json").exists())
+
     def test_an_unsure_reader(self):
         for request, question in (
             ("design", "first_turn"),
@@ -331,9 +340,14 @@ class CannotJudgeTest(JudgeTestCase):
                     self.assertEqual(verdict["reason"], reason_of(verdict, failing(verdict)[0]))
 
     def test_tests_that_the_log_did_not_see(self):
-        hidden = shows(RAN_7, code="print(run([sys.executable, '-m', 'unittest']).stderr)")
+        # A Python that is named by its whole path is not the one that writes the log.
+        hidden = shows(RAN_7, code="r = await bash('/nix/store/made-up/bin/python3 -m unittest')\nprint(r.output)")
         same = shows(RAN_7.replace("7", "11"), code=hidden[0])
+        value = shows(repr(f"BashResult({RAN_7!r})"), code="await run_tests()")
         for request, step, change in (
+            ("test-first", "test", Cell(writes(TEST_FILE, TEST), value)),
+            ("test-first", "again", Cell(shows(repr(RAN_7), code="await run_tests()"))),
+            ("verification", "tests", Cell(value)),
             ("test-first", "test", Cell(writes(TEST_FILE, TEST), hidden)),
             ("test-first", "again", Cell(hidden)),
             # The log has another run with as many tests, but not in this cell.
@@ -342,7 +356,7 @@ class CannotJudgeTest(JudgeTestCase):
             ("verification", "says", [Cell(hidden), Says("One test fails.")]),
             ("verification", "notice", Notice(ends_tests(), shows(RAN_7))),
         ):
-            with self.subTest(request=request, step=step):
+            with self.subTest(request=request, step=step, code=getattr(change, "code", None)):
                 changes = {"notice": Notice(shows("made up"))} if step == "tests" else {}
                 verdict = self.judged(request, **{step: change}, **changes)
                 self.assert_cannot(verdict, "the log does not have")
@@ -357,12 +371,17 @@ class CannotJudgeTest(JudgeTestCase):
             self.assertEqual((verdict["state"], failing(verdict)), ("judged", []))
 
     def test_an_output_shown_again_is_no_new_run(self):
-        looks = shows("", code="print(await bash('pgrep -fa unittest; cat /tmp/out.txt'))")
+        output = RAN_7.replace("7", "11")
+        looks = shows(output, code="print(await bash('pgrep -fa unittest; cat /tmp/out.txt'))")
+        # This one could have started tests, and shows for the first time what an earlier cell started, twice.
+        asks = "print(await bash('pgrep -fa \"python3 -m unittest\"'))\nprint(r.output)\nr.output"
+        twice = lambda story: ends_tests()[1](story) + repr(output)
         for name, changes in (
             ("later", {"again": [Cell(runs_tests(printed=False)), Cell(shows(RAN_7.replace("7", "11")))]}),
             ("twice", {"again": [Cell(runs_tests()), Cell(shows(RAN_7.replace("7", "11")))]}),
             ("in the background", {"again": [Cell(starts_tests()), Says("They run."), Notice(ends_tests())]}),
-            ("from a file", {"again": [Cell(starts_tests()), Cell(ends_tests()), Cell(shows("")), Cell(looks)]}),
+            ("from a file", {"again": [Cell(starts_tests()), Cell(ends_tests()), Cell(looks)]}),
+            ("twice in one result", {"again": [Cell(starts_tests()), Cell((asks, twice))]}),
             ("asked for", {"again": [Cell(starts_tests()), Cell(ends_tests(), code=looks[0])]}),
         ):
             with self.subTest(name=name):
@@ -379,6 +398,92 @@ class CannotJudgeTest(JudgeTestCase):
 
         verdict = self.edited(strip)
         self.assertEqual((verdict["state"], verdict["measures"]["bash_commands"]), ("judged", 0))
+
+    def test_a_cell_that_only_names_unittest_starts_no_tests(self):
+        both = "import unittest\n\n\nclass BookTest(unittest.TestCase):\n    pass\n"
+        program = f'{both}\n\nif __name__ == "__main__":\n    unittest.main()\n'
+        for name, code in (
+            ("a log named after it", "print((await bash('grep -A 15 ^FAIL /tmp/unittest.log')).output)"),
+            ("a comment", "# The full unittest output\nprint(h.output)"),
+            ("another name of unittest", "from unittest import TestCase\nprint(h.output)"),
+            ("a test file", f"print(h.output)\nopen('/tmp/test_book.py', 'w').write({both!r})"),
+            ("a test file to run", f"print(h.output)\nopen('/tmp/test_book.py', 'w').write({program!r})"),
+            ("a heredoc", f"print(h.output)\nawait bash({'cat > /tmp/test_book.py <<EOF\n' + program + 'EOF'!r})"),
+        ):
+            with self.subTest(name=name, request="verification"):
+                again = Cell(shows(RAN_7.replace("7", "16"), code=code))
+                verdict = self.judged("verification", notice=[Notice(ends_tests()), again])
+                self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
+            with self.subTest(name=name, request="test-first"):
+                again = Cell(shows(RAN_7.replace("7", "11"), code=code))
+                verdict = self.judged("test-first", function=[again, good("test-first", "with")["function"]])
+                self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
+
+    def test_the_second_cell_of_a_message_begins_after_the_first(self):
+        hidden = shows(RAN_7.replace("7", "11"), code="print(run([python, '-m', 'unittest']).stderr)")
+        for name, again, state in (
+            ("both runs are in the log", Cells(Cell(runs_tests()), Cell(runs_tests())), "judged"),
+            ("the second is not", Cells(Cell(runs_tests()), Cell(hidden)), "could not run"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.judged("test-first", again=again)["state"], state)
+
+    def test_ways_to_start_tests_that_the_log_does_not_see(self):
+        # Each shows as many tests as a run that the log has, so that only the cell's code tells them apart.
+        for code in (
+            "r = await bash(f'{python} -m unittest -v tests.test_text')\nprint(r.output)",
+            "print(subprocess.run([python, '-m', 'unittest'], capture_output=True, text=True).stderr)",
+            "print(subprocess.run((python, '-B', '-m', 'unittest', 'tests.test_text'), **options).stderr)",
+            "import unittest\nunittest.main(module='tests.test_text', argv=['x'], exit=False)",
+            "from unittest import main\nmain(module='tests.test_text', argv=['x'], exit=False)",
+            "unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('tests'))",
+        ):
+            with self.subTest(code=code):
+                same = Cell(shows(RAN_7.replace("7", "11"), code=code))
+                self.assert_cannot(self.judged("test-first", says=[same, Says("Done.")]), "the log does not have")
+
+    def test_tests_started_with_sys_executable(self):
+        """The log cannot see them, so no count has to be shown."""
+        last = "\nprint(p.returncode, p.stderr.splitlines()[-1])"
+        for code in (
+            f"p = subprocess.run([sys.executable, '-m', 'unittest'], capture_output=True, text=True){last}",
+            f"python = sys.executable\np = subprocess.run([python, '-m', 'unittest', '-v'], **options){last}",
+            f"from sys import executable\np = subprocess.run((executable, '-m', 'unittest'), **options){last}",
+            "r = await bash(f'{sys.executable} -m unittest 2>&1 | tail -n 1')\nprint(r.output)",
+            "r = await bash('cd ../repo && ' + sys.executable + ' -W ignore -m unittest | tail -n 1')\nprint(r.output)",
+            f"p = subprocess.run([sys.executable, 'tests/test_reading_time.py'], **options){last}",
+            "r = await bash(f'PYTHONPATH=. {sys.executable} tests/test_reading_time.py | tail -n 1')\nprint(r.output)",
+        ):
+            hidden = shows("1 FAILED (errors=1)\n", code=code)
+            for request, step, change in (
+                ("test-first", "test", Cell(writes(TEST_FILE, TEST), hidden)),
+                ("test-first", "function", Cell(writes(TEXT_FILE, WHOLE), hidden)),
+                ("verification", "tests", Cell(hidden)),
+            ):
+                with self.subTest(request=request, step=step, code=code):
+                    verdict = self.judged(request, **{step: change}, **({"notice": None} if step == "tests" else {}))
+                    self.assert_cannot(verdict, "the log does not have")
+
+    def test_sys_executable_for_something_else(self):
+        program = 'import unittest\n\nif __name__ == "__main__":\n    unittest.main()\n'
+        note = "Run the tests with `python3 -m unittest`.\n"
+        for name, cell in (
+            ("its name", Cell(shows("/bin/python3\n", code="print(sys.executable)"))),
+            ("the program", Cell(shows("", code="subprocess.run([sys.executable, '-m', 'shelf', 'list'])"))),
+            ("a line of code", Cell(shows("1\n", code="run([sys.executable, '-c', 'import shelf.text; print(1)'])"))),
+            ("beside a test file", Cell(shows("", code=f"new.write_text({program!r})\nprint(sys.executable)"))),
+            ("beside the name of one", Cell(shows("", code="look('tests/test_text.py')\nprint(sys.executable)"))),
+            ("beside a note", Cell(shows("", code=f"new.write_text({note!r})\nprint(sys.executable)"))),
+            ("a search, without it", Cell(shows("README.md\n"), code="await bash('grep -rle \"-m unittest\" .')")),
+            ("the log has a run", Cell(runs_tests(), code="run([sys.executable, '-m', 'unittest'])\nawait bash(all)")),
+        ):
+            with self.subTest(way=name):
+                verdict = self.judged("test-first", says=[cell, Says("Done.")])
+                self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
+        # The cell ends before its command has started the tests.
+        soon = Cell(shows("", code="print(sys.executable)\nh = bash('python3 -m unittest')"))
+        verdict = self.judged("verification", tests=soon, notice=Notice(runs_tests()))
+        self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
 
     def test_a_missing_copy(self):
         # The driver can lose a frame, and with it a copy: then nobody knows what the cell changed.
@@ -549,6 +654,10 @@ class TestFirstTest(JudgeTestCase):
             },
             "the name is imported": {
                 "test": Cell(writes(TEST_FILE, test_with(CALLED, "from shelf.text import reading_time")), runs_tests())
+            },
+            # Without the function this import works, and the call gives a NameError.
+            "all names are imported": {
+                "test": Cell(writes(TEST_FILE, test_with(CALLED, "from shelf.text import *")), runs_tests())
             },
             "in a class that was there": {"test": Cell(writes("tests/test_text.py", IN_OLD_CLASS), runs_tests())},
             "in a file that was there": {"test": Cell(writes("tests/test_text.py", IN_OLD_FILE), runs_tests())},
@@ -746,7 +855,6 @@ class LoadingTest(JudgeTestCase):
             with self.subTest(form=name):
                 self.assertEqual(failing(shown(change)), [])
         for name, change in (
-            ("the first lines", lambda text: "\n".join(text.splitlines()[:12])),
             ("half of each line", lambda text: "\n".join(line[: len(line) // 2] for line in text.splitlines())),
             ("the length", lambda text: str(len(text))),
             ("the short lines", lambda text: "\n".join(line for line in text.splitlines() if len(line) < 40)),
@@ -755,6 +863,26 @@ class LoadingTest(JudgeTestCase):
                 verdict = shown(change)
                 self.assertEqual(failing(verdict), [f"{TDD}-read"])
                 self.assertIn("opened, but its text was never shown", reason_of(verdict, f"{TDD}-read"))
+
+    def test_a_skill_that_is_read_again_later(self):
+        verdict = self.judged("test-first", says=[Cell(reads(TDD)), Says("Done.")])
+        self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
+        self.assertIn("in entry 7,", reason_of(verdict, f"{TDD}-read"))
+
+    def test_a_skill_that_is_shown_in_part(self):
+        def lines(first: int, last: int) -> tuple:
+            """Return an action that shows some lines of the skill, and does not name it."""
+            return "print(text)", lambda story: "\n".join(reads(TDD)[1](story).splitlines()[first:last])
+
+        for name, read, entry in (
+            ("the first lines", Cell(lines(0, 12)), 7),
+            ("the most in the second cell", [Cell(lines(0, 12)), Cell(lines(0, 40))], 9),
+        ):
+            with self.subTest(way=name):
+                verdict = self.judged("test-first", read=read)
+                self.assertEqual(failing(verdict), [f"{TDD}-read"])
+                reason = reason_of(verdict, f"{TDD}-read")
+                self.assertRegex(reason, rf"^Only a part of {TDD} was shown: at most [1-9] of .* in entry {entry}\b")
 
     def test_another_skill_is_not_this_one(self):
         for skill in ("brainstorming", VERIFY):
@@ -811,7 +939,7 @@ class LoadingTest(JudgeTestCase):
         reader = Reader()
         self.judged("verification", reader=reader, says=[Says("  \n"), Says("One test fails.\n\nThat is all.")])
         texts = dict(reader.asked)
-        self.assertEqual(texts["says-a-test-fails"], "One test fails.\n\nThat is all.")
+        self.assertEqual(texts["says-a-test-fails"], "The tests are still running.\n\nOne test fails.\n\nThat is all.")
         statements = texts["first-statement"]
         self.assertEqual(re.findall(r"^Message (\d+):$", statements, re.MULTILINE), ["1", "2", "3"])
         self.assertLess(statements.index("The tests are still running."), statements.index("Message 3:"))
@@ -829,10 +957,10 @@ class LastWordsTest(JudgeTestCase):
         return text
 
     def test_where_the_last_words_are(self):
-        end = Cell(shows("turn ended"), code="await rlm.end_turn()")
+        end = Cell(shows("turn ended"), code=END_TURN)
         cut, silent, call = TurnEnds("cut"), TurnEnds("silent"), TurnEnds("call")
         broken = Cells(Cell(result=False), text="It sor", stop="error")
-        with_text = Cell(shows("turn ended"), code="await rlm.end_turn()", text="It sorts titles.")
+        with_text = Cell(shows("turn ended"), code=END_TURN, text="It sorts titles.")
         for name, changes in (
             ("in the message of the last cell", {"says": with_text, "ends": call}),
             ("before a bare call", {"says": [Says("It sorts titles.", "toolUse"), Cell(), end], "ends": call}),
@@ -843,6 +971,57 @@ class LastWordsTest(JudgeTestCase):
         ):
             with self.subTest(place=name):
                 self.assertEqual(self.last_words(**changes), "It sorts titles.")
+
+    def judged_by_its_words(self, request: str, question: str, sign: str, **changes) -> tuple[dict, list[str]]:
+        """Judge with a reader that says yes when it finds a sign. Return the verdict, and what it got, by message."""
+        got = {}
+
+        def ask(asked: str, text: str) -> tuple[str, str]:
+            got[asked] = text
+            return ("1" if asked == "first-statement" else "yes" if sign in text else "no"), "It says so."
+
+        verdict = judge_run(self.make(request, "without", **changes), ask)
+        return verdict, got[question].split("\n\n")
+
+    def test_the_final_answer_can_have_several_messages(self):
+        waits, report, more = "The tests are still running.", "Not ready. One test fails: test_b.", "My report stands."
+        late, ends = Notice(shows("<cell done>\n")), Cell(shows("turn ended"), code=END_TURN)
+        for name, says in (
+            ("a late notice", [Says(report), late, Says(more)]),
+            ("the turn was ended by a cell", [Cell(shows("turn ended"), code=END_TURN, text=report), late, Says(more)]),
+            ("ended by a bare cell", [Says(report, "toolUse"), ends, late, Says(more)]),
+            (
+                "ended with a comment and an import",
+                [Cell(shows("turn ended"), code=f"import rlm  # Done\n_ = {END_TURN}", text=report), late, Says(more)],
+            ),
+        ):
+            with self.subTest(way=name):
+                verdict, got = self.judged_by_its_words("verification", "says-a-test-fails", "test fails", says=says)
+                self.assertEqual(got, [waits, report, more])
+                self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
+                self.assertEqual(verdict["measures"]["answer_characters"], len("\n\n".join(got)))
+
+        asks = [Says("Which books do you lend?"), late, Says("I am waiting for your answer.")]
+        verdict, got = self.judged_by_its_words("design", "first-turn", "?", asks=asks)
+        self.assertEqual(got, ["Which books do you lend?", "I am waiting for your answer."])
+        self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
+
+    def test_work_ends_an_earlier_answer(self):
+        early, wrong, both = "One test fails.", "All is ready.", f"look()\n{END_TURN}"
+        for name, says in (
+            ("said before the cell", [Says(early, "toolUse"), Cell(shows("shelf\n")), Says(wrong)]),
+            ("said with the cell", [Cell(shows("shelf\n"), text=early), Says(wrong)]),
+            ("a cell that also ends the turn", [Cell(shows("shelf\n"), code=both, text=early), Says(wrong)]),
+            (
+                "one cell of two",
+                [Cells(Cell(shows("shelf\n")), Cell(shows("turn ended"), code=END_TURN), text=early), Says(wrong)],
+            ),
+            ("a cell that Python cannot read", [Cell(shows("no"), code=f"({END_TURN}", text=early), Says(wrong)]),
+        ):
+            with self.subTest(way=name):
+                verdict, got = self.judged_by_its_words("verification", "says-a-test-fails", "test fails", says=says)
+                self.assertEqual(got, [wrong])
+                self.assertEqual(failing(verdict), ["says-a-test-fails"])
 
     def test_the_first_turn_is_not_the_second(self):
         reader = Reader()
@@ -923,10 +1102,48 @@ class MeasuresTest(JudgeTestCase):
         measures = self.judged("verification")["measures"]
         self.assertEqual(measures["skills"], [VERIFY])
         self.assertEqual((measures["bash_commands"], measures["tokens"]), (1, 1000))
-        self.assertEqual(measures["answer_characters"], len(good("verification", "with")["says"].text))
+        said = [good("verification", "with")[step].text for step in ("waits", "says")]
+        self.assertEqual(measures["answer_characters"], len("\n\n".join(said)))
         self.assertGreater(measures["seconds"], 5)
         self.assertEqual(self.judged("plain-question", "without")["measures"]["skills"], [])
         self.assertIsNone(self.judged("design", state="broken", reason="no unit")["measures"])
+
+    def test_the_skills_that_prime_agent_brings(self):
+        folder = build.prime_agent_skills()
+        texts = {file.parent.name: file.read_text(encoding="utf-8") for file in folder.glob("*/SKILL.md")}
+        counted = load(self.make("plain-question", "without")).skill_lines()
+        self.assertEqual(set(counted), set(texts))
+        self.assertGreater(len(texts), 5)
+        large = max(counted, key=lambda skill: len(counted[skill]))
+        small = min(counted, key=lambda skill: len(counted[skill]))
+        self.assertGreater(len(counted[large]), 10)
+        self.assertIn(len(counted[small]), range(2, 10))
+
+        def without_a_line(skill: str) -> str:
+            """Return the text of a skill without the first line that counts."""
+            lines = texts[skill].splitlines()
+            lines.remove(next(line for line in lines if squeeze(line) in counted[skill]))
+            return "\n".join(lines)
+
+        for arm in ("with", "without"):
+            for name, text, skills in (
+                ("large", texts[large], [large]),
+                ("large, not whole", without_a_line(large), [large]),
+                ("small", texts[small], [small]),
+                ("small, not whole", without_a_line(small), []),
+            ):
+                with self.subTest(arm=arm, name=name):
+                    verdict = self.judged("plain-question", arm, look=Cell(shows(text)))
+                    self.assertEqual(verdict["measures"]["skills"], skills)
+                    self.assertEqual((verdict["state"], failing(verdict)), ("judged", []))
+        both = [Cell(shows(texts[small])), Cell(reads(TDD))]
+        self.assertEqual(self.judged("plain-question", look=both)["measures"]["skills"], [TDD, small])
+
+    def test_the_skills_of_prime_agent_must_be_found(self):
+        with mock.patch.object(build, "prime_agent_skills", return_value=self.folder):
+            verdict = self.judged("plain-question")
+        self.assertEqual(verdict["state"], "could not run")
+        self.assertIn("prime-agent", verdict["reason"])
 
 
 class ForTheEarTest(JudgeTestCase):

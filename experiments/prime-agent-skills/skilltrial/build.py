@@ -28,6 +28,12 @@ def superpowers_folder() -> Path:
     return (Path.home() / ".claude" / "skills" / "superpowers").resolve(strict=True)
 
 
+def prime_agent_skills() -> Path:
+    """Return the folder of the skills that the installed prime-agent brings, one folder for each."""
+    program = Path(shutil.which("prime-agent", path=limit.PROGRAMS)).resolve(strict=True)
+    return program.parents[1] / "share" / "prime-agent" / "skills"
+
+
 def messages(request: str, arm: str) -> list[str]:
     """Return the user's messages of a run, in order, without the line break that ends each file."""
     check_request(request)
