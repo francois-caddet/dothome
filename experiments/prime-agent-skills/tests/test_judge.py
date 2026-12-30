@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import trial
-from skilltrial import build, judge, limit
+from skilltrial import build, judge, limit, reader
 from skilltrial.judge import judge_run, points_of
 from skilltrial.record import load, squeeze
 from skilltrial.session import drive
@@ -1202,11 +1202,14 @@ class ForTheEarTest(JudgeTestCase):
         self.assertGreater(len(self.shown(run)), 5)
 
     def test_the_command_judge(self):
+        no_answer = mock.patch.object(reader, "answered", side_effect=reader.NoAnswer("no network."))
+        no_answer.start()
+        self.addCleanup(no_answer.stop)
         for request, changes, status, words in (
             ("test-first", {}, 0, "pass: failed-for-the-right-cause. In entry 8"),
             ("test-first", {"again": None}, 1, "FAIL: tests-pass-after."),
             ("test-first", {"state": "too-long", "reason": "not finished", "ends": None}, 1, "too long"),
-            ("plain-question", {}, 2, "the reader does not exist yet"),
+            ("plain-question", {}, 2, "The reader answered unsure about entry 8: no network."),
             ("design", {"state": "broken", "reason": "the daemon died"}, 2, "COULD NOT RUN: The session was broken"),
         ):
             with self.subTest(request=request, changes=list(changes)), mock.patch("builtins.print") as said:

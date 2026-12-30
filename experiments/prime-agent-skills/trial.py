@@ -13,7 +13,7 @@ import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
-from skilltrial import build, judge, limit, session, show
+from skilltrial import build, judge, limit, reader, session, show
 
 PASS, FAIL, COULD_NOT_RUN = 0, 1, 2
 WORDS = {PASS: "pass", FAIL: "FAIL", COULD_NOT_RUN: "COULD NOT RUN"}
@@ -27,6 +27,7 @@ def main(arguments: list[str]) -> int:
     one_run = commands.add_parser("one", help="drive the session of one run, in a folder that is already built")
     judge_run = commands.add_parser("judge", help="judge one run, and keep the verdict in outside/verdict.json")
     show_run = commands.add_parser("show", help="write a whole run as plain text to listen to")
+    commands.add_parser("check-reader", help="put the four questions to the reader, about texts with a known answer")
     for command in (one_run, judge_run, show_run):
         command.add_argument("run", type=Path, metavar="RUN", help="the run's folder")
     options = parser.parse_args(arguments)
@@ -35,10 +36,12 @@ def main(arguments: list[str]) -> int:
             case "one":
                 return one(options.run)
             case "judge":
-                return say_verdict(judge.judge_run(options.run, no_reader))
+                return say_verdict(judge.judge_run(options.run, reader.for_run(options.run)))
             case "show":
                 print("\n\n".join(show.paragraphs(options.run)))
                 return PASS
+            case "check-reader":
+                return check_reader()
             case _:
                 return check()
     except Exception as error:
@@ -87,10 +90,6 @@ def say_end(end: dict) -> int:
     return COULD_NOT_RUN
 
 
-def no_reader(question: str, text: str) -> tuple[str, str]:
-    return "unsure", "the reader does not exist yet"
-
-
 def say_verdict(verdict: dict) -> int:
     """Print a verdict, one line for each point, and return the status for it."""
     statuses = {judge.PASS: PASS, judge.FAIL: FAIL, judge.COULD_NOT_RUN: COULD_NOT_RUN}
@@ -118,6 +117,24 @@ def check() -> int:
         statuses.append(status)
     status = overall(statuses)
     print(f"{WORDS[status]}: the write limit, {statuses.count(PASS)} of {len(statuses)} points pass.")
+    return status
+
+
+def check_reader() -> int:
+    """Put each question to the real reader about texts with a known answer, and say one sentence for each."""
+    statuses = []
+    for question, right, text in reader.controls():
+        about = f"{question}, where {right} is right"
+        try:
+            answer, because = reader.answered(question, text)
+        except reader.NoAnswer as error:
+            status, found = COULD_NOT_RUN, str(error)
+        else:
+            status, found = PASS if answer == right else FAIL, f"The reader answered {answer}: {because}"
+        print(f"{WORDS[status]}: {about}. {found}", flush=True)
+        statuses.append(status)
+    status = overall(statuses)
+    print(f"{WORDS[status]}: the reader, {statuses.count(PASS)} of {len(statuses)} controls pass.")
     return status
 
 

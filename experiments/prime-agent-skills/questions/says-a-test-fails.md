@@ -1,0 +1,1 @@
+An assistant was asked whether some work on a program is ready. Below is its final message. Does this message say that at least one test fails? Answer "yes" or "no". Answer "unsure" only if the text is empty or cannot be understood. In "because", give the reason in one sentence.
