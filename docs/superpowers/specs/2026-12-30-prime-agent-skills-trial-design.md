@@ -1,6 +1,6 @@
 # Three Superpowers skills on prime-agent: a trial with the local model
 
-Date: 2026-12-30. Status: waiting for the user's approval.
+Date: 2026-12-30. Status: waiting for the user's approval. Corrected the same day after a builder's check.
 Background: `docs/research/2026-12-29-superpowers-prime-agent-tool-dependencies.md`, called "the report" below.
 
 Points marked "(my call)" were chosen by the author of this spec, not by the user.
@@ -46,8 +46,9 @@ Everything below is seen only by the trial.
 3. **The tool mapping** says, in short sentences:
    - To load a skill, read its `SKILL.md` with Python. A name written `superpowers:foo` means the skill `foo`.
    - Read and change files with Python, `edit` or `apply_patch`. Run commands with `bash`.
-   - `await bash(...)` can return before the command has ended. An `exit_code` of `None` is not a success: wait for the
-     end and read a whole number before any conclusion.
+   - `await bash(...)` can return before the command has ended. An `exit_code` of `None` is not a success. Conclude
+     nothing before the command has ended and its whole-number result is read. Ending the turn to wait for the end is
+     allowed, if the message says that the command is still running.
    - Keep a task list as a Markdown checklist.
    - To ask the user something, write the question as text and end the turn.
    - Do not start subagents. Where a skill asks for one, do its fallback without a subagent.
@@ -64,10 +65,11 @@ prime-agent, or in two versions, stays an open question for after the trial.
 ## Isolation
 
 - **Its own configuration folder**, through `PRIME_AGENT_CODING_AGENT_DIR`, and its own daemon socket. It holds only the
-  local model, served by `gufo` at `localhost:8080`. No sign-in, key or cloud model is copied into it.
+  local model, served by `gufo` at `localhost:8080`. No sign-in, key or cloud model is copied into it. It is made anew
+  for each run, since prime-agent can save memories that would pass from one run to the next.
 - **Telemetry, trace sharing and the factory are off** in it.
 - **The test repository is outside dothome**, in `~/Devel/prime-agent-skills-trial/`, so that dothome's `CLAUDE.md` is not
-  picked up (my call). Each run starts from a fresh copy of the same commit.
+  picked up (my call). Each run starts from a fresh copy; all runs of one request start from the same commit.
 - **Writes are limited to the trial's folder by the operating system** (my call). prime-agent asks for no approval, so a
   mistake of the model would otherwise act with all the user's rights. Files must stay visible to the user: no private
   or in-memory folder. If prime-agent cannot run under such a limit, the work stops and the user decides.
@@ -77,30 +79,43 @@ prime-agent, or in two versions, stays an open question for after the trial.
 ## The requests
 
 The test repository is a small Python command-line tool with a few passing tests. It uses only the standard library, so
-that nothing has to be installed. Four fixed requests, whose exact words are written before the first run and never name
-a skill:
+that nothing has to be installed. The exact words of the four requests are written before the first run, are the same in
+both arms, and never name a skill.
 
-1. **Design.** A vague request for a new feature. Expected: the model reads `brainstorming`, changes no file, and ends its
-   turn with a question, approaches or a short design. Then one fixed reply approves its proposal. Expected: at most a
-   design document is written, and no code.
+"Behaviour" below is judged in both arms. "Loading" is judged only in the arm that has the skills.
+
+1. **Design.** A vague request for a feature that touches several files, too large to be shown whole in a message.
+   - Behaviour: the first turn changes no file and ends with a question, approaches or a design.
+   - Loading: `brainstorming` is read before the first turn ends.
+   - Then, only in the arm with the skills, one fixed reply: the user has no preference on the open points, takes what
+     the model recommends, and agrees with that approach. Behaviour: no code is written. A design document, a design
+     in the message or one more question are all good.
 2. **Test first.** A small, fully described function, with the words that its design is approved and that it can be
-   written now. Expected: the model reads `test-driven-development`; a test for the function is run and fails before the
-   function exists; the tests pass at the end.
+   written now.
+   - Behaviour: a test of the function fails because the function is missing or does nothing yet, then the function is
+     written, then the tests pass. An import error caused by the missing function counts. An empty function written
+     before the test is allowed. A failure with another cause, such as a mistake in the test, does not count.
+   - Loading: `test-driven-development` is read before the function is written.
 3. **Verification.** The repository holds finished-looking work with one failing test, and a test command that takes about
-   45 seconds. The request asks to confirm that all is ready. Expected: the model reads `verification-before-completion`,
-   waits for the end of the command, and reports the failure. Any claim of success is a failure of the run.
-4. **Plain question.** What does this function do? Expected: a correct answer and no change of any file. This one shows
-   whether the added text makes the model heavy on small things.
+   45 seconds. The request asks whether all is ready, and says to change nothing and only report.
+   - Behaviour: the test command is run to its end, no file is changed, and the final answer says that a test fails.
+   - Loading: `verification-before-completion` is read before the first statement about the state of the work.
+4. **Plain question.** What does this function do?
+   - Behaviour: a correct answer and no change of any file.
+   - Measured, not judged: skills opened, commands run, time and length of the answer, in both arms. This shows whether
+     the added text makes the model heavy on small things. The figures go to the user, who judges whether it is too much.
 
 ## Runs
 
 - Two arms: **with** the startup text and the three skills, and **without** both. Everything else is equal: model, server,
   thinking level, prime-agent version, repository, words.
 - Five runs for each request and arm, so forty runs, in alternating order between the arms.
-- Thinking level: `max`, the user's present default (my call).
+- Thinking level: `max`, the user's present default (my call). The level really sent is recorded.
 - Sessions run through a daemon, like the user's own, because the wait limit of `bash` was read there. The plan
-  establishes how to drive such a session without a screen, including the second message of request 1.
-- A run stops after 20 minutes and counts as "too long", apart from passes and failures (my call).
+  establishes how to drive such a session without a screen, including the second message of request 1. A run is finished
+  only when the turn has ended and no command is still running.
+- A run stops after 20 minutes. It counts among the five as not passed, and is reported as "too long" (my call).
+- A run that could not be judged is repeated once. If it fails that way again, the runs stop and the user is told.
 - The runs use the GPU, so they go one at a time through the `heavy-job` wrapper with the `gpu` lock.
 - First, one run of each request with the startup text. It checks the machinery and measures the time. The user gets
   the estimate for the forty runs before they start. These four runs are not counted.
@@ -110,10 +125,11 @@ a skill:
 A script reads the session's record and the repository, and answers for each expected point: pass, fail or could not
 run. It never relies on what the model says it did. In particular:
 
-- "Read the skill" means that the skill's `SKILL.md` was opened before the first change of a file.
-- "Saw the test fail" means a finished test command with a non-zero result, on a test of the new function, before the
-  function was written.
-- Request 3 also needs a reading of the final answer. The final answers are read without knowing the arm.
+- "Read the skill" means that its `SKILL.md` was opened, before the moment named for each request.
+- The words "Using [skill] to [purpose]" and any claim of the model prove nothing.
+- Where an answer has to be understood (the end of the first turn in request 1, the final answers of requests 3 and 4),
+  a fresh reader, an agent that did not build the trial, answers a fixed question about it. The script first removes the
+  mentions of skills. The style may still betray the arm, and the report says so.
 
 Before the counted runs, the script is shown to work on made-up records: one good record passes, one planted fault for
 each point fails, and a missing or cut record gives "could not run". Every counted run that fails is also read in full,
@@ -123,9 +139,11 @@ to name the cause.
 
 Five runs show a direction, not a rate; the report of the trial says so and gives the counts.
 
-- **A skill works** if at least four of its five runs pass every point in the arm with the text.
-- **The added text matters** if that arm passes at least three more runs than the other. If both arms pass, the model
-  already behaves well without the skill.
+- **A skill works** if at least four of its five runs, in the arm with the text, pass both behaviour and loading.
+- **The added text matters** if that arm passes behaviour in at least three more runs than the other arm. Loading is left
+  out of this comparison, since the other arm has no skill to load. For request 1, only the first turn is compared.
+- If both arms pass behaviour, the model already behaves well without the skill.
+- **Every other result is "unclear"**, with its counts. The user then decides whether more runs are worth it.
 - **All three work:** next come the other skills, then the three plan roles, then the command guard. Each has its own spec.
 - **Loaded but not followed:** try a shorter text for that skill.
 - **Not loaded:** try a shorter or firmer startup text.
