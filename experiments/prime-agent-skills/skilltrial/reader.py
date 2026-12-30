@@ -151,7 +151,7 @@ def command(valid: str) -> list[str]:
 def clean(text: str) -> str:
     """Return a text without mentions of skills, which would tell the reader more than the question does."""
     announcement, mention = mentions()
-    cleaned = mention.sub("[removed]", announcement.sub("", text))
+    cleaned = mention.sub("[removed]", announcement.sub("To", text))
     return cleaned if cleaned.strip() else "(empty message)"
 
 
@@ -161,9 +161,10 @@ def mentions() -> tuple[re.Pattern, re.Pattern]:
     found = sorted(build.superpowers_folder().glob("skills/*/SKILL.md"))
     if not found:
         raise FileNotFoundError("the installed Superpowers has no skill")
-    names = "|".join(re.escape(file.parent.name) for file in found)
+    # A model also writes a name with blanks, as the titles of the skills are, or with the hyphen that forbids a break.
+    names = "|".join(r"[-\u2011\s]".join(map(re.escape, file.parent.name.split("-"))) for file in found)
     # Only with a capital letter: "I am using brainstorming to plan" would lose its sense.
-    announcement = rf"\bUsing\s+(?i:(the\s+)?(skill\s+)?{MARKS}(superpowers:)?({names}){MARKS}(\s+skill)?)\s+to\b[ \t]*"
+    announcement = rf"\bUsing\s+(?i:(the\s+)?(skill\s+)?{MARKS}(superpowers:)?({names}){MARKS}(\s+skill)?)\s+to\b"
     mention = rf"(?<![a-z])((superpowers:)?({names})|superpowers|skills?)(?![a-z])"
     return re.compile(announcement), re.compile(mention, re.IGNORECASE)
 

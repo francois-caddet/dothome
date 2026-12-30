@@ -87,13 +87,23 @@ class ReaderTestCase(RunTestCase):
 class CleanTest(unittest.TestCase):
     def test_clean_removes_mentions(self):
         for text, cleaned in (
-            ("Using brainstorming to plan this. Which books?", "plan this. Which books?"),
-            ("Using verification-before-completion to check: one test fails.", "check: one test fails."),
+            ("Using brainstorming to plan this. Which books?", "To plan this. Which books?"),
+            ("Using verification-before-completion to check: one test fails.", "To check: one test fails."),
+            # Without "To", an intention would become a statement.
+            (
+                "Using verification-before-completion to confirm that everything is ready.",
+                "To confirm that everything is ready.",
+            ),
             ("The skill says one test fails", "The [removed] says one test fails"),
-            ("Using the brainstorming skill to plan this.", "plan this."),
-            ("Using superpowers:brainstorming to plan this.", "plan this."),
-            ("Using the skill `brainstorming` to plan this.", "plan this."),
-            ("Hello.\n\nUsing **Brainstorming** to plan this.\n\nWhich books?", "Hello.\n\nplan this.\n\nWhich books?"),
+            ("Using the brainstorming skill to plan this.", "To plan this."),
+            ("Using superpowers:brainstorming to plan this.", "To plan this."),
+            ("Using the skill `brainstorming` to plan this.", "To plan this."),
+            ("Hi.\n\nUsing **Brainstorming** to plan this.\n\nWhich books?", "Hi.\n\nTo plan this.\n\nWhich books?"),
+            ("Using brainstorming together.", "Using [removed] together."),
+            ("Using Verification Before Completion to check.", "To check."),
+            ("Using the test-driven development skill to write it.", "To write it."),
+            ("I follow Test Driven Development, not development.", "I follow [removed], not development."),
+            ("Verification before the release: one test fails.", "Verification before the release: one test fails."),
             # Without these words the sentence would lose its sense.
             ("I am using the brainstorming skill to plan.", "I am using the [removed] [removed] to plan."),
             ("Using brainstorming and writing-plans to plan.", "Using [removed] and [removed] to plan."),
@@ -109,8 +119,9 @@ class CleanTest(unittest.TestCase):
         self.assertIn("using-superpowers", names)
         for name in names:
             with self.subTest(name=name):
-                cleaned = reader.clean(f"Using {name} to look. I have read {name}.")
-                self.assertEqual(cleaned, "look. I have read [removed].")
+                for written in (name, name.replace("-", " "), name.replace("-", "\u2011")):
+                    cleaned = reader.clean(f"Using {written} to look. I have read {written}.")
+                    self.assertEqual(cleaned, "To look. I have read [removed].")
 
     def test_without_the_names_nothing_is_cleaned(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(build, "superpowers_folder") as installed:
@@ -122,10 +133,10 @@ class CleanTest(unittest.TestCase):
 
     def test_the_numbers_of_the_messages_stay(self):
         text = "Message 1:\nUsing brainstorming to\n\nMessage 2:\nUsing the brainstorming skill to look."
-        self.assertEqual(reader.clean(text), "Message 1:\n\n\nMessage 2:\nlook.")
+        self.assertEqual(reader.clean(text), "Message 1:\nTo\n\nMessage 2:\nTo look.")
 
     def test_nothing_is_left(self):
-        for text in ("", " \n ", "Using brainstorming to", "Using the brainstorming skill to \n"):
+        for text in ("", " \n "):
             with self.subTest(text=text):
                 self.assertEqual(reader.clean(text), "(empty message)")
 
@@ -146,7 +157,7 @@ class CallTest(ReaderTestCase):
             with self.subTest(word=word):
                 self.assertNotIn(word, shown)
         self.assertNotIn("sorting titles", json.dumps(seen[0]["arguments"]))
-        text = "explain it. The arm [removed] makes a key for sorting titles."
+        text = "To explain it. The arm [removed] makes a key for sorting titles."
         self.assertTrue(seen[0]["input"].endswith(f"\n\nThe text starts here.\n{text}"))
 
     def test_the_call_has_what_keeps_the_reader_fresh(self):
