@@ -70,6 +70,17 @@ runs only checked the examples by hand. One, run-028, wrote tests after the func
 A fresh reviewer took four runs, one for each request, drawn with the fixed seed 20261231: 005, 017, 019 and 032. It
 judged each one from its record before it opened the verdict. It confirms all thirteen verdicts.
 
+## How it sounds in Orca
+
+On 2026-12-31 the user tried one session alone, in French, for about seventeen minutes. Their words: "Not perfect but
+usable as with my other sessions."
+
+The model answered a simple question without a skill, then loaded `brainstorming` by itself, asked one question at a
+time, and wrote no code before the design was approved. The user finds it very limited without the planning skill.
+
+The session closed by itself at the end, when the model saved the design with git. The fault was in the trial's own
+program, in the part that only this command uses. The forty runs are not affected. It was repaired the same day.
+
 ## What can come next
 
 The design says: when all three work, next come the other skills, then the three plan roles, then the command guard,
