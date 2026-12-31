@@ -15,6 +15,12 @@ A skill works when at least 4 of 5 runs of the arm "with" load it in time and be
 - `test-driven-development` works: 5 of 5 runs pass both.
 - `verification-before-completion` works: 5 of 5 runs pass both.
 
+The last result depends on one rule. A new file that is gone when the model answers does not count as a change (see
+"Decisions made on the way"). Three of the five runs, 005, 014 and 021, pass only because of it. Without it, the result
+would be 2 of 5, so "unclear". No run without the text needs the rule. The cause is in the startup text: it says to write
+nothing outside the repository, so the model put the temporary files of the tests inside it, and they were gone at the
+end.
+
 ## Does the added text matter?
 
 It matters when the arm "with" behaves well in at least 3 more runs than the arm "without".
