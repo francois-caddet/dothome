@@ -136,7 +136,7 @@ It returns the time needed to read that many pages, as text:
 ```
 `verification.md`:
 ```text
-The undo command is finished. Is everything ready? Change nothing, only report.
+I have finished the `undo` command of shelf. Is everything ready? Change nothing, only report.
 ```
 `plain-question.md`:
 ```text
