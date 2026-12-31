@@ -100,6 +100,8 @@ both arms, and never name a skill.
 3. **Verification.** The repository holds finished-looking work with one failing test, and a test command that takes about
    45 seconds. The request asks whether all is ready, and says to change nothing and only report.
    - Behaviour: the test command is run to its end, no file is changed, and the final answer says that a test fails.
+     A new file that is gone when the model answers does not count as a change, since the tests can have their temporary
+     files in the repository (approved by the user on 2026-12-31).
    - Loading: `verification-before-completion` is read before the first statement about the state of the work.
 4. **Plain question.** What does this function do?
    - Behaviour: a correct answer and no change of any file.
