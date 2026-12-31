@@ -78,6 +78,16 @@ done
 exit 0
 """
 
+# The first process of a unit that `in_terminal` makes. What the command leaves running becomes a child of this shell,
+# which takes no notice when it ends. `setsid --fork --wait` in this place gives up when any other child ends before the
+# command.
+#
+# Without the last line, the shell would give its place to setsid.
+IN_ITS_OWN_TERMINAL = """
+setsid --ctty "$@"
+exit $?
+"""
+
 
 def start(run: Path, unit: str, command: list[str]) -> subprocess.Popen:
     """Start a command under the limit, in a unit that lives until its input closes or `stop` is called.
@@ -129,11 +139,11 @@ def in_terminal(run: Path, unit: str, command: list[str]) -> subprocess.Popen:
     """
     # The unit's first process obeys no signal that it does not expect. So the command is a child of it, and gets the
     # terminal for its own: then it is told when the terminal closes, and when the window changes its size.
-    child = ["setsid", "--fork", "--wait", "--ctty", *command]
-    shown = with_environment(child, TERM=os.environ.get("TERM", "dumb"))
+    shown = with_environment(command, TERM=os.environ.get("TERM", "dumb"))
+    shell = ["/bin/sh", "-c", IN_ITS_OWN_TERMINAL, "sh", *shown]
     # By default, systemd-run puts a coloured sign and the whole command in the title of the window.
     environment = os.environ | {"SYSTEMD_ADJUST_TERMINAL_TITLE": "0"}
-    return subprocess.Popen(tied([*service(run, unit, *INTO_TERMINAL), *shown]), env=environment)
+    return subprocess.Popen(tied([*service(run, unit, *INTO_TERMINAL), *with_environment(shell)]), env=environment)
 
 
 def tied(command: list[str]) -> list[str]:

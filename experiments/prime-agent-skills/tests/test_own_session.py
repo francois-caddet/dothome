@@ -1,4 +1,4 @@
-"""The user's own session, in a pseudo-terminal. No message is sent to the model."""
+"""The user's own session, in a pseudo-terminal. A stand-in server answers, never the model."""
 
 import fcntl
 import os
@@ -14,14 +14,42 @@ import time
 from pathlib import Path
 
 from skilltrial import build, limit, session
+from tests.fake_server import Cell, serve
 from tests.new_run import RunTestCase, processes_of
 
-# What the command `session` does, in another folder. Its argument is that folder.
+# What the command `session` does, in another folder and with another server. Its arguments are these two.
 OWN_SESSION = """
 import sys
 from pathlib import Path
 import trial
+from skilltrial import build
+build.BASE_URL = sys.argv[2]
 sys.exit(trial.until_stopped(lambda: trial.own_session(Path(sys.argv[1]))))
+"""
+# Another command in place of prime-agent, by a program that neither ends nor stops anything when the window is closed.
+# Its arguments: the folder of the run, the unit, and the command.
+OTHER_COMMAND = """
+import signal
+import sys
+from pathlib import Path
+from skilltrial import limit
+signal.signal(signal.SIGHUP, lambda *_: None)
+sys.exit(limit.in_terminal(Path(sys.argv[1]), sys.argv[2], sys.argv[3:]).wait())
+"""
+# Two processes that go on without the command that started them. Each leaves a file when it ends. They need a session
+# of their own: prime-agent kills what is left in that of the command.
+LEAVES_BEHIND = """
+for name in ("one", "two"):
+    await bash(f"(setsid sh -c 'sleep 0.3; echo ended > /tmp/left-{name}' &)")
+import asyncio
+await asyncio.sleep(1)
+"""
+# git starts its own housekeeping after a commit, and does not wait for it.
+COMMITS = """
+result = await bash("git commit --allow-empty --message='docs: keep the design'")
+print(result.output)
+import asyncio
+await asyncio.sleep(1)
 """
 # What starts the program in a terminal, and is still there when it has ended, as the user's shell.
 SHELL = '"$@"; echo "ended: $?, back in the shell"; exec sleep 600'
@@ -91,23 +119,94 @@ class Terminal:
         return words.rstrip(), int(status.partition(",")[0])
 
 
-class OwnSessionTest(RunTestCase):
-    def begin(self) -> tuple[Terminal, Path]:
-        before = set(self.folder.glob("run-*"))
-        terminal = Terminal([sys.executable, "-c", OWN_SESSION, str(self.folder)])
+class TerminalTestCase(RunTestCase):
+    def open_terminal(self, program: str, *arguments: str) -> Terminal:
+        terminal = Terminal([sys.executable, "-c", program, *arguments])
         self.addCleanup(terminal.shell.wait)
         self.addCleanup(terminal.shell.kill)
-        terminal.wait_for("0 shells")
-        [run] = set(self.folder.glob("run-*")) - before
-        self.addCleanup(limit.stop, session.unit_of(run))
-        self.assertNotEqual(processes_of(session.unit_of(run)), set())
-        return terminal, run
+        return terminal
 
     def assert_nothing_left(self, run: Path) -> None:
         end = time.monotonic() + 15
         while processes_of(session.unit_of(run)):
             self.assertLess(time.monotonic(), end, "the unit goes on")
             time.sleep(0.1)
+
+
+class InTerminalTest(TerminalTestCase):
+    """What `limit.in_terminal` promises, without prime-agent and without the stop that `own_session` adds."""
+
+    def begin(self, name: str, *command: str) -> tuple[Terminal, Path]:
+        run = self.make_run(name)
+        self.addCleanup(limit.stop, session.unit_of(run))
+        return self.open_terminal(OTHER_COMMAND, str(run), session.unit_of(run), *command), run
+
+    def test_the_status_arrives_and_the_unit_ends_with_the_command(self):
+        for status in (0, 7):
+            with self.subTest(status=status):
+                terminal, run = self.begin(f"run-{status}", "sh", "-c", f"sleep 60 & echo ready; exit {status}")
+                self.assertEqual(terminal.end(), ("ready", status))
+                self.assert_nothing_left(run)
+
+    def test_the_command_has_the_terminal_from_the_beginning(self):
+        # A shell and prime-agent would also get it by opening it. This command does not open it.
+        terminal, _ = self.begin("run-001", "ps", "-C", "ps", "-o", "tty=")
+        words, status = terminal.end()
+        self.assertRegex(words, r"^pts/\d+$")
+        self.assertEqual(status, 0)
+
+    def test_the_command_has_the_environment_of_a_run(self):
+        """The shell before it would add variables of its own, such as SHLVL."""
+        terminal, _ = self.begin("run-001", "env")
+        words, _ = terminal.end()
+        expected = limit.ENVIRONMENT | {"TERM": "xterm-256color"}
+        self.assertEqual(sorted(words.split()), sorted(f"{name}={value}" for name, value in expected.items()))
+
+    def test_the_command_is_told_that_the_window_closes(self):
+        # One command does something about it. The other only ends, which a unit's first process would not do.
+        for name, script in (
+            ("acts", "trap 'echo told > /tmp/told; exit' HUP; echo ready; while :; do sleep 0.1; done"),
+            ("ends", "echo ready; exec sleep 60"),
+        ):
+            with self.subTest(name=name):
+                terminal, run = self.begin(name, "sh", "-c", script)
+                terminal.wait_for("ready")
+                os.close(terminal.master)
+                self.assert_nothing_left(run)
+                self.assertEqual((run / "inside" / "tmp" / "told").exists(), name == "acts")
+
+
+class OwnSessionTest(TerminalTestCase):
+    def begin(self, *script: str) -> tuple[Terminal, Path]:
+        """Begin a session in which the server gives these answers."""
+        before = set(self.folder.glob("run-*"))
+        base_url, self.requests = serve(list(script))
+        terminal = self.open_terminal(OWN_SESSION, str(self.folder), base_url)
+        terminal.wait_for("0 shells")
+        [run] = set(self.folder.glob("run-*")) - before
+        self.addCleanup(limit.stop, session.unit_of(run))
+        self.assertNotEqual(processes_of(session.unit_of(run)), set())
+        return terminal, run
+
+    def test_it_goes_on_when_left_over_processes_end(self):
+        for name, code in (("two processes", LEAVES_BEHIND), ("a commit", COMMITS)):
+            with self.subTest(name=name):
+                terminal, run = self.begin(Cell(code), "The design is kept.", "Here is the next part.")
+                terminal.type("yes\r")
+                terminal.wait_for("The design is kept.")
+                if code == LEAVES_BEHIND:
+                    left = {file.name for file in (run / "inside" / "tmp").glob("left-*")}
+                    self.assertEqual(left, {"left-one", "left-two"})
+                else:
+                    subject = build.git(run / "inside" / "repo", "log", "-1", "--format=%s")
+                    self.assertEqual(subject, "docs: keep the design\n")
+                terminal.type("go on\r")
+                terminal.wait_for("Here is the next part.")
+                self.assertEqual(len(self.requests), 3)
+                terminal.type("/quit\r")
+                words, status = terminal.end()
+                self.assertEqual(status, 0, words)
+                self.assert_nothing_left(run)
 
     def test_it_lists_the_skills_and_ends_on_request(self):
         terminal, run = self.begin()
