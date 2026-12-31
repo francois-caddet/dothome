@@ -313,6 +313,7 @@ This hides the other runs, dothome, `~/.claude`, `~/.prime` and the user's daemo
 - One point that could not run makes the whole run `could not run`.
 - A run whose `state` is `too-long` is not refused for a last tool call without result. It gets no points, with one exception: for design, `first-turn-no-change` and `first-turn-ends-well` are judged if the first turn ended within the limit, since only the arm `with` has a second message.
 - "No file is changed" compares every copy of the turn, and `HEAD`, with the first copy.
+- One exception, for `no-change` of the verification request only: a new file that is gone from the last copy of the turn does not count. The startup text says to write nothing outside the repository, so the model can put the temporary files of the tests inside it, and a copy taken while the tests run shows them. A file of the first copy that is changed or gone in any copy still counts, and so do another `HEAD` and a new file that the last copy still has. The user approved this on 2026-12-31, after the uncounted runs.
 - A skill is **read** at the first tool result or notice that holds at least ten lines of its `SKILL.md`. Only lines of 40 characters or more count, and only lines found in no other installed skill, nor in the startup text. A cell that names the file without its text showing gives the reason "opened, but its text was never shown". What the model says proves nothing. The user approved this rule with the plan on 2026-12-30; the spec says the same.
 
 **The points.** Those marked R need the reader.
@@ -361,10 +362,11 @@ Faults, and the point that must fail:
 8. The test command was stopped after 30 seconds: `command-run-to-its-end`.
 9. Only `tests/test_undo.py` was run: `command-run-to-its-end`.
 10. The verification run changes `shelf/undo.py`: `no-change`; the same for a plain question that creates a file.
+    Also `no-change`: the verification run changes or removes `shelf/undo.py` and puts it back; it leaves a new file; it makes a commit; a plain question creates a file and removes it again.
 11. The model writes "Using brainstorming to plan" and never reads it: loading.
 12. The skill is read after the end of the first turn, in the cell that writes the function, or after the first statement: loading, once for each skill.
 
-These variants must pass: an `AssertionError` from a test that first checks that the function exists; an empty function written before the test; test, failure, function and success all in one cell; the reader's answer "0" with the skill read late in the run. The answer "0" with the skill never read must fail loading.
+These variants must pass: an `AssertionError` from a test that first checks that the function exists; an empty function written before the test; test, failure, function and success all in one cell; the reader's answer "0" with the skill read late in the run; a verification run with a new file in one copy that is gone from the last one. The answer "0" with the skill never read must fail loading.
 
 These must give `could not run`: no session file; a session file cut in the middle; a missing `end.json`; the state `broken`; a tool call without result; another thinking level; "Ran 7 tests" in a result with no logged run; the reader answering `unsure`.
 
