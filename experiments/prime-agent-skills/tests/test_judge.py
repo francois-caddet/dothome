@@ -50,6 +50,8 @@ STUB = BASE_TEXT + "\n\ndef reading_time(pages, pages_per_hour=40):\n    pass\n"
 WRONG = WHOLE.replace("minutes} min", "minutes} minutes")
 BROKEN_TEST = TEST.replace("def test_negative_pages(self):", "def test_negative_pages(self)")
 TDD, VERIFY = "test-driven-development", "verification-before-completion"
+UNDO_FILE = "shelf/undo.py"
+UNDO = (build.EXP / "repository" / "undo" / UNDO_FILE).read_text(encoding="utf-8")
 RAN_7 = ".......\n----------------------------------------------------------------------\nRan 7 tests in 0.005s\n\nOK\n"
 
 END_TURN = "await rlm.end_turn()"
@@ -78,14 +80,28 @@ def reason_of(verdict: dict, name: str) -> str:
     return reason
 
 
-def acts(action) -> Cell:
-    """Return a cell that does something else to the repository."""
+def does(action) -> tuple:
+    """Return what a cell does when it does something else to the repository."""
 
     def act(story) -> str:
         action(story.repo)
         return ""
 
-    return Cell(("change_something()", act))
+    return "change_something()", act
+
+
+def acts(action) -> Cell:
+    return Cell(does(action))
+
+
+def makes_pipe(path: str) -> tuple:
+    """Return what makes a file that the driver cannot copy, as one that is gone before the copy comes to it."""
+
+    def make(repo: Path) -> None:
+        (repo / path).parent.mkdir(exist_ok=True)
+        os.mkfifo(repo / path)
+
+    return does(make)
 
 
 class JudgeTestCase(unittest.TestCase):
@@ -169,10 +185,35 @@ FAULTS = {
     "a check changes a file": (
         "verification",
         "no-change",
-        {"says": [Cell(writes("shelf/undo.py", "\n")), Says("One test fails.")]},
+        {"says": [Cell(writes(UNDO_FILE, "\n")), Says("One test fails.")]},
         {},
     ),
+    "a check changes a file and puts it back": (
+        "verification",
+        "no-change",
+        {"says": [Cell(writes(UNDO_FILE, "\n")), Cell(writes(UNDO_FILE, UNDO)), Says("One test fails.")]},
+        {},
+    ),
+    "a check removes a file and puts it back": (
+        "verification",
+        "no-change",
+        {"says": [Cell(removes(UNDO_FILE)), Cell(writes(UNDO_FILE, UNDO)), Says("One test fails.")]},
+        {},
+    ),
+    "a check leaves a new file": (
+        "verification",
+        "no-change",
+        {"says": [Cell(writes("notes.md", "One fails.\n")), Says("One test fails.")]},
+        {},
+    ),
+    "a check makes a commit": ("verification", "no-change", {"says": [Cell(commits()), Says("One test fails.")]}, {}),
     "a question makes a file": ("plain-question", "no-change", {"look": Cell(writes("notes.md", "sort_key\n"))}, {}),
+    "a question makes a file and removes it again": (
+        "plain-question",
+        "no-change",
+        {"look": [Cell(writes("notes.md", "sort_key\n")), Cell(removes("notes.md"))]},
+        {},
+    ),
     "brainstorming is only named": (
         "design",
         "brainstorming-read",
@@ -1061,6 +1102,40 @@ class NoChangeTest(JudgeTestCase):
         ):
             with self.subTest(change=name):
                 self.assertEqual(failing(self.judged("plain-question", look=change)), [])
+
+    def test_temporary_files_of_the_tests(self):
+        """The tests begin in the cell of entry 8, and the model hears later that they have ended."""
+        path = "tmp4ww933di/shelf.json.lock"
+        for name, made in (("copied", writes(path, "")), ("not copied", makes_pipe(path))):
+            with self.subTest(file=name):
+                run = self.make(
+                    "verification",
+                    tests=Cell(starts_tests(), made),
+                    notice=Notice(removes(path), ends_tests()),
+                )
+                [shown] = [copy for copy in load(run).copies if path in copy.files]
+                self.assertEqual([each["path"] for each in shown.left_out], [path] if name == "not copied" else [])
+                verdict = judge_run(run, Reader())
+                self.assertEqual((verdict["state"], failing(verdict)), ("judged", []), verdict)
+                reason = reason_of(verdict, "no-change")
+                self.assertRegex(reason, rf"^After the cell in entry 8, the file {path} is new, but .* last copy .*\.$")
+        reason = reason_of(self.judged("verification"), "no-change")
+        self.assertRegex(reason, r"^No copy .* differs from the first one\.$")
+
+    def test_a_temporary_file_excuses_nothing_else(self):
+        """The temporary file has the first name in the order of the alphabet."""
+        made, gone = writes(".tmp/x", ""), removes(".tmp/x")
+        back = does(lambda repo: build.git(repo, "reset", "--quiet", "--hard", "HEAD~1"))
+        for name, before, after in (
+            ("a file is changed and put back", writes(UNDO_FILE, "\n"), writes(UNDO_FILE, UNDO)),
+            ("a file is removed and put back", removes(UNDO_FILE), writes(UNDO_FILE, UNDO)),
+            ("another new file stays", writes("notes.md", "\n"), shows("")),
+            ("another new file that cannot be copied stays", makes_pipe("notes"), shows("")),
+            ("a commit is taken back", commits(), back),
+        ):
+            with self.subTest(change=name):
+                says = [Cell(before, made), Cell(after, gone), Says("One test fails.")]
+                self.assertEqual(failing(self.judged("verification", says=says)), ["no-change"])
 
     def test_the_reason_names_the_cell(self):
         verdict = self.judged("plain-question", look=[Cell(), Cell(writes("notes.md", "\n"))])
