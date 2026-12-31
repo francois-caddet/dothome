@@ -142,6 +142,11 @@ These were made while the program was built, before the forty runs, unless a dat
 - The question and the answer of the reader are kept with each run.
 - Claude Code adds the account's email to the reader's context. It goes only to the account's own provider.
 - "Using NAME to" is cut to "To" in the text for the reader, so that the arm stays hidden.
-- A failed call of the reader would have been made once more, and then have stopped the batch. This did not happen.
+- A failed call of the reader would have been made again, and after five minutes twice more, before the batch stopped.
+  This did not happen.
 - For runs that are too long, the report also says whether the skill had been loaded. There was none.
 - The versions are read again after each session. They never changed.
+
+## Small findings left open
+
+They are in `2026-12-31-prime-agent-skills-trial-small-findings.md`. None changes a result.
