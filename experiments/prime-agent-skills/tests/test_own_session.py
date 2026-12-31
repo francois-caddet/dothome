@@ -1,6 +1,8 @@
 """The user's own session, in a pseudo-terminal. A stand-in server answers, never the model."""
 
+import contextlib
 import fcntl
+import io
 import os
 import pty
 import re
@@ -13,6 +15,7 @@ import termios
 import time
 from pathlib import Path
 
+import trial
 from skilltrial import build, limit, session
 from tests.fake_server import Cell, serve
 from tests.new_run import RunTestCase, processes_of
@@ -207,6 +210,20 @@ class OwnSessionTest(TerminalTestCase):
                 words, status = terminal.end()
                 self.assertEqual(status, 0, words)
                 self.assert_nothing_left(run)
+
+    def test_show_writes_it_as_text(self):
+        terminal, run = self.begin("The design is kept.")
+        terminal.type("yes\r")
+        terminal.wait_for("The design is kept.")
+        terminal.type("/quit\r")
+        words, status = terminal.end()
+        self.assertEqual(status, 0, words)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(trial.main(["show", str(run)]), 0, output.getvalue())
+        self.assertRegex(output.getvalue(), r"\AEntry 1\. The session begins\.\n")
+        self.assertRegex(output.getvalue(), r"(?m)^Entry \d+\. The user says: yes$")
+        self.assertRegex(output.getvalue(), r"(?m)^Entry \d+\. .*The model says: The design is kept\.$")
 
     def test_it_lists_the_skills_and_ends_on_request(self):
         terminal, run = self.begin()

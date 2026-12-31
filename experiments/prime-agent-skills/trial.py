@@ -13,7 +13,7 @@ import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from skilltrial import batch, build, judge, limit, reader, report, session, show
+from skilltrial import batch, build, judge, limit, reader, record, report, session, show
 
 PASS, FAIL, COULD_NOT_RUN = 0, 1, 2
 WORDS = {PASS: "pass", FAIL: "FAIL", COULD_NOT_RUN: "COULD NOT RUN"}
@@ -64,7 +64,7 @@ def main(arguments: list[str]) -> int:
                 return check_reader()
             case _:
                 return check()
-    except batch.Stop as reason:
+    except (batch.Stop, record.CannotRead) as reason:
         print(f"{WORDS[COULD_NOT_RUN]}: {reason}")
         return COULD_NOT_RUN
     except Exception as error:

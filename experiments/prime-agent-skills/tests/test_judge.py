@@ -1276,6 +1276,73 @@ class ForTheEarTest(JudgeTestCase):
         run = self.make("design", state="broken", reason="the daemon died")
         self.assertGreater(len(self.shown(run)), 5)
 
+    def own_session(self, request: str = "verification") -> tuple[Path, list[str]]:
+        """Return a run in the form that the command `session` leaves, and what `show` said when it had a driver."""
+        run = self.make(request)
+        said = self.shown(run)
+        (run / "inside" / "cfg" / "sessions").mkdir()
+        (run / "inside" / "sessions" / "made-up.jsonl").rename(self.own_file(run))
+        (run / "inside" / "cfg" / "sessions" / "made-up.window-cache.json").write_text("{}")
+        shutil.rmtree(run / "outside" / "copies")
+        (run / "outside" / "end.json").unlink()
+        return run, said
+
+    def own_file(self, run: Path) -> Path:
+        return run / "inside" / "cfg" / "sessions" / "made-up.jsonl"
+
+    def test_show_reads_a_session_of_the_user(self):
+        run, said = self.own_session()
+        self.assertEqual(self.shown(run), said)
+
+    def test_show_reads_every_session_of_the_user_in_its_order(self):
+        """The command /new of prime-agent begins another file."""
+        run, first = self.own_session()
+        later, second = self.own_session("plain-question")
+        text = self.own_file(later).read_text().replace('"timestamp": "2027-', '"timestamp": "2028-')
+        self.own_file(run).with_name("a-later-one.jsonl").write_text(text)
+        self.assertEqual(self.shown(run), first + second)
+
+    def test_show_says_in_one_sentence_why_it_cannot(self):
+        def without_a_file(run: Path) -> None:
+            self.own_file(run).unlink()
+
+        def with_a_broken_line(run: Path) -> None:
+            self.own_file(run).write_text(self.own_file(run).read_text()[:-20])
+
+        def with_lines_of_another_form(run: Path) -> None:
+            text = self.own_file(run).read_text()
+            self.own_file(run).write_text(text.replace('"type": "message"', '"kind": "message"'))
+
+        def with_results_of_another_form(run: Path) -> None:
+            text = self.own_file(run).read_text()
+            self.own_file(run).write_text(text.replace('"toolCallId"', '"of"'))
+
+        def with_a_link(run: Path) -> None:
+            folder = self.own_file(run).parent
+            folder.rename(run / "elsewhere")
+            folder.symlink_to(run / "elsewhere")
+
+        def with_an_end_without_a_session(run: Path) -> None:
+            (run / "outside" / "end.json").write_text('{"session": null}')
+
+        for change, words in (
+            (shutil.rmtree, "there is neither outside/end.json nor a session in inside/cfg/sessions"),
+            (without_a_file, "there is neither outside/end.json nor a session in inside/cfg/sessions"),
+            (with_a_broken_line, r"In the file inside/cfg/sessions/made-up.jsonl, line \d+ is not JSON"),
+            (with_lines_of_another_form, "The file inside/cfg/sessions/made-up.jsonl has another form than expected"),
+            (with_results_of_another_form, "The file inside/cfg/sessions/made-up.jsonl has another form than expected"),
+            (with_a_link, "The file inside/cfg/sessions cannot be read"),
+            (with_an_end_without_a_session, "The session left no file"),
+        ):
+            with self.subTest(change=change.__name__):
+                run, _ = self.own_session()
+                change(run)
+                output, errors = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    status = trial.main(["show", str(run)])
+                self.assertEqual((status, errors.getvalue()), (2, ""))
+                self.assertRegex(output.getvalue(), rf"\ACOULD NOT RUN: .*{words}.*\.\n\Z")
+
     def test_the_command_judge(self):
         no_answer = mock.patch.object(reader, "answered", side_effect=reader.NoAnswer("no network."))
         no_answer.start()

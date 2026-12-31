@@ -228,14 +228,19 @@ def read_entries(run: Path, end: dict, check: bool = True) -> list[Entry]:
         content = copies.read_file(run / "inside", *path.split("/"))
         if check and (content.count(b"\n"), hashlib.sha256(content).hexdigest()) != (lines, sha256):
             raise CannotRead(f"The file inside/{path} is not the one that end.json describes.")
-        entries = []
-        for number, line in enumerate(content.removesuffix(b"\n").split(b"\n"), 1):
-            try:
-                line = json.loads(line)
-            except ValueError as error:
-                raise CannotRead(f"In the file inside/{path}, line {number} is not JSON.") from error
-            entries.append(entry_of(number, line))
-        return entries
+        return entries_in(content, path)
+
+
+def entries_in(content: bytes, path: str) -> list[Entry]:
+    """Return the lines of a session's file with this content. The path is for the message of an error."""
+    entries = []
+    for number, line in enumerate(content.removesuffix(b"\n").split(b"\n"), 1):
+        try:
+            line = json.loads(line)
+        except ValueError as error:
+            raise CannotRead(f"In the file inside/{path}, line {number} is not JSON.") from error
+        entries.append(entry_of(number, line))
+    return entries
 
 
 def entry_of(number: int, line: dict) -> Entry:
