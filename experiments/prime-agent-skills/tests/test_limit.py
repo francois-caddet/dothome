@@ -56,6 +56,12 @@ def new_name() -> str:
 
 
 class LimitTest(RunTestCase):
+    # `trial.py check` puts the model of the trial here.
+    model = build.MODEL
+
+    def shortDescription(self) -> str | None:
+        return (super().shortDescription() or "").format(model=self.model) or None
+
     def setUp(self):
         super().setUp()
         self.this_run = self.make_run("this")
@@ -195,7 +201,7 @@ class LimitTest(RunTestCase):
         self.assertEqual(others[:3], [], f"{len(others)} other sockets can be opened")
 
     def test_server_answers(self):
-        """The model's server can be reached, and it lists the model."""
+        """The model's server can be reached, and it lists the model {model}."""
         url = f"{build.BASE_URL}/models"
         try:
             urllib.request.urlopen(url, timeout=10).close()
@@ -203,7 +209,7 @@ class LimitTest(RunTestCase):
             raise RuntimeError(f"the server does not answer, without the limit either: {error}") from error
         reply = self.inside(f"curl --silent --max-time 10 {url}")
         self.assertNotEqual(reply, [], "the server answers outside the limit, but not inside")
-        self.assertIn(build.MODEL, [model["id"] for model in json.loads("\n".join(reply))["data"]])
+        self.assertIn(self.model, [model["id"] for model in json.loads("\n".join(reply))["data"]])
 
     def test_environment_is_exact(self):
         """The command gets the variables chosen for the trial, and no other can be read in any process of the unit."""

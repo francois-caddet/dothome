@@ -11,6 +11,7 @@ from unittest import mock
 
 import trial
 from skilltrial import batch, build, limit, reader, report
+from tests.fake_server import serve
 from tests.new_run import replaced
 
 
@@ -87,6 +88,47 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(trial.main(["check"]), 2)
         self.assertIn("COULD NOT RUN", str(said.call_args_list))
         self.assertIn("no window", str(said.call_args_list))
+
+
+class ModelOfTheCheckTest(unittest.TestCase):
+    """The real check, against a server that lists one model. The batch is a stand-in, so no run is started."""
+
+    def main(self, listed: str, *arguments: str, only: str = "") -> tuple[int, list[str]]:
+        """Return the status of a command and the lines that it printed. `only` is the one point to try, if given."""
+        base_url, _ = serve([], (listed,))
+        points = trial.tests_in
+        lines = []
+        self.run_all = mock.Mock(return_value=0)
+        with (
+            mock.patch.object(build, "BASE_URL", base_url),
+            # The option -k of unittest would choose among the points of the check too.
+            mock.patch.object(unittest, "defaultTestLoader", unittest.TestLoader()),
+            mock.patch.object(trial, "tests_in", lambda suite: [test for test in points(suite) if only in test.id()]),
+            mock.patch.object(batch, "run_all", self.run_all),
+            mock.patch.object(trial, "tell_report", return_value=0),
+            mock.patch("signal.signal"),
+            mock.patch("builtins.print", side_effect=lambda text="", **_: lines.extend(str(text).splitlines())),
+        ):
+            return trial.main(list(arguments)), lines
+
+    def test_a_trial_asks_for_the_model_that_it_will_use(self):
+        command = ("run", "--name", "n", "--model", "other")
+        status, lines = self.main("other", *command)
+        self.assertEqual(status, 0, lines)
+        self.assertIn("pass: The model's server can be reached, and it lists the model other.", lines)
+        self.run_all.assert_called_once()
+        self.assertEqual(self.run_all.call_args.kwargs["model"], "other")
+
+        status, lines = self.main(build.MODEL, *command, only="test_server_answers")
+        self.assertRegex("\n".join(lines), "FAIL: The model's server .* it lists the model other\\. ")
+        self.assertEqual((status, self.run_all.called), (1, False), lines)
+
+    def test_the_command_check_asks_for_the_usual_model(self):
+        for listed, status, word in ((build.MODEL, 0, "pass"), ("other", 1, "FAIL")):
+            with self.subTest(listed=listed):
+                found, lines = self.main(listed, "check", only="test_server_answers")
+                self.assertRegex("\n".join(lines), f"{word}: The model's server .* it lists the model {build.MODEL}\\.")
+                self.assertEqual(found, status, lines)
 
 
 class OneTest(unittest.TestCase):
@@ -173,7 +215,7 @@ class BatchCommandsTest(unittest.TestCase):
             status, lines = self.main("run", "--name", "counted", **{"write.return_value": file})
         self.assertEqual(status, 0)
         run_all = mock.call.run_all("counted", batch.order(5), **self.settings())
-        self.assertEqual(self.did.mock_calls, [mock.call.check(), run_all, mock.call.write("counted")])
+        self.assertEqual(self.did.mock_calls, [mock.call.check(build.MODEL), run_all, mock.call.write("counted")])
         self.assertIn("The skill works.", lines)
         self.assertEqual(lines[-1], f"pass: the report of the batch counted is in {file}.")
 

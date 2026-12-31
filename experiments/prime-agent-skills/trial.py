@@ -107,7 +107,7 @@ def whole_trial(options: argparse.Namespace) -> int:
     batch.folder_of(options.name)
     plan = batch.order()
     print(f"This checks the machine, does {len(plan)} runs one after the other, and writes the report.", flush=True)
-    if status := check():
+    if status := check(options.model):
         print(f"{WORDS[status]}: the check does not pass, so no run was started.")
         return status
     return run_batch(options, plan) or tell_report(options.name)
@@ -215,11 +215,12 @@ def say_verdict(verdict: dict) -> int:
     return status
 
 
-def check() -> int:
-    """Say in one sentence per point whether the trial can run on this machine."""
+def check(model: str = build.MODEL) -> int:
+    """Say in one sentence per point whether a trial with this model can run on this machine."""
     print(compare_versions(build.versions(), limit.TRIAL), flush=True)
     statuses = []
     for test in tests_in(unittest.defaultTestLoader.loadTestsFromName("tests.test_limit")):
+        test.model = model
         status, sentence = try_point(test)
         print(sentence, flush=True)
         statuses.append(status)

@@ -36,11 +36,11 @@ class Failure(str):
     """An error 500 with this message, instead of an answer."""
 
 
-def serve(script: list[str]) -> tuple[str, list[dict]]:
+def serve(script: list[str], models: tuple[str, ...] = ()) -> tuple[str, list[dict]]:
     """Start a server that gives one entry of a script to each request: a text or one of the classes above.
 
     Return its address and the list of requests, which grows. A request after the end of the script is a Failure too.
-    The server ends with the program.
+    When it is asked for its models, it lists these. The server ends with the program.
     """
     requests = []
     lock = threading.Lock()
@@ -48,6 +48,10 @@ def serve(script: list[str]) -> tuple[str, list[dict]]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *arguments):
             pass
+
+        def do_GET(self):
+            listed = {"object": "list", "data": [{"id": model, "object": "model"} for model in models]}
+            self.answer(200, "application/json", json.dumps(listed).encode())
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
