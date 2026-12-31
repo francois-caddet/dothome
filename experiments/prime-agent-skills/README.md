@@ -38,6 +38,16 @@ It also stops by itself, with a sentence that says why:
   version, the startup text or a skill changed does not count, and is done again;
 - when the GPU lock cannot be taken, or less than 5 GB are free on the disk.
 
+**How long it takes.** The four uncounted runs of 2026-12-31, on this machine, took:
+
+- design, with its reply: 1 minute and 49 seconds;
+- test-first: 1 minute and 51 seconds;
+- verification: 32 seconds;
+- plain question: 25 seconds.
+
+So forty runs take about 50 minutes, if a run without the added text lasts as long as one with it. With every run at its
+limit of 20 minutes, they would take 13 hours and 20 minutes, without the repeats.
+
 **Options.** `--model` takes another model of the same server. `--startup` takes a file with another startup text.
 `--holder` is the name that other sessions see while a run holds the GPU, by default `user`.
 
